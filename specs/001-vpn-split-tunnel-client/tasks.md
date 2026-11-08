@@ -19,6 +19,7 @@ description: "Task list for VPN Client with Split Tunneling"
 - **[Story]**: US1-US5, matching spec.md
 - **[S-1]**: Task depends on the outcome of spike S-1 (AmneziaWG 3.1); drop or adapt if S-1 fails
 - Paths are relative to the repository root, per plan.md structure
+- IDs with a letter suffix (for example T007a) were added after analysis to avoid renumbering; execute them in the position shown
 
 ## Path Conventions
 
@@ -35,6 +36,8 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 - [ ] T005 Implement `tools/fetchengines/main.go`: download each `engines.lock` entry into `engines/bin/<name>/`, verify SHA-256, fail on mismatch, skip files already verified
 - [ ] T006 [P] Initialize the Wails v3 app: `frontend/` (TypeScript web UI scaffold) and `cmd/vpnui/main.go` opening an empty window with a system tray icon
 - [ ] T007 [P] Create `tests/testdata/{profiles/valid,profiles/invalid,rules,golden}/` with `.gitkeep` files
+- [ ] T007a Provision the test lab (documented in `docs/test-lab.md`, no secrets in the repo): a Windows 11 VM with a snapshot, a probe server returning the caller's source IP and reachable both directly and through the VPN, and one test server per v1 protocol (AmneziaWG 3.1 and OpenVPN; the proxy protocols are deferred). The user supplies client configs for existing servers instead of new servers, stored outside the repo in `CustomVPNClient-lab\`. Spikes T008-T011, T053, and all leak tests need it. This task needs the user: servers and VM access cannot be created by the agent
+- [ ] T007b Verify every dependency row marked "verify" in plan.md (licence and maintenance: go-winio, the WFP binding, OpenVPN) and replace any that fail; record the result in the plan.md dependency table (constitution: dependency licence and maintenance status stated in the plan)
 
 ---
 
@@ -73,42 +76,40 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 ## Phase 3: User Story 1 - Connect to a VPN with an imported profile (Priority: P1) MVP
 
-**Goal**: Import a profile (all six protocols), connect with all traffic tunneled (policy mode `off`), see state and traffic, disconnect and get normal routing back.
+**Goal**: Import a profile (AmneziaWG and OpenVPN in v1), connect with all traffic tunneled (policy mode `off`), see state and traffic, disconnect and get normal routing back.
 
 **Independent Test**: quickstart V1 and V2: import one profile per protocol, connect, probe server shows VPN IP; disconnect restores the original IP; malformed imports are rejected with specific errors and store nothing.
 
 ### Tests for User Story 1 (write first, must fail)
 
-- [ ] T029 [P] [US1] Write golden import tests in `internal/profile/import_test.go` using `tests/testdata/profiles/valid/` (one sample per protocol and transport variant) and `tests/testdata/profiles/invalid/` (at least five per protocol, including OpenVPN `up`, `down`, `route-up`, `tls-verify`, `auth-user-pass-verify`, `plugin`, `script-security 2`, AmneziaWG `Jmin >= Jmax`, `vless` missing uuid, port outside 1-65535); assert specific error messages from contracts/profile-import.md and that nothing is stored on error (FR-002)
+- [ ] T029 [P] [US1] Write golden import tests in `internal/profile/import_test.go` using `tests/testdata/profiles/valid/` (one sample per protocol and transport variant) and `tests/testdata/profiles/invalid/` (at least five per protocol, including OpenVPN `up`, `down`, `route-up`, `tls-verify`, `auth-user-pass-verify`, `plugin`, `script-security 2`, AmneziaWG `Jmin >= Jmax`, a `vless://` link rejected with `protocol not supported in this version`, port outside 1-65535); assert specific error messages from contracts/profile-import.md and that nothing is stored on error (FR-002); add OpenVPN allow-list cases: every directive outside the allow-list is rejected (including `log`, `log-append`, `writepid`, `status`, `config`, `dev-node`, `ip-win32`, `ca ca.crt` with a file path), accepted-but-ignored directives (`redirect-gateway`, `route`, `dhcp-option`) never appear in the output config
 - [ ] T030 [P] [US1] Write IPC contract tests for `profile.list`, `profile.import`, `profile.update`, `profile.delete`, `session.connect`, `session.disconnect`, `session.status` and the `session.state` and `session.traffic` events in `tests/contract/ipc_profile_session_test.go`
-- [ ] T031 [P] [US1] Write golden-config tests in `internal/engine/singbox/compile_test.go`: TUN inbound with strict route plus one outbound per protocol (VLESS incl. Reality/ws/grpc, VMess, Trojan, Shadowsocks), mode `off`, server IPs set to bypass the tunnel
+- [ ] T031 [P] [US1] Write golden-config tests in `internal/engine/singbox/compile_test.go`: TUN inbound with strict route, exit by `bind_interface` (OpenVPN) and by the AmneziaWG exit chosen in T012, mode `off`, server IPs set to bypass the tunnel, and with `allowLocalNetwork` (default `true`) private ranges excluded from the tunnel even in mode `off` (FR-021)
 - [ ] T032 [P] [US1] Write tests in `internal/engine/openvpn/args_test.go`: command line contains `--route-nopull`, `--pull-filter ignore redirect-gateway`, management interface bound to `127.0.0.1`, no secrets in arguments, forbidden directives rejected
 - [ ] T033 [P] [US1] [S-1] Write tests in `internal/engine/awg/compile_test.go` for the AmneziaWG exit (fork `awg` endpoint JSON or adapter config, whichever T012 chose) including range checks Jc 1-128 and `0 <= Jmin < Jmax < 1280`
 - [ ] T034 [P] [US1] Write session tests in `internal/session/manager_test.go` using the fake engine and platform fakes: connect success, `AUTH_FAILED` and `SERVER_UNREACHABLE` end in `Failed` then `Disconnected` (US1 scenario 5), disconnect restores snapshot (FR-018), a second `connect` first disconnects the first (FR-022), `Connected` entered only after the verification probe passes (FR-017)
 
 ### Implementation for User Story 1
 
-- [ ] T035 [US1] Implement Profile in `internal/profile/profile.go` with constraints verbatim from data-model.md: `name` "1-64 chars, unique (case-insensitive)"; `protocol` enum `amneziawg`, `openvpn`, `vless`, `vmess`, `trojan`, `shadowsocks`; `settings` "Protocol-specific, validated by that protocol's importer ... contains no secrets"; `secretRef` optional; `killSwitch` default `true`; `policyId` required (a default policy with mode `off` is created on first import)
+- [ ] T035 [US1] Implement Profile in `internal/profile/profile.go` with constraints verbatim from data-model.md: `name` "1-64 chars, unique (case-insensitive)"; `protocol` enum `amneziawg`, `openvpn`, `vless`, `vmess`, `trojan`, `shadowsocks` (v1 accepts only `amneziawg` and `openvpn`, the others are reserved); `settings` "Protocol-specific, validated by that protocol's importer ... contains no secrets"; `secretRef` optional; `killSwitch` default `true`; `policyId` required (a default policy with mode `off` is created on first import)
 - [ ] T036 [P] [US1] Implement AmneziaWG/WireGuard `.conf` importer in `internal/profile/awg.go` per contracts/profile-import.md (plain WireGuard accepted and flagged "no obfuscation")
-- [ ] T037 [P] [US1] Implement `.ovpn` importer in `internal/profile/openvpn.go`: inline `<ca>`, `<cert>`, `<key>`, `<tls-auth>`/`<tls-crypt>`, username/password; reject script and plugin directives with `line N: unsupported directive "X" (scripts are not allowed)`
-- [ ] T038 [P] [US1] Implement share-link importers `vless://`, `vmess://` (base64 JSON), `trojan://`, `ss://` (legacy and SIP002) in `internal/profile/sharelink.go`
+- [ ] T037 [P] [US1] Implement `.ovpn` importer in `internal/profile/openvpn.go`: inline `<ca>`, `<cert>`, `<key>`, `<tls-auth>`/`<tls-crypt>`, username/password; apply the directive **allow-list** from contracts/profile-import.md (reject everything else with `line N: unsupported directive "X"`, reject file-path forms of `ca`, `cert`, `key`, `tls-auth`, `tls-crypt` with `file references are not allowed; embed the content inline`, drop accepted-but-ignored directives)
 - [ ] T039 [US1] Implement format detection, 1 MiB size limit, unique-name suffixing, secret split into the DPAPI store, and persistence in `internal/profile/import.go`
 - [ ] T040 [US1] Implement `profile.*` IPC handlers in `internal/ipc/handlers_profile.go` (errors `PROFILE_INVALID`, `PROFILE_DUPLICATE_NAME`, `NOT_FOUND`; delete removes the profile's secret blob, never its policy)
-- [ ] T041 [US1] Implement the sing-box config compiler in `internal/engine/singbox/compile.go` (mode `off`: all traffic to the exit; always bypass `Exit.ServerIPs`)
+- [ ] T041 [US1] Implement the sing-box config compiler in `internal/engine/singbox/compile.go` (mode `off`: all traffic to the exit; always bypass `Exit.ServerIPs`; bypass private ranges when `allowLocalNetwork` is `true`, FR-021)
 - [ ] T042 [US1] Implement the sing-box supervisor in `internal/engine/singbox/process.go`: write config with restrictive ACL, verify hash (T026), start pinned binary, read traffic counters, stop within 5 s then force-kill
-- [ ] T043 [US1] Implement the proxy-protocol adapter in `internal/engine/singbox/adapter.go` (kind `Outbound`)
 - [ ] T044 [US1] Implement the OpenVPN adapter in `internal/engine/openvpn/adapter.go`: launch `openvpn.exe`, management-interface client for state and byte counts, map auth and connect failures to typed errors (kind `Interface`)
 - [ ] T045 [US1] [S-1] Implement the AmneziaWG adapter in `internal/engine/awg/adapter.go` per the T012 decision
 - [ ] T046 [US1] Implement network-state snapshot and restore (adapters, routes, DNS) in `internal/platform/windows/netstate.go` and use it from the session manager (FR-018)
 - [ ] T047 [US1] Implement the verification probe in `internal/session/probe.go`: DNS query to `Exit.DNS` through the TUN and a direct TCP connect to `Exit.ServerIPs` via the physical interface; makes no calls to third-party hosts (Constitution VI)
 - [ ] T048 [US1] Implement the session manager in `internal/session/manager.go` (single session, connect and disconnect orchestration, traffic totals, `lastError` without secrets, state events)
 - [ ] T049 [US1] Implement `session.*` IPC handlers and `session.state` / `session.traffic` events (1 per second while connected) in `internal/ipc/handlers_session.go`
-- [ ] T050 [US1] GUI backend bindings in `cmd/vpnui/service.go`: IPC client connection, reconnect to service, event forwarding to the frontend
-- [ ] T051 [US1] GUI views in `frontend/src/views/Profiles.tsx` and `frontend/src/views/Status.tsx`: import (paste link or choose file), profile list with name and protocol, Connect/Disconnect, state, live traffic, error banner
-- [ ] T052 [US1] Integration test `tests/integration/connect_test.go`: service plus fake engine plus fakes, covering connect, failure, disconnect, and recovery after a killed service
+- [ ] T050 [US1] GUI backend bindings in `cmd/vpnui/service.go`: IPC client connection, reconnect to service, event forwarding to the frontend; when the service is stopped or missing, report that state (and `INSUFFICIENT_RIGHTS`) to the frontend, which hides Connect and offers "Start service"
+- [ ] T051 [US1] GUI views in `frontend/src/views/Profiles.tsx` and `frontend/src/views/Status.tsx`: import (paste link or choose file), profile list with name and protocol, rename, edit, and delete a profile (FR-003), Connect/Disconnect, state, live traffic, error banner that keeps `lastError` until dismissed
+- [ ] T052 [US1] Integration test `tests/integration/connect_test.go`: service plus fake engine plus fakes, covering connect, failure, disconnect, and recovery after a killed service; assert connect time budget of 10 s on the fake engine and log the measured time per protocol (SC-007)
 - [ ] T053 [US1] Run quickstart V1 and V2 on a VM with real servers per protocol; fix defects; record results in research.md
 
-**Checkpoint**: MVP. Full-tunnel VPN client for all six protocols works and is independently testable.
+**Checkpoint**: MVP. Full-tunnel VPN client for AmneziaWG and OpenVPN works and is independently testable.
 
 ---
 
@@ -123,7 +124,7 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 - [ ] T054 [P] [US2] Write rule parsing and normalization tests in `internal/rules/rule_test.go` for every kind: `domain` "valid hostname (RFC 1123), no wildcard"; `domainWildcard` "`*.` prefix plus a valid hostname; matches any subdomain but not the apex"; `ip` "IPv4 or IPv6 literal"; `cidr` "IPv4 prefix 0-32 or IPv6 prefix 0-128; `/0` is rejected"; `app` "absolute path ending `.exe`"; normalization: lowercase domain without trailing dot, canonical IP, CIDR with masked host bits
 - [ ] T055 [P] [US2] Write precedence tests in `internal/rules/match_test.go` and a shared corpus `tests/testdata/rules/corpus.json`: order `app` > `ip` > `domain` > `domainWildcard` (longer suffix wins) > `cidr` (longer prefix wins); result always names the winning rule (FR-009)
 - [ ] T056 [P] [US2] Write golden policy-compile tests in `internal/engine/singbox/route_blacklist_test.go`: listed apps via `process_path`, IPs/CIDRs via rule-set, domains via resolved-IP rule-set, server IPs always bypass, local network per `allowLocalNetwork` (default `true`, FR-021)
-- [ ] T057 [P] [US2] Write resolver tests in `internal/policy/resolve_test.go`: domain to IP set, refresh on TTL expiry, wildcard addresses learned from observed DNS answers, removal of stale addresses (FR-013a)
+- [ ] T057 [P] [US2] Write resolver tests in `internal/policy/resolve_test.go`: domain to IP set, refresh on TTL expiry, wildcard addresses learned from observed DNS answers, removal of stale addresses (FR-013a); the resolver output is the immutable `Resolutions` snapshot (domain to IPs) consumed by the evaluator
 - [ ] T058 [P] [US2] Write DNS-split compile tests in `internal/engine/singbox/dns_test.go`: bypassed domains use the local resolver, tunneled domains use `Exit.DNS` (FR-014)
 - [ ] T059 [P] [US2] Write live-edit tests in `internal/policy/apply_test.go`: rule change rewrites the rule-set file and emits `policy.applied` with `durationMs`; other flows untouched (FR-011)
 - [ ] T060 [P] [US2] Write IPC contract tests for `policy.*` and `rules.list.*` in `tests/contract/ipc_policy_test.go`
@@ -132,15 +133,15 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 - [ ] T061 [US2] Implement Rule, Rule List, and Routing Policy types in `internal/rules/rule.go` and `internal/policy/policy.go` with data-model constraints: list "0-5,000 entries", "no two equal normalized rules", `comment` "0-200 chars", policy `mode` `off`/`blacklist`/`whitelist`, separate `blacklistListId` and `whitelistListId`, `allowLocalNetwork` default `true`
 - [ ] T062 [US2] Implement parsing and normalization in `internal/rules/normalize.go`
-- [ ] T063 [US2] Implement the pure evaluator in `internal/rules/match.go` (no I/O; takes a list, mode, and target; returns action and winning rule)
+- [ ] T063 [US2] Implement the pure evaluator in `internal/rules/match.go` (no I/O; takes a list, mode, a target, and an immutable `Resolutions` snapshot so domain rules match by resolved IP without a lookup; returns action and winning rule)
 - [ ] T064 [US2] Implement the engine-neutral routing plan in `internal/policy/plan.go` (list plus mode plus exit plus options to a plan the engine compilers consume)
 - [ ] T065 [US2] Extend the sing-box compiler for blacklist routing in `internal/engine/singbox/route.go`, including application rules covering child processes (FR-008a, per S-2 result)
 - [ ] T066 [US2] Implement the domain resolver in `internal/policy/resolve.go` using the local resolver for bypass-class names and observed DNS answers for wildcards
 - [ ] T067 [US2] Implement rule-set file writing, file-watch hot apply, and the `policy.applied` event in `internal/engine/singbox/ruleset.go`
 - [ ] T068 [US2] Implement DNS-split compile in `internal/engine/singbox/dns.go` (FR-014)
 - [ ] T069 [US2] Implement `policy.*` and `rules.list.*` IPC handlers in `internal/ipc/handlers_policy.go`
-- [ ] T070 [US2] GUI policy editor in `frontend/src/views/Policy.tsx`: mode selector, rule list editor per kind, executable picker for `app` rules, per-mode list
-- [ ] T071 [US2] Add blacklist cases to the leak harness in `tests/leak/blacklist_test.go` (domain, CIDR, app; listed and unlisted probes)
+- [ ] T070 [US2] GUI policy editor in `frontend/src/views/Policy.tsx`: mode selector, rule list editor per kind, executable picker for `app` rules, per-mode list, warning icon on an `app` rule whose path no longer exists
+- [ ] T071 [US2] Add blacklist cases to the leak harness in `tests/leak/blacklist_test.go` (domain, CIDR, app; listed and unlisted probes), and for each blacklist entry of `tests/testdata/rules/corpus.json` assert the observed path equals the evaluator's action
 - [ ] T072 [US2] Run quickstart V3 and V5; fix defects; record results
 
 **Checkpoint**: blacklist split tunneling works with live edits, independently of US3-US5.
@@ -157,14 +158,14 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 - [ ] T073 [P] [US3] Write golden whitelist-compile tests in `internal/engine/singbox/route_whitelist_test.go`: listed apps/IPs/CIDRs/domains to the exit, default route direct, server IPs bypass, local network per option
 - [ ] T074 [P] [US3] Write tests in `internal/policy/policy_test.go`: switching mode never deletes either list (FR-010); empty whitelist yields warning `WHITELIST_EMPTY` and no tunneling
-- [ ] T075 [P] [US3] Extend the shared evaluator corpus `tests/testdata/rules/corpus.json` with whitelist cases, run through both `rules.Match` and the compiled sing-box config (golden comparison) to prove the two representations agree (plan.md Complexity Tracking)
+- [ ] T075 [P] [US3] Extend the shared evaluator corpus `tests/testdata/rules/corpus.json` with whitelist cases, run through `rules.Match` (expected action) and the compiler (golden JSON per case); live agreement of the compiled config with the evaluator is asserted in the VM harness (T071, T079), see plan.md Complexity Tracking
 
 ### Implementation for User Story 3
 
 - [ ] T076 [US3] Implement whitelist routing in `internal/engine/singbox/route.go` and plan generation in `internal/policy/plan.go`
 - [ ] T077 [US3] Emit `warning` events with code `WHITELIST_EMPTY` from `internal/session/manager.go` on connect with an empty whitelist
 - [ ] T078 [US3] GUI: mode switch preserves each mode's list and shows the empty-whitelist warning in `frontend/src/views/Policy.tsx`
-- [ ] T079 [US3] Add whitelist cases to `tests/leak/whitelist_test.go`; run quickstart V4; record results
+- [ ] T079 [US3] Add whitelist cases to `tests/leak/whitelist_test.go`, including the corpus check (observed path equals the evaluator's action for every whitelist entry of `corpus.json`); run quickstart V4; record results
 
 **Checkpoint**: both split-tunnel modes work.
 
@@ -205,7 +206,7 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 ### Tests for User Story 5 (write first, must fail)
 
 - [ ] T090 [P] [US5] Write pure WFP planner tests in `internal/platform/windows/wfp/plan_test.go`: on the physical interface permit only sidecar executables (application ID), loopback, DHCP, local network when `allowLocalNetwork`; block everything else; block IPv6 for non-sidecar processes when `Exit.HasIPv6` is false (FR-015, FR-016)
-- [ ] T091 [P] [US5] Write session tests in `internal/session/reconnect_test.go`: unexpected drop enters `Reconnecting` with growing pauses, kill switch on keeps filters during attempts and off removes them (FR-023), `session.cancelReconnect` ends in `Disconnected`, network change triggers reconnect
+- [ ] T091 [P] [US5] Write session tests in `internal/session/reconnect_test.go`: unexpected drop enters `Reconnecting` with growing pauses, kill switch on keeps filters during attempts and off removes them (FR-023), `session.cancelReconnect` ends in `Disconnected`, network change triggers reconnect, pauses grow from 1 s and never exceed 60 s, a rejected-credentials error ends in `Failed` without further retries (FR-023)
 - [ ] T092 [P] [US5] Write recovery tests in `internal/session/recovery_test.go`: crash with filters installed, restart removes them and restores network state (FR-018, SC-006)
 - [ ] T093 [P] [US5] Write test that `Connected` is never reported when filter installation or the probe fails (FR-017) in `internal/session/manager_test.go`
 
@@ -214,7 +215,7 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 - [ ] T094 [US5] Implement the pure WFP planner in `internal/platform/windows/wfp/plan.go`
 - [ ] T095 [US5] Implement filter apply and remove through a Go WFP binding in `internal/platform/windows/wfp/apply.go` with its own provider and sublayer so cleanup removes only this app's filters
 - [ ] T096 [US5] Implement the network-change and power-event watcher in `internal/platform/windows/netwatch.go` (adapter switch, sleep and wake)
-- [ ] T097 [US5] Implement reconnect with growing pauses and cancel in `internal/session/reconnect.go`; wire kill-switch on/off behavior per profile (default on) and the `session.cancelReconnect` handler
+- [ ] T097 [US5] Implement reconnect in `internal/session/reconnect.go` (pauses grow from 1 s, capped at 60 s; `AUTH_FAILED` during reconnect enters `Failed` and stops) and cancel; wire kill-switch on/off behavior per profile (default on) and the `session.cancelReconnect` handler
 - [ ] T098 [US5] Complete `vpnsvc --repair` in `cmd/vpnsvc/main.go` using recovery from T028 and the real WFP/adapter managers
 - [ ] T099 [US5] GUI: Reconnecting state, cancel button, per-profile kill-switch toggle, local-network toggle, and warnings in `frontend/src/views/Status.tsx` and `frontend/src/views/Settings.tsx`
 - [ ] T100 [US5] Leak harness cases in `tests/leak/failsafe_test.go` (V10 kill switch on, V11 off, V12 reconnect, V13 crash recovery, V9 IPv6) with packet capture on the physical interface
@@ -226,12 +227,22 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 ## Phase 8: Polish and Cross-Cutting
 
-- [ ] T102 [P] Write tests then implement settings `startWithWindows` and `connectOnStart` (both default `false`) in `internal/store/settings.go` and `internal/platform/windows/autostart.go`; connect last profile at start when enabled (FR-024); handlers `settings.get`/`settings.set`
+- [ ] T102 [P] Write tests then implement settings `startWithWindows` and `connectOnStart` (both default `false`) in `internal/store/settings.go` and `internal/platform/windows/autostart.go`; connect last profile at start when enabled (FR-024); handlers `settings.get`/`settings.set`, and the two toggles in `frontend/src/views/Settings.tsx`
 - [ ] T103 [P] Implement `logs.export` (redacted) in `internal/ipc/handlers_logs.go` and a GUI button; add a test that greps profile storage and exported logs after a full integration run for key and password patterns (FR-019, FR-020, SC-008)
-- [ ] T104 [P] Write user docs `docs/user-guide.md` including the documented limitation that domain rules work by resolved IPs and other sites sharing an address may follow the same rule (spec Assumptions), the kill-switch behavior, and the local network option
+- [ ] T104 [P] Write user docs `docs/user-guide.md` including the documented limitation that domain rules work by resolved IPs and other sites sharing an address may follow the same rule (spec Assumptions), the kill-switch behavior, and the local network option, plus the limits that domain rules do not cover encrypted DNS inside an application or hard-coded IP addresses, and that open connections are not reset when a rule changes
 - [ ] T105 Build the installer in `installer/` that installs verified engine binaries and the service, and adds the GUI shortcut; verify hashes against `engines.lock` at build
 - [ ] T106 Run the full quickstart V1-V15, measure SC-001, SC-004, SC-005, SC-007, and record results in `specs/001-vpn-split-tunnel-client/quickstart.md` notes
 - [ ] T107 Run `tools/check.ps1`, `go test -race ./...`, and the leak suite; fix remaining findings; confirm no constitution principle is violated
+
+---
+
+## Deferred after v1 (not part of this task list)
+
+Removed from v1 scope by the user on 2026-11-08; keep the adapter boundary so they can be added without touching routing or the GUI.
+
+- Share-link importers `vless://`, `vmess://` (base64 JSON), `trojan://`, `ss://` (legacy and SIP002) in `internal/profile/sharelink.go`, with golden tests per contracts/profile-import.md
+- Proxy-protocol adapter in `internal/engine/singbox/adapter.go` (kind `Outbound`) compiling VLESS (Reality, ws, grpc), VMess, Trojan, and Shadowsocks outbounds, with config-compile tests
+- Test servers or links for those protocols in the test lab
 
 ---
 
@@ -240,7 +251,7 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 ### Phase dependencies
 
 - Phase 1 (Setup): none
-- Phase 2 (Foundational): after Phase 1; **blocks everything below**. Spikes T008-T011 run first, then gate T012, then T013-T028
+- Phase 2 (Foundational): after Phase 1 including T007a (test lab) and T007b (dependency check); **blocks everything below**. Spikes T008-T011 run first, then gate T012, then T013-T028
 - Phases 3-7: after Phase 2 and T012
 - Phase 8: after the stories you ship
 

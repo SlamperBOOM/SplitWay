@@ -7,7 +7,8 @@ How to prove the feature works end to end. Contracts: [ipc-api.md](contracts/ipc
 - Windows 11 x64, a **VM or spare machine** for leak tests (the tests change routes and firewall filters).
 - Go 1.26+ (Wails v3 requirement; 1.27.1 is installed on the dev machine), Node.js for the frontend, Wails v3 CLI.
 - Pinned engines fetched and verified: `go run ./tools/fetchengines` (reads `engines/engines.lock`).
-- A test VPN server per protocol (docker or VPS), and a **probe server** reachable both directly and through the VPN that returns the caller's source IP (for example a tiny HTTP echo on a host you control).
+- Client configs for existing servers: an AmneziaWG 3.1 `.conf` and an OpenVPN `.ovpn` with inline certificates (the only v1 protocols), kept outside the repo in `CustomVPNClient-lab\`.
+- Probe targets: two public services that return the caller's source IP on different addresses (for example `api.ipify.org` and `ifconfig.me`), so one can be bypassed and one tunneled. Used by tests only; the client itself calls no third-party hosts.
 
 ## Build and unit tests (no admin rights)
 

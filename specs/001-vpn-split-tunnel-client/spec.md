@@ -30,7 +30,7 @@ A user imports a connection profile from a file or a share link, picks it from a
 
 **Acceptance Scenarios**:
 
-1. **Given** a valid AmneziaWG, OpenVPN, or VLESS/VMess/Trojan/Shadowsocks profile, **When** the user imports it, **Then** it appears in the profile list with its name and protocol.
+1. **Given** a valid AmneziaWG or OpenVPN profile, **When** the user imports it, **Then** it appears in the profile list with its name and protocol.
 2. **Given** an imported profile, **When** the user clicks Connect, **Then** the state changes to "Connecting" and then "Connected", and all traffic uses the VPN.
 3. **Given** an active connection, **When** the user clicks Disconnect, **Then** normal routing is fully restored.
 4. **Given** an invalid or unsupported profile file, **When** the user imports it, **Then** the client rejects it with a message that names the problem and stores nothing.
@@ -120,7 +120,7 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 
 ### Functional Requirements
 
-- **FR-001**: The system MUST let users import connection profiles from files and share links for AmneziaWG, OpenVPN, VLESS, VMess, Trojan, and Shadowsocks.
+- **FR-001**: The system MUST let users import connection profiles from files for AmneziaWG and OpenVPN. (VLESS, VMess, Trojan, and Shadowsocks share links are deferred to a later version.)
 - **FR-002**: The system MUST validate a profile on import and reject invalid ones with a specific error without storing them.
 - **FR-003**: Users MUST be able to list, rename, edit, delete, connect, and disconnect profiles.
 - **FR-004**: The system MUST show connection state (Disconnected, Connecting, Connected, Reconnecting, Failed), current profile, and live traffic totals.
@@ -129,7 +129,7 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 - **FR-007**: In whitelist mode, only targets matching a rule MUST use the VPN and all other traffic MUST bypass it.
 - **FR-008**: A rule target MUST be one of: exact domain, wildcard domain, single IP address, CIDR range, or application.
 - **FR-008a**: An application rule MUST apply to the named application and to every process it launches.
-- **FR-009**: The system MUST resolve rule precedence deterministically: the most specific match wins, and the matching rule MUST be inspectable by the user.
+- **FR-009**: The system MUST resolve rule precedence deterministically: the most specific match wins, and the matching rule MUST be inspectable by the user. All rules in one list share one action (set by the mode), so precedence decides which rule is reported as the match, not the action.
 - **FR-010**: Each mode MUST keep its own rule list, and switching modes MUST NOT delete either list.
 - **FR-011**: Users MUST be able to edit rules while connected, and changes MUST apply without a full reconnect.
 - **FR-012**: The system MUST support importing and exporting rule lists as plain text, and report invalid lines with their line number.
@@ -144,7 +144,7 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 - **FR-020**: The system MUST provide readable logs and a way to export them for troubleshooting, without secrets.
 - **FR-021**: The system MUST allow the user to choose whether the local network stays reachable while connected.
 - **FR-022**: The system MUST allow only one active connection at a time.
-- **FR-023**: After an unexpected drop or a network change (adapter switch, sleep and wake), the system MUST reconnect automatically with growing pauses between attempts and show "Reconnecting". The kill-switch policy MUST stay active during attempts. The user MUST be able to cancel reconnecting.
+- **FR-023**: After an unexpected drop or a network change (adapter switch, sleep and wake), the system MUST reconnect automatically with growing pauses between attempts and show "Reconnecting". The kill-switch policy MUST stay active during attempts. The user MUST be able to cancel reconnecting. The pause between attempts MUST NOT exceed 60 seconds. If the server rejects the credentials during reconnecting, the system MUST stop retrying and enter "Failed" with the reason.
 - **FR-024**: The system MUST offer two settings, "start with Windows" and "connect on start", both off by default. When "connect on start" is on, the system MUST connect the last used profile at startup.
 
 ### Key Entities
@@ -171,9 +171,14 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 ## Assumptions
 
 - v1 targets Windows 11 on x64 only; other platforms are out of scope.
+- v1 supports AmneziaWG and OpenVPN only. VLESS, VMess, Trojan, and Shadowsocks are deferred to a later version; the engine adapter boundary keeps them addable without changes to routing or the GUI. Any requirement that says "every supported protocol" means these two in v1.
 - The user has administrator rights to install the client's background service once.
 - Users bring their own servers or subscriptions; the product does not sell or host VPN service.
-- The AmneziaWG version to support is "3.1" as given by the user; the exact protocol version and its client engine are verified during planning.
+- The AmneziaWG version to support is "3.1" as given by the user; the exact protocol version and its client engine are verified in spike S-1 before implementation starts. If no engine passes, AmneziaWG moves out of v1.
+- A rule change applies to new connections; connections already open when the rule changes are not reset.
+- Domain rules do not cover traffic that bypasses system DNS (encrypted DNS inside an application, hard-coded IP addresses); this limit is documented for users.
+- An application rule whose executable path no longer exists stays in the list and the GUI shows a warning on it.
+- If the background service is stopped or missing, the GUI shows that state with a way to start it and does not offer Connect.
 - Supported protocols run through existing engines; the product does not invent a new protocol.
 - Rule targets by application are matched by executable path; matching by process signature is a later improvement.
 - Domain rules work by resolved IP addresses; other sites sharing an address (for example behind one CDN) may follow the same rule. This limit is documented for users.

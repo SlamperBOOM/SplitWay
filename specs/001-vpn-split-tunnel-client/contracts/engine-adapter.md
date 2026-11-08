@@ -36,7 +36,7 @@ type Exit struct {
 
 | Package | Exit kind | Notes |
 |---------|-----------|-------|
-| `engine/singbox` (proxy) | `Outbound` | VLESS, VMess, Trojan, Shadowsocks; also hosts the data plane process |
+| `engine/singbox` | data plane | Hosts the data plane process in v1; the proxy protocols (VLESS, VMess, Trojan, Shadowsocks, kind `Outbound`) are deferred after v1 |
 | `engine/awg` | `Outbound` (fork `awg` endpoint) or `Interface` (fallback) | Decided by spike S-1 |
 | `engine/openvpn` | `Interface` | `--route-nopull`, management interface on 127.0.0.1 for state and byte counts |
 

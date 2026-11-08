@@ -8,7 +8,7 @@ Persistence: versioned JSON in `%ProgramData%\CustomVPNClient\` (`schemaVersion`
 |-------|------|-------|
 | `id` | UUID | Immutable, generated on import |
 | `name` | string | 1-64 chars, unique (case-insensitive) |
-| `protocol` | enum | `amneziawg`, `openvpn`, `vless`, `vmess`, `trojan`, `shadowsocks` |
+| `protocol` | enum | `amneziawg`, `openvpn`, `vless`, `vmess`, `trojan`, `shadowsocks`; v1 accepts only `amneziawg` and `openvpn`, the others are reserved |
 | `settings` | object | Protocol-specific, validated by that protocol's importer (see [contracts/profile-import.md](contracts/profile-import.md)); contains no secrets |
 | `secretRef` | string? | ID of encrypted blob (private key, password, UUID, token) |
 | `policyId` | UUID | Routing Policy used by this profile; one policy may serve several profiles |
@@ -79,14 +79,17 @@ Validation per kind:
 
 ```text
 Disconnected --connect--> Connecting --policy applied + probe ok--> Connected
-Connecting --error/timeout--> Failed --user/ack--> Disconnected
+Connecting --error/timeout--> Failed --error event published, automatic--> Disconnected
 Connected --unexpected drop / network change--> Reconnecting
 Reconnecting --success--> Connected
+Reconnecting --credentials rejected--> Failed
 Reconnecting --user cancel--> Disconnected
 Connected --disconnect--> Disconnected
 ```
 
 Rules:
+- `Failed` is transient: the service publishes the error (kept in `lastError`) and moves to `Disconnected` at once; the GUI keeps showing `lastError` until the user dismisses it.
+- Reconnect pauses grow from 1 s and are capped at 60 s (FR-023); only a rejected-credentials error ends `Reconnecting` by itself.
 - `Connected` is entered only after policy filters are installed and a verification probe confirms a tunneled and a bypassed destination use the expected path (FR-017).
 - While `Reconnecting`, kill-switch filters stay installed when `killSwitch` is true; when false, filters are removed and direct routing is restored, state still shows `Reconnecting` (FR-023, User Story 5).
 - Only one session exists at a time (FR-022); `connect` during another session first runs `disconnect`.

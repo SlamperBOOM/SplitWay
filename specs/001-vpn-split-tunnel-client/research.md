@@ -12,7 +12,7 @@
   - Link sing-box as a Go library: its licence (GPL-3.0-or-later plus a name-use clause) would apply to our binary; a sidecar keeps the boundary clean.
 - **SPIKE S-2**: confirm sing-box process rules cover child processes (FR-008a) on Windows, and that the local `rule_set` reloads on file change within 5 s (FR-011, SC-004).
 
-## R2. Proxy protocols (VLESS, VMess, Trojan, Shadowsocks)
+## R2. Proxy protocols (VLESS, VMess, Trojan, Shadowsocks) - deferred after v1
 
 - **Decision**: Native sing-box outbounds. Share links (`vless://`, `vmess://`, `trojan://`, `ss://`) are parsed by our importer into an internal profile and compiled to sing-box outbound JSON.
 - **Rationale**: First-class support, no extra engine.

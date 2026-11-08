@@ -6,7 +6,7 @@
 
 ## Summary
 
-A Windows 11 VPN client that imports profiles for AmneziaWG 3.1, OpenVPN, and VLESS/VMess/Trojan/Shadowsocks and applies per-profile split tunneling in blacklist or whitelist mode (domains, IP/CIDR, applications).
+A Windows 11 VPN client that imports profiles for AmneziaWG 3.1 and OpenVPN (VLESS, VMess, Trojan, and Shadowsocks are deferred after v1) and applies per-profile split tunneling in blacklist or whitelist mode (domains, IP/CIDR, applications).
 
 Approach: one **data plane** decides, for every flow, "tunnel or bypass". A pinned **sing-box** sidecar owns the system TUN adapter and the route rules, because it already supports process-based, CIDR, and DNS-split rules. Protocol engines only provide an **exit**: native sing-box outbounds for proxy protocols, the Amnezia sing-box `awg` endpoint (or the AmneziaWG Windows adapter as fallback) for AmneziaWG, and `openvpn.exe` on its own adapter for OpenVPN. A privileged **Windows service** (Go) compiles the user's policy into engine configs, supervises the sidecars, applies Windows Filtering Platform (WFP) kill-switch filters, and restores network state. An unprivileged **Wails GUI** talks to it over a named pipe. See [research.md](research.md) for decisions and open spikes.
 
@@ -29,6 +29,22 @@ Approach: one **data plane** decides, for every flow, "tunnel or bypass". A pinn
 **Constraints**: GUI unprivileged; service accepts only typed requests (no arbitrary paths or commands); fail-closed on policy failure; no telemetry; sidecar binaries pinned and checksum-verified; sing-box licence (GPL-3.0-or-later with a name-use clause) means it runs as a separate process, never linked
 
 **Scale/Scope**: single user, 1-50 profiles, 0-5,000 rules per list, one active connection
+
+### Dependencies (licence and maintenance, per constitution)
+
+Status "known" = stated from upstream pages seen during research; "verify" = must be confirmed in task T007b before the dependency is added.
+
+| Dependency | Role | Licence | Maintenance | Status |
+|------------|------|---------|-------------|--------|
+| Wails v3 | GUI, tray | MIT | v3.0.0 stable released | known |
+| sing-box (upstream or Amnezia fork) | Data plane, proxy protocols, `awg` endpoint in fork | GPL-3.0-or-later with name-use clause; run as separate process only | upstream active (1.14.x line); fork 3.1 support unconfirmed | known; fork verify (S-1) |
+| OpenVPN 2.7.x | OpenVPN exit | GPL-2.0 (separate process) | active; 2.7.5 route regression reported | verify |
+| amneziawg-go / amneziawg-windows | AmneziaWG fallback exit | MIT | recent updates | known |
+| go-winio | Named pipe server and ACLs | MIT | Microsoft-maintained | verify |
+| Go WFP binding (candidate: `github.com/tailscale/wf`) | Kill-switch filters | BSD-3-Clause | maintained by Tailscale | verify |
+| `golang.org/x/sys/windows` | Win32 calls, DPAPI, service | BSD-3-Clause | Go project | known |
+
+Any dependency that fails the check is replaced before use; any addition later must extend this table.
 
 ## Constitution Check
 
@@ -73,7 +89,8 @@ cmd/
 internal/
 ├── rules/                   # Pure: parser, matcher, precedence, explain
 ├── policy/                  # Rule list + mode -> engine-neutral routing plan
-├── profile/                 # Importers (conf, ovpn, share links), validation, store
+├── profile/                 # Importers (conf, ovpn, share links), validation
+├── store/                   # Versioned JSON store, settings, DPAPI-backed secrets
 ├── engine/
 │   ├── adapter.go           # Adapter interface, state events
 │   ├── singbox/             # sing-box config compiler + process supervisor
@@ -85,7 +102,12 @@ internal/
 └── logging/                 # Redacting structured logger
 frontend/                    # Wails web UI (profiles, rules, status, settings)
 engines/                     # engines.lock (versions + sha256); binaries fetched at build
+tools/                       # fetchengines (download and verify), check.ps1 (merge gate)
+spikes/                      # Throwaway harnesses for spikes S-1..S-4
+installer/                   # Installer for service, engines, GUI
+docs/                        # User guide
 tests/
+├── fakeengine/              # Fake engine executable for adapter tests
 ├── contract/                # IPC and adapter contract tests
 ├── integration/             # Service + fake engine
 ├── leak/                    # VM-based leak scenarios
@@ -98,5 +120,5 @@ tests/
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
-| Two representations of the policy: the pure `rules` evaluator and the compiled sing-box config | The evaluator powers "test a target" and unit tests (Principle III, FR-013); sing-box enforces traffic | Using sing-box alone would make explanations and fast tests impossible. A shared golden corpus in `tests/testdata` runs through both to prove they agree |
+| Two representations of the policy: the pure `rules` evaluator and the compiled sing-box config | The evaluator powers "test a target" and unit tests (Principle III, FR-013); sing-box enforces traffic | Using sing-box alone would make explanations and fast tests impossible. Agreement is proven in three layers: the corpus `tests/testdata/rules/corpus.json` runs through the evaluator (unit), through the config compiler (golden JSON), and in the VM leak harness the observed path of each corpus target is compared with the evaluator's action. The evaluator takes an immutable resolved-address snapshot as input, so it stays pure |
 | Three sidecar processes (sing-box, OpenVPN, optional AmneziaWG adapter) | Each protocol family needs its proven engine (Principle I) | A single custom engine would mean writing protocols ourselves, forbidden by the constitution |
