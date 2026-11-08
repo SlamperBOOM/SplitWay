@@ -1,0 +1,45 @@
+# Contract: Engine Adapter
+
+Every protocol exit implements this Go interface in `internal/engine`. Nothing outside an adapter package may mention a protocol by name (Constitution II).
+
+```go
+type Adapter interface {
+    // Prepare validates the profile and resolves binaries; no network side effects.
+    Prepare(ctx context.Context, p profile.Profile, secrets Secrets) (Exit, error)
+    // Start launches the engine and returns once the exit is usable or has failed.
+    Start(ctx context.Context) error
+    Stop(ctx context.Context) error
+    Events() <-chan Event   // StateChanged, Traffic, Error
+}
+
+// Exit tells the data plane how to reach the VPN.
+type Exit struct {
+    // Exactly one of the following is set.
+    Outbound  json.RawMessage // native sing-box outbound/endpoint (proxy protocols, awg fork)
+    Interface string          // OS adapter name for a bind_interface direct outbound (OpenVPN, awg fallback)
+    DNS       []netip.Addr    // resolver reachable only through this exit (FR-014)
+    HasIPv6   bool            // drives FR-015
+    ServerIPs []netip.Addr    // must always bypass the tunnel so the VPN can reach its server
+}
+```
+
+## Behaviour rules
+
+1. `Start` MUST fail with a typed error (`AUTH_FAILED`, `SERVER_UNREACHABLE`, `ENGINE_START_FAILED`) and leave no process, adapter, or filter behind.
+2. `Stop` MUST be idempotent and MUST terminate child processes within 5 s, then force-kill.
+3. `Events` MUST emit `StateChanged{Up}` only when the exit can carry traffic, and `StateChanged{Down, Reason}` on any unexpected drop. The session layer owns reconnect; adapters never retry on their own.
+4. Adapters MUST NOT modify system routes, DNS, or firewall; only the platform layer does.
+5. Secrets arrive as in-memory values and MUST NOT be written to logs or command lines (use config files with restrictive ACLs or stdin/management channels).
+6. Sidecar binary hash MUST be verified against `engines/engines.lock` before launch.
+
+## Implementations
+
+| Package | Exit kind | Notes |
+|---------|-----------|-------|
+| `engine/singbox` (proxy) | `Outbound` | VLESS, VMess, Trojan, Shadowsocks; also hosts the data plane process |
+| `engine/awg` | `Outbound` (fork `awg` endpoint) or `Interface` (fallback) | Decided by spike S-1 |
+| `engine/openvpn` | `Interface` | `--route-nopull`, management interface on 127.0.0.1 for state and byte counts |
+
+## Contract tests
+
+`tests/contract/adapter_test.go` runs one suite against every adapter using a fake engine binary that can: start OK, fail auth, hang, exit unexpectedly, and ignore SIGTERM. Asserts rules 1-3 and that no process remains after `Stop`.
