@@ -1,50 +1,77 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+# CustomVPNClient Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Wrap Proven Cores, Never Custom Crypto (NON-NEGOTIABLE)
+The client MUST NOT implement VPN protocols or cryptographic primitives itself. Each protocol is
+provided by an existing, maintained engine: AmneziaWG, OpenVPN, and a sing-box/Xray-class core for
+VLESS, VMess, Trojan, and Shadowsocks. The project owns profile management, routing policy, the
+privileged service, and the GUI.
+Rationale: protocol and crypto bugs are security bugs; maintained cores receive upstream fixes.
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+### II. Protocol Adapter Boundary
+Every engine MUST sit behind one common adapter contract (start, stop, status, traffic stats, error
+events). Core code MUST NOT contain protocol-specific branches outside its adapter. Adding a
+protocol MUST NOT require changes to the routing engine or the GUI.
+Rationale: keeps split tunneling protocol-independent and engines replaceable.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### III. Split Tunneling Is Fail-Closed and Protocol-Independent
+Routing policy supports two modes: blacklist (listed targets bypass the VPN, all else tunnels) and
+whitelist (only listed targets use the VPN, all else bypasses). Targets include domains, IP/CIDR,
+and applications. The rule evaluator MUST be a pure, deterministic function with no I/O so it is
+testable alone. If the policy cannot be applied or verified, the client MUST NOT report
+"connected"; it MUST either block traffic or disconnect, per a user-visible kill-switch setting.
+Rationale: a silent leak defeats the purpose of a VPN.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### IV. Test-First for Routing and Config Parsing (NON-NEGOTIABLE)
+Tests MUST be written and observed failing before implementation of: rule matching, rule
+conflict resolution, profile/config import and validation, and platform route/filter planning.
+Platform effects (routes, firewall filters, adapters) MUST be behind interfaces so planning logic
+is tested without administrator rights.
+Rationale: routing logic is where correctness bugs hide and where manual testing is slowest.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### V. Least Privilege
+The GUI MUST run unprivileged. Network changes (adapters, routes, firewall filters, engine
+processes) MUST be done by a separate privileged Windows service reached over an authenticated
+local IPC channel. The service MUST validate every request and MUST NOT execute arbitrary
+commands or paths supplied by the GUI.
+Rationale: a GUI exploit must not become local privilege escalation.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+### VI. Secrets and Privacy
+Private keys, passwords, and tokens MUST be stored using OS-protected storage (DPAPI or
+equivalent), never in plain text profiles or logs. Logs MUST NOT contain secrets, full
+destination lists, or traffic content. No telemetry or network calls other than those the user
+configured.
+Rationale: the tool handles the user's most sensitive network data.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+### VII. Simplicity
+Start with the smallest design that meets the spec. New abstractions, dependencies, and settings
+MUST be justified by a current requirement, not a future one.
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+## Technology Constraints
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+- Target platform for v1: Windows 11 only. Other platforms are out of scope until amended here.
+- Core language: Go. GUI: Wails (web UI over Go backend), unless the plan documents a justified change.
+- Virtual adapter: Wintun (or the engine's own TUN support). Traffic steering via routes and the
+  Windows Filtering Platform where required.
+- Engine binaries MUST be pinned to a version and verified by checksum or signature at build time.
+- Profiles are stored as versioned files; import accepts each engine's native format
+  (`.conf`, `.ovpn`, share links such as `vless://`).
+
+## Development Workflow
+
+- Spec-driven: constitution, spec, plan, tasks, then implementation, using Spec Kit.
+- Every change MUST pass `go vet`, linting, and the unit test suite before merge.
+- Features that touch routing or the privileged service MUST include a leak-test scenario
+  (traffic to a bypassed target and to a tunneled target observed on the correct interface).
+- Dependency additions MUST state license and maintenance status in the plan.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution supersedes other practices. Amendments require a written change with
+rationale, a version bump, and review of dependent specs and plans. Versioning is semantic:
+MAJOR for removed or redefined principles, MINOR for added principles or sections, PATCH for
+clarifications. Every plan MUST include a Constitution Check against these principles, and any
+violation MUST be justified in the plan's complexity table.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Version**: 1.0.0 | **Ratified**: 2026-11-08 | **Last Amended**: 2026-11-08
