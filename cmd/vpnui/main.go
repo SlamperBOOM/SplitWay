@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/icons"
 
 	"customvpnclient/frontend"
+	"customvpnclient/internal/ipc"
 )
 
 func main() {
@@ -18,6 +19,7 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.customvpnclient.ui",
 		},
+		Services: []application.Service{application.NewService(&VPN{pipe: ipc.PipeName})},
 	})
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{

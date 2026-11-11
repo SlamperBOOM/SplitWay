@@ -79,16 +79,16 @@ func TestBuildConfigRejectsTamperedSettings(t *testing.T) {
 func TestParseMgmt(t *testing.T) {
 	cases := map[string]mgmtEvent{
 		">STATE:1794428126,CONNECTED,SUCCESS,10.8.0.2,203.0.113.5,64630,,,fd42::2": {kind: evConnected, remote: "203.0.113.5"},
-		">STATE:1794428126,RECONNECTING,ping-restart,,,,,":                            {kind: evDown, reason: "ping-restart"},
-		">STATE:1794428126,EXITING,SIGTERM,,,,,":                                      {kind: evDown, reason: "SIGTERM"},
-		">STATE:1794428126,WAIT,,,,,,":                                                {kind: evNone},
-		">BYTECOUNT:4262,9950":                                                        {kind: evBytes, in: 4262, out: 9950},
-		">PASSWORD:Need 'Auth' username/password":                                     {kind: evNeedAuth},
-		">PASSWORD:Verification Failed: 'Auth'":                                       {kind: evAuthFailed},
-		">HOLD:Waiting for hold release:0":                                            {kind: evHold},
-		">FATAL:Cannot open TUN/TAP dev":                                              {kind: evFatal, reason: "Cannot open TUN/TAP dev"},
-		"ENTER PASSWORD:":                                                             {kind: evPasswordPrompt},
-		"SUCCESS: real-time state notification set to ON":                             {kind: evNone},
+		">STATE:1794428126,RECONNECTING,ping-restart,,,,,":                         {kind: evDown, reason: "ping-restart"},
+		">STATE:1794428126,EXITING,SIGTERM,,,,,":                                   {kind: evDown, reason: "SIGTERM"},
+		">STATE:1794428126,WAIT,,,,,,":                                             {kind: evNone},
+		">BYTECOUNT:4262,9950":                                                     {kind: evBytes, in: 4262, out: 9950},
+		">PASSWORD:Need 'Auth' username/password":                                  {kind: evNeedAuth},
+		">PASSWORD:Verification Failed: 'Auth'":                                    {kind: evAuthFailed},
+		">HOLD:Waiting for hold release:0":                                         {kind: evHold},
+		">FATAL:Cannot open TUN/TAP dev":                                           {kind: evFatal, reason: "Cannot open TUN/TAP dev"},
+		"ENTER PASSWORD:":                                                          {kind: evPasswordPrompt},
+		"SUCCESS: real-time state notification set to ON":                          {kind: evNone},
 	}
 	for line, want := range cases {
 		if got := parseMgmt(line); got != want {
