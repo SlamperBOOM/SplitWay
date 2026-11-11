@@ -65,7 +65,11 @@ func start(t *testing.T, c adapterCase, scenario string, timeout time.Duration) 
 	if _, err := a.Prepare(ctx, p, nil); err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	return a, a.Start(ctx)
+	x, err := a.Start(ctx)
+	if err == nil && x.Interface == "" && len(x.Outbound) == 0 {
+		t.Fatal("Start returned an Exit with neither Interface nor Outbound")
+	}
+	return a, err
 }
 
 func waitEvent(t *testing.T, a engine.Adapter, kind engine.EventKind, within time.Duration) engine.Event {

@@ -1,0 +1,204 @@
+package singbox
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"customvpnclient/internal/engine"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files")
+
+const goldenDir = "../../../tests/testdata/golden/singbox"
+
+// pinnedBinary is the sing-box fetched by tools/fetchengines; tests use it for `sing-box check`
+// when present.
+const pinnedBinary = "../../../engines/bin/sing-box/sing-box.exe"
+
+func addrs(s ...string) []netip.Addr {
+	out := make([]netip.Addr, len(s))
+	for i, a := range s {
+		out[i] = netip.MustParseAddr(a)
+	}
+	return out
+}
+
+var awgExit = engine.Exit{Interface: "cvpn-awg", DNS: addrs("1.1.1.1", "1.0.0.1"), ServerIPs: addrs("198.51.100.77")}
+
+var cases = map[string]Input{
+	"awg-off-local":   {Exit: awgExit, AllowLocalNetwork: true},
+	"awg-off-nolocal": {Exit: awgExit, AllowLocalNetwork: false},
+	"ovpn-off-ipv6": {Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
+		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true}, AllowLocalNetwork: true},
+}
+
+// cfg is the subset of the sing-box config the assertions read.
+type cfg struct {
+	DNS struct {
+		Servers []struct {
+			Type, Tag, Server, Detour string
+		} `json:"servers"`
+		Final string `json:"final"`
+	} `json:"dns"`
+	Inbounds []struct {
+		Type                string   `json:"type"`
+		InterfaceName       string   `json:"interface_name"`
+		Address             []string `json:"address"`
+		AutoRoute           bool     `json:"auto_route"`
+		StrictRoute         bool     `json:"strict_route"`
+		RouteExcludeAddress []string `json:"route_exclude_address"`
+	} `json:"inbounds"`
+	Outbounds []struct {
+		Type, Tag     string
+		BindInterface string `json:"bind_interface"`
+	} `json:"outbounds"`
+	Route struct {
+		Final               string           `json:"final"`
+		AutoDetectInterface bool             `json:"auto_detect_interface"`
+		Rules               []map[string]any `json:"rules"`
+	} `json:"route"`
+}
+
+func compile(t *testing.T, in Input) (cfg, []byte) {
+	t.Helper()
+	b, err := Compile(in)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	var c cfg
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	return c, b
+}
+
+func TestCompileGolden(t *testing.T) {
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, got := compile(t, in)
+			path := filepath.Join(goldenDir, name+".json")
+			if *update {
+				_ = os.MkdirAll(goldenDir, 0o750)
+				if err := os.WriteFile(path, got, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("golden missing (go test -update): %v", err)
+			}
+			if !bytes.Equal(bytes.TrimSpace(want), bytes.TrimSpace(got)) {
+				t.Errorf("golden mismatch for %s\n got: %s", name, got)
+			}
+		})
+	}
+}
+
+func TestCompileStructure(t *testing.T) {
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			c, _ := compile(t, in)
+			if len(c.Inbounds) != 1 || c.Inbounds[0].Type != "tun" || !c.Inbounds[0].AutoRoute || !c.Inbounds[0].StrictRoute {
+				t.Fatalf("want one strict auto-route TUN inbound: %+v", c.Inbounds)
+			}
+			tun := c.Inbounds[0]
+			if tun.InterfaceName != TunName {
+				t.Errorf("TUN name %q, want %q", tun.InterfaceName, TunName)
+			}
+			// IPv6 always enters the TUN, so it can be rejected instead of leaking (FR-015).
+			if len(tun.Address) != 2 {
+				t.Errorf("TUN needs an IPv4 and an IPv6 address: %v", tun.Address)
+			}
+			tunNet := netip.MustParsePrefix(tun.Address[0])
+			for _, r := range localRanges {
+				if p := netip.MustParsePrefix(r); p.Overlaps(tunNet) {
+					t.Errorf("TUN subnet %s overlaps excluded local range %s", tunNet, p)
+				}
+			}
+			if tunNet.Masked() != TunPrefix {
+				t.Errorf("TunPrefix %s differs from the TUN subnet %s", TunPrefix, tunNet)
+			}
+			for _, ip := range in.Exit.ServerIPs {
+				if !slices.Contains(tun.RouteExcludeAddress, netip.PrefixFrom(ip, ip.BitLen()).String()) {
+					t.Errorf("server %s not excluded from the TUN", ip)
+				}
+			}
+			hasLocal := slices.Contains(tun.RouteExcludeAddress, "192.168.0.0/16") && slices.Contains(tun.RouteExcludeAddress, "fe80::/10")
+			if hasLocal != in.AllowLocalNetwork {
+				t.Errorf("local ranges excluded = %v, AllowLocalNetwork = %v", hasLocal, in.AllowLocalNetwork)
+			}
+			var vpn bool
+			for _, o := range c.Outbounds {
+				if o.Tag == "vpn" && o.Type == "direct" && o.BindInterface == in.Exit.Interface {
+					vpn = true
+				}
+			}
+			if !vpn || c.Route.Final != "vpn" || !c.Route.AutoDetectInterface {
+				t.Errorf("mode off must send everything to the exit via bind_interface: final=%q outbounds=%+v", c.Route.Final, c.Outbounds)
+			}
+			var hijack, reject6 bool
+			for _, r := range c.Route.Rules {
+				if r["action"] == "hijack-dns" {
+					hijack = true
+				}
+				if r["action"] == "reject" && r["ip_version"] == float64(6) {
+					reject6 = true
+				}
+			}
+			if !hijack {
+				t.Error("DNS is not hijacked into sing-box (FR-014)")
+			}
+			if reject6 == in.Exit.HasIPv6 {
+				t.Errorf("IPv6 reject rule = %v with HasIPv6 = %v", reject6, in.Exit.HasIPv6)
+			}
+			final := false
+			for _, s := range c.DNS.Servers {
+				final = final || (s.Tag == c.DNS.Final && s.Server == in.Exit.DNS[0].String() && s.Detour == "vpn")
+			}
+			if !final {
+				t.Errorf("final DNS server is not the exit resolver %s through the tunnel: %+v", in.Exit.DNS[0], c.DNS)
+			}
+		})
+	}
+}
+
+func TestCompileRejects(t *testing.T) {
+	for name, in := range map[string]Input{
+		"outbound exit":  {Exit: engine.Exit{Outbound: json.RawMessage(`{}`), DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"no interface":   {Exit: engine.Exit{DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"no dns":         {Exit: engine.Exit{Interface: "x", ServerIPs: awgExit.ServerIPs}},
+		"no server ips":  {Exit: engine.Exit{Interface: "x", DNS: awgExit.DNS}},
+		"quote in alias": {Exit: engine.Exit{Interface: `a"b`, DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+	} {
+		if _, err := Compile(in); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+// TestCompileAcceptedBySingBox runs the pinned binary's config check, so the golden files are
+// known to be valid for the exact sing-box version we ship.
+func TestCompileAcceptedBySingBox(t *testing.T) {
+	if _, err := os.Stat(pinnedBinary); err != nil {
+		t.Skip("pinned sing-box not fetched (go run ./tools/fetchengines)")
+	}
+	for name, in := range cases {
+		_, b := compile(t, in)
+		p := filepath.Join(t.TempDir(), name+".json")
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(pinnedBinary, "check", "-c", p).CombinedOutput()
+		if err != nil || strings.Contains(string(out), "WARN") {
+			t.Errorf("%s: sing-box check: %v\n%s", name, err, out)
+		}
+	}
+}

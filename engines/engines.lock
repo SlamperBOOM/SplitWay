@@ -10,7 +10,7 @@
         "sing-box.exe": "8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9",
         "libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928"
       },
-      "note": "Hashes from the artifact the user downloaded 2026-11-11; URL follows the release naming and is not yet fetched by tools/fetchengines (GitHub unreachable from the dev sandbox). Build tags include with_wireguard and with_openvpn; no AmneziaWG"
+      "note": "Hashes from the artifact the user downloaded 2026-11-11; fetched and verified by tools/fetchengines 2026-11-11. Build tags include with_wireguard and with_openvpn; no AmneziaWG"
     },
     {
       "name": "openvpn",
@@ -18,7 +18,10 @@
       "url": "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.9-I001-amd64.msi",
       "sha256": "47abc38a15c217b848fe099332a8523500fcbf2ebf8a1eaa7d5648c6e75079aa",
       "license": "GPL-2.0; separate process only",
-      "note": "MSI; openvpn.exe hash inside it is pinned when the installer task (T105) extracts it. URL follows the community download naming, not yet fetched by tools/fetchengines"
+      "note": "MSI installs to %ProgramFiles%\\OpenVPN; binaries hashed from an administrative extract (msiexec /a) 2026-11-12, checked by the service before each launch. Fetched and verified by tools/fetchengines 2026-11-11",
+      "binaries": {
+        "openvpn.exe": "0b9b5ad60279b912ae826da5e13a57750fdc918d9ec28b73f031aaffef8dd485"
+      }
     },
     {
       "name": "amneziawg",
@@ -26,7 +29,10 @@
       "url": "https://github.com/amnezia-vpn/amneziawg-windows-client/releases/download/3.1.0/amneziawg-amd64-3.1.0.msi",
       "sha256": "a1b48ea8699cd347832a3691d832004574ef8ad65bcf887611ac8acb99b7de8b",
       "license": "MIT",
-      "note": "AmneziaWG 3.1 exit chosen by T012 after spike S-1 passed. URL assumed from the release naming, not yet fetched by tools/fetchengines"
+      "note": "AmneziaWG 3.1 exit chosen by T012 after spike S-1 passed. MSI installs to %ProgramFiles%\\AmneziaWG; binary hashed from an administrative extract 2026-11-12. Fetched and verified by tools/fetchengines 2026-11-11",
+      "binaries": {
+        "amneziawg.exe": "ba446f6e1a4093e43a65d6ff45f4b8c7b6485dc419327eedaa1a218549740e3a"
+      }
     }
   ]
 }

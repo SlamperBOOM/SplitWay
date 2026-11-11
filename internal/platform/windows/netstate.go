@@ -1,0 +1,81 @@
+package windows
+
+import (
+	"fmt"
+	"net"
+	"os/exec"
+	"strconv"
+	"syscall"
+
+	win "golang.org/x/sys/windows"
+)
+
+// ExitRouteMetric keeps the exit's default route below every normal default route.
+const ExitRouteMetric = 9000
+
+// ExitRoutes is the RouteManager backed by netsh. Routes go to the active store only, so a
+// reboot clears anything a crash left behind; recovery removes them earlier (T046, S-4 lesson).
+type ExitRoutes struct {
+	Run   func(args ...string) error // netsh with these arguments
+	Index func(alias string) (int, error)
+}
+
+// NewExitRoutes returns the real implementation.
+func NewExitRoutes() ExitRoutes {
+	return ExitRoutes{Run: netsh, Index: func(alias string) (int, error) {
+		i, err := net.InterfaceByName(alias)
+		if err != nil {
+			return 0, err
+		}
+		return i.Index, nil
+	}}
+}
+
+var _ RouteManager = ExitRoutes{}
+
+// AddExitRoute adds 0.0.0.0/0 (and ::/0 for an IPv6 exit) on the adapter. The interface is
+// addressed by index: aliases such as "OpenVPN Data Channel Offload" contain spaces.
+func (r ExitRoutes) AddExitRoute(alias string, ipv6 bool) error {
+	idx, err := r.Index(alias)
+	if err != nil {
+		return fmt.Errorf("exit route: %w", err)
+	}
+	if err := r.Run(routeArgs("ipv4", "add", "0.0.0.0/0", idx)...); err != nil {
+		return fmt.Errorf("exit route ipv4: %w", err)
+	}
+	if ipv6 {
+		if err := r.Run(routeArgs("ipv6", "add", "::/0", idx)...); err != nil {
+			return fmt.Errorf("exit route ipv6: %w", err)
+		}
+	}
+	return nil
+}
+
+// RemoveExitRoute deletes both routes. Best effort: a missing adapter or route already is the
+// wanted state, and netsh reports both as errors.
+func (r ExitRoutes) RemoveExitRoute(alias string) error {
+	idx, err := r.Index(alias)
+	if err != nil {
+		return nil
+	}
+	_ = r.Run(routeArgs("ipv4", "delete", "0.0.0.0/0", idx)...)
+	_ = r.Run(routeArgs("ipv6", "delete", "::/0", idx)...)
+	return nil
+}
+
+func routeArgs(family, verb, prefix string, idx int) []string {
+	a := []string{"interface", family, verb, "route", "prefix=" + prefix, "interface=" + strconv.Itoa(idx)}
+	if verb == "add" {
+		a = append(a, "metric="+strconv.Itoa(ExitRouteMetric))
+	}
+	return append(a, "store=active")
+}
+
+func netsh(args ...string) error {
+	cmd := exec.Command("netsh.exe", args...) // #nosec G204 -- fixed verbs, numeric index, constant prefixes
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: win.CREATE_NO_WINDOW}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("netsh %v: %w: %s", args, err, out)
+	}
+	return nil
+}

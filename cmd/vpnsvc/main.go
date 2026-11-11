@@ -8,9 +8,11 @@ import (
 	"os/signal"
 	"path/filepath"
 
+	"customvpnclient/internal/engine/singbox"
 	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/logging"
 	"customvpnclient/internal/platform/windows"
+	"customvpnclient/internal/platform/windows/wfp"
 	"customvpnclient/internal/policy"
 	"customvpnclient/internal/profile"
 	"customvpnclient/internal/session"
@@ -52,7 +54,12 @@ func dispatch(cmd string) error {
 		}
 		dataDir := store.DefaultDir()
 		log := logging.New(os.Stderr, "info")
-		return recovery(store.New(dataDir), log).Run()
+		filters, err := wfp.Open(true)
+		if err != nil {
+			return err
+		}
+		defer filters.Close()
+		return recovery(store.New(dataDir), log, filters, filepath.Join(dataDir, "run")).Run()
 	case "run":
 		if windows.IsService() {
 			return windows.RunService(run)
@@ -68,11 +75,11 @@ func dispatch(cmd string) error {
 	}
 }
 
-func recovery(st *store.Store, log *slog.Logger) session.Recovery {
+func recovery(st *store.Store, log *slog.Logger, filters windows.FilterManager, workDir string) session.Recovery {
 	return session.Recovery{
-		Filters:  windows.NoopFilters{},
-		Adapters: windows.NoopAdapters{},
-		DNS:      windows.NoopDNS{},
+		Filters:  filters,
+		Adapters: staleExits{routes: windows.NewExitRoutes(), workDir: workDir, e: findEngines()},
+		DNS:      windows.NoopDNS{}, // system DNS is never changed (strict_route, research R1)
 		Store:    st,
 		Log:      log,
 	}
@@ -98,7 +105,18 @@ func run(ctx context.Context) error {
 	log.Info("service starting", "version", version)
 
 	st := store.New(dataDir)
-	if err := recovery(st, log).Run(); err != nil {
+	workDir := filepath.Join(dataDir, "run") // inherits the SYSTEM/Administrators-only ACL
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return err
+	}
+	// shortcut: a dynamic WFP session drops the kill-switch filters if the service dies; sing-box
+	// keeps the TUN up meanwhile. Persistent filters plus recovery are T095.
+	filters, err := wfp.Open(true)
+	if err != nil {
+		return fmt.Errorf("WFP: %w", err)
+	}
+	defer filters.Close()
+	if err := recovery(st, log, filters, workDir).Run(); err != nil {
 		log.Error("startup recovery incomplete", "err", err)
 	}
 
@@ -108,18 +126,36 @@ func run(ctx context.Context) error {
 		return ipc.HelloResult{ServiceVersion: version, Protocol: ipc.ProtocolVersion}, nil
 	})
 	policies := &policy.Repo{Store: st}
-	ipc.RegisterProfile(router, &profile.Repo{
-		Store:         st,
-		Secrets:       &store.Secrets{Dir: filepath.Join(dataDir, "secrets"), P: windows.DPAPI{}, Secure: windows.SecureDir},
-		DefaultPolicy: policies.EnsureDefault,
+	secrets := &store.Secrets{Dir: filepath.Join(dataDir, "secrets"), P: windows.DPAPI{}, Secure: windows.SecureDir}
+	profiles := &profile.Repo{Store: st, Secrets: secrets, DefaultPolicy: policies.EnsureDefault}
+	ipc.RegisterProfile(router, profiles)
+
+	eng := findEngines()
+	if eng.lockErr != nil {
+		log.Error("engines.lock unavailable; connecting will fail", "err", eng.lockErr)
+	}
+	server := ipc.NewServer(router)
+	mgr := session.NewManager(session.Deps{
+		Profiles:     profiles.Get,
+		Secrets:      secrets.Get,
+		Policies:     policies.Get,
+		Engine:       eng.forProfile(workDir),
+		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
+		DataPlaneBin: eng.singBox,
+		Filters:      filters,
+		Routes:       windows.NewExitRoutes(),
+		Verify:       session.Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}.Check,
+		Publish:      server.Publish,
 	})
+	defer mgr.Disconnect() //nolint:errcheck
+	ipc.RegisterSession(router, mgr)
 
 	l, err := ipc.Listen(ipc.PipeName)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", ipc.PipeName, err)
 	}
 	log.Info("service ready")
-	err = ipc.NewServer(router).Serve(ctx, l)
+	err = server.Serve(ctx, l)
 	log.Info("service stopped")
 	return err
 }

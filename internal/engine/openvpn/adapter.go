@@ -1,0 +1,314 @@
+package openvpn
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"customvpnclient/internal/engine"
+	"customvpnclient/internal/profile"
+)
+
+// Adapter runs openvpn.exe as an Interface exit (contracts/engine-adapter.md).
+type Adapter struct {
+	Bin     string // pinned openvpn.exe
+	WorkDir string // service-owned, SYSTEM/Administrators-only directory for config, log, password
+
+	// Overridable for tests.
+	Verify    func(path string) error
+	Resolve   func(ctx context.Context, host string) ([]netip.Addr, error)
+	StartProc func(bin string, args ...string) (*engine.Process, error)
+	PickPort  func() (int, error)
+
+	mu       sync.Mutex
+	settings profile.OpenVPNSettings
+	secrets  engine.Secrets
+	exit     engine.Exit
+	proc     *engine.Process
+	conn     net.Conn
+	wmu      sync.Mutex
+	stopping atomic.Bool
+	events   chan engine.Event
+}
+
+// New returns an adapter for the pinned binary, verified against lock before each launch.
+func New(bin, workDir string, lock engine.Lock) *Adapter {
+	return &Adapter{
+		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary,
+		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		},
+		StartProc: engine.StartProcess,
+		PickPort:  freePort,
+		events:    make(chan engine.Event, 256),
+	}
+}
+
+func (a *Adapter) files() (cfg, pw, log string) {
+	return filepath.Join(a.WorkDir, "openvpn.conf"), filepath.Join(a.WorkDir, "openvpn.mgmt"), filepath.Join(a.WorkDir, "openvpn.log")
+}
+
+// Prepare validates the stored profile and resolves the server names.
+func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine.Secrets) (engine.Exit, error) {
+	var s profile.OpenVPNSettings
+	if err := json.Unmarshal(p.Settings, &s); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn: bad stored settings")
+	}
+	if _, err := BuildConfig(s, secrets); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	if err := a.Verify(a.Bin); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	x := engine.Exit{Interface: DCOAdapter}
+	for _, r := range s.Remotes {
+		ips, err := a.Resolve(ctx, r.Host)
+		if err != nil {
+			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "cannot resolve "+r.Host)
+		}
+		x.ServerIPs = append(x.ServerIPs, ips...)
+	}
+	if len(x.ServerIPs) == 0 {
+		return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no server address")
+	}
+	a.mu.Lock()
+	a.settings, a.secrets, a.exit = s, secrets, x
+	a.mu.Unlock()
+	return x, nil
+}
+
+// Start launches openvpn.exe and returns when it reports CONNECTED.
+func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.proc != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "already started")
+	}
+	a.stopping.Store(false)
+	x, err := a.start(ctx)
+	if err != nil {
+		a.cleanup()
+		return engine.Exit{}, err
+	}
+	return x, nil
+}
+
+func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
+	cfgPath, pwPath, logPath := a.files()
+	cfg, err := BuildConfig(a.settings, a.secrets)
+	if err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	pw := randomHex(16)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "write config: "+err.Error())
+	}
+	if err := os.WriteFile(pwPath, []byte(pw+"\n"), 0o600); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "write management password: "+err.Error())
+	}
+	_ = os.Remove(logPath)
+	if err := a.Verify(a.Bin); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	port, err := a.PickPort()
+	if err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	a.proc, err = a.StartProc(a.Bin, Args(cfgPath, port, pwPath, logPath)...)
+	if err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	if a.conn, err = dialMgmt(ctx, port, a.proc); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "management interface: "+err.Error())
+	}
+	lines := readLines(a.conn)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no connection before deadline")
+		case line, ok := <-lines:
+			if !ok {
+				return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn exited during start")
+			}
+			ev := parseMgmt(line)
+			switch ev.kind {
+			case evPasswordPrompt:
+				a.send(pw)
+				a.send("state on")
+				a.send("bytecount 1")
+				a.send("hold release")
+			case evNeedAuth:
+				a.send(fmt.Sprintf(`username "Auth" %s`, quote(a.secrets[profile.SecretUsername])))
+				a.send(fmt.Sprintf(`password "Auth" %s`, quote(a.secrets[profile.SecretPassword])))
+			case evAuthFailed:
+				return engine.Exit{}, engine.Errorf(engine.AuthFailed, "credentials rejected by the server")
+			case evFatal:
+				return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn: "+ev.reason)
+			case evConnected:
+				x := a.exit
+				if b, err := os.ReadFile(logPath); err == nil { // #nosec G304 -- service-owned path
+					x.DNS, x.HasIPv6 = parsePushReply(string(b))
+				}
+				if len(x.DNS) == 0 {
+					// shortcut: no pushed resolver; use a public one through the tunnel. Replace with
+					// a per-profile DNS override setting if users hit this.
+					x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+				}
+				a.exit = x
+				a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
+				go a.pump(lines)
+				return x, nil
+			}
+		}
+	}
+}
+
+func (a *Adapter) pump(lines <-chan string) {
+	for line := range lines {
+		ev := parseMgmt(line)
+		switch ev.kind {
+		case evBytes:
+			a.emit(engine.Event{Kind: engine.Traffic, BytesDown: ev.in, BytesUp: ev.out})
+		case evDown:
+			if !a.stopping.Load() {
+				a.emit(engine.Event{Kind: engine.StateChanged, Up: false, Reason: "openvpn " + strings.ToLower(ev.reason)})
+			}
+		case evAuthFailed:
+			a.emit(engine.Event{Kind: engine.ErrorEvent, Err: engine.Errorf(engine.AuthFailed, "credentials rejected by the server")})
+		}
+	}
+	if !a.stopping.Load() {
+		a.emit(engine.Event{Kind: engine.StateChanged, Up: false, Reason: "openvpn exited unexpectedly"})
+	}
+}
+
+// Stop asks openvpn to exit (management SIGTERM), force-kills after 5 s, removes its files.
+func (a *Adapter) Stop(context.Context) error {
+	a.stopping.Store(true)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cleanup()
+	return nil
+}
+
+func (a *Adapter) cleanup() {
+	if a.proc != nil {
+		a.proc.Stop(func() error {
+			a.send("signal SIGTERM")
+			return a.proc.Stdin().Close()
+		})
+		a.proc = nil
+	}
+	if a.conn != nil {
+		_ = a.conn.Close()
+		a.conn = nil
+	}
+	cfg, pw, _ := a.files()
+	_ = os.Remove(cfg) // holds the private key
+	_ = os.Remove(pw)
+}
+
+// Events returns the event stream.
+func (a *Adapter) Events() <-chan engine.Event { return a.events }
+
+func (a *Adapter) emit(e engine.Event) {
+	select {
+	case a.events <- e:
+	default:
+	}
+}
+
+func (a *Adapter) send(cmd string) {
+	a.wmu.Lock()
+	defer a.wmu.Unlock()
+	if a.conn != nil {
+		_, _ = a.conn.Write([]byte(cmd + "\n"))
+	}
+}
+
+func dialMgmt(ctx context.Context, port int, p *engine.Process) (net.Conn, error) {
+	deadline := time.Now().Add(engine.StopTimeout)
+	for {
+		var d net.Dialer
+		c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			return c, nil
+		}
+		select {
+		case <-p.Done():
+			return nil, fmt.Errorf("openvpn exited")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+	}
+}
+
+// readLines yields management lines. openvpn sends the password prompt without a newline, so
+// "ENTER PASSWORD:" is emitted as soon as it is complete.
+func readLines(c net.Conn) <-chan string {
+	ch := make(chan string, 64)
+	go func() {
+		defer close(ch)
+		r := bufio.NewReader(c)
+		var line []byte
+		for {
+			b, err := r.ReadByte()
+			if err != nil {
+				if len(line) > 0 {
+					ch <- string(line)
+				}
+				return
+			}
+			switch b {
+			case '\n':
+				if s := strings.TrimRight(string(line), "\r"); s != "" {
+					ch <- s
+				}
+				line = line[:0]
+			default:
+				line = append(line, b)
+				if string(line) == "ENTER PASSWORD:" {
+					ch <- string(line)
+					line = line[:0]
+				}
+			}
+		}
+	}()
+	return ch
+}
+
+// quote escapes a value for the management protocol (double-quoted, backslash escapes).
+func quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}

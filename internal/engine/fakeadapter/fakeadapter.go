@@ -26,6 +26,7 @@ type Adapter struct {
 
 	mu       sync.Mutex
 	mode     string
+	exit     engine.Exit
 	proc     *engine.Process
 	lastPID  int
 	stopping atomic.Bool
@@ -43,26 +44,27 @@ func (a *Adapter) Prepare(_ context.Context, p profile.Profile, _ engine.Secrets
 	if err := json.Unmarshal(p.Settings, &s); err != nil || s.Mode == "" {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "fake profile has no mode")
 	}
-	a.mu.Lock()
-	a.mode = s.Mode
-	a.mu.Unlock()
-	return engine.Exit{
+	x := engine.Exit{
 		Interface: "fake0",
 		DNS:       []netip.Addr{netip.MustParseAddr("10.8.0.1")},
 		ServerIPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
-	}, nil
+	}
+	a.mu.Lock()
+	a.mode, a.exit = s.Mode, x
+	a.mu.Unlock()
+	return x, nil
 }
 
 // Start launches the fake engine and waits for UP, AUTH_FAILED, exit, or ctx expiry.
-func (a *Adapter) Start(ctx context.Context) error {
+func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.proc != nil {
-		return engine.Errorf(engine.EngineStartFailed, "already started")
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "already started")
 	}
 	p, err := engine.StartProcess(a.Bin, a.mode)
 	if err != nil {
-		return engine.Errorf(engine.EngineStartFailed, err.Error())
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
 	a.lastPID = p.PID()
 	a.stopping.Store(false)
@@ -72,19 +74,19 @@ func (a *Adapter) Start(ctx context.Context) error {
 			switch {
 			case !ok:
 				p.Stop(nil)
-				return engine.Errorf(engine.EngineStartFailed, "engine exited during start")
+				return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "engine exited during start")
 			case line == "AUTH_FAILED":
 				p.Stop(nil)
-				return engine.Errorf(engine.AuthFailed, "credentials rejected")
+				return engine.Exit{}, engine.Errorf(engine.AuthFailed, "credentials rejected")
 			case line == "UP":
 				a.proc = p
 				a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
 				go a.pump(p)
-				return nil
+				return a.exit, nil
 			}
 		case <-ctx.Done():
 			p.Stop(nil)
-			return engine.Errorf(engine.ServerUnreachable, "no handshake before deadline")
+			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no handshake before deadline")
 		}
 	}
 }

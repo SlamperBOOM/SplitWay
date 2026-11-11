@@ -102,6 +102,9 @@ func (p *Process) Stop(graceful func() error) {
 	<-p.done
 }
 
+// Kill terminates the process immediately.
+func (p *Process) Kill() error { return p.cmd.Process.Kill() }
+
 // ProcessAlive reports whether a process with this PID is still running.
 func ProcessAlive(pid int) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) // #nosec G115 -- PIDs fit in uint32

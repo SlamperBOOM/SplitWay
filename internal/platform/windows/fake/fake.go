@@ -58,6 +58,42 @@ func (a *Adapters) RemoveStale() ([]string, error) {
 	return r, nil
 }
 
+// Routes is an in-memory RouteManager: alias -> ipv6 flag.
+type Routes struct {
+	mu     sync.Mutex
+	Active map[string]bool
+	AddErr error
+}
+
+// AddExitRoute records the route.
+func (r *Routes) AddExitRoute(alias string, ipv6 bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.AddErr != nil {
+		return r.AddErr
+	}
+	if r.Active == nil {
+		r.Active = map[string]bool{}
+	}
+	r.Active[alias] = ipv6
+	return nil
+}
+
+// RemoveExitRoute forgets the route.
+func (r *Routes) RemoveExitRoute(alias string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.Active, alias)
+	return nil
+}
+
+// Count returns how many exit routes are active.
+func (r *Routes) Count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.Active)
+}
+
 // DNS is an in-memory DNSManager.
 type DNS struct {
 	mu       sync.Mutex
@@ -112,6 +148,7 @@ func (w *NetWatcher) Close() error {
 var (
 	_ windows.FilterManager  = (*Filters)(nil)
 	_ windows.AdapterManager = (*Adapters)(nil)
+	_ windows.RouteManager   = (*Routes)(nil)
 	_ windows.DNSManager     = (*DNS)(nil)
 	_ windows.NetWatcher     = (*NetWatcher)(nil)
 )

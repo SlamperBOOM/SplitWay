@@ -14,6 +14,7 @@ import (
 	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/policy"
 	"customvpnclient/internal/profile"
+	"customvpnclient/internal/session"
 	"customvpnclient/internal/store"
 )
 
@@ -150,5 +151,74 @@ func TestIPCProfileBadRequests(t *testing.T) {
 			defer cancel()
 			wantCode(t, c.Call(ctx, tc.method, tc.params, nil), ipc.CodeBadRequest)
 		})
+	}
+}
+
+// stubSession records calls; the manager's behaviour has its own tests in internal/session.
+type stubSession struct {
+	connected string
+	disc      int
+}
+
+func (s *stubSession) Connect(id string) error {
+	if id != "known" {
+		return profile.ErrNotFound
+	}
+	s.connected = id
+	return nil
+}
+func (s *stubSession) Disconnect() error { s.disc++; return nil }
+func (s *stubSession) Status() session.Status {
+	return session.Status{State: session.Connected, ProfileID: s.connected, BytesDown: 42}
+}
+
+func TestIPCSessionMethodsAndEvents(t *testing.T) {
+	stub := &stubSession{}
+	r := ipc.NewRouter()
+	ipc.RegisterSession(r, stub)
+	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-session-%d`, time.Now().UnixNano())
+	l, err := ipc.Listen(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	srv := ipc.NewServer(r)
+	go srv.Serve(ctx, l) //nolint:errcheck
+	c, err := ipc.Dial(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	if err := c.Call(ctx, "session.connect", map[string]string{"profileId": "known"}, nil); err != nil || stub.connected != "known" {
+		t.Fatalf("connect: %v", err)
+	}
+	wantCode(t, c.Call(ctx, "session.connect", map[string]string{"profileId": "nope"}, nil), ipc.CodeNotFound)
+	wantCode(t, c.Call(ctx, "session.connect", map[string]any{}, nil), ipc.CodeBadRequest)
+	wantCode(t, c.Call(ctx, "session.connect", map[string]any{"profileId": "known", "force": true}, nil), ipc.CodeBadRequest)
+	var st session.Status
+	if err := c.Call(ctx, "session.status", nil, &st); err != nil || st.State != session.Connected || st.BytesDown != 42 {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	if err := c.Call(ctx, "session.disconnect", nil, nil); err != nil || stub.disc != 1 {
+		t.Fatalf("disconnect: %v", err)
+	}
+
+	// Events published by the manager reach every client, in order.
+	srv.Publish("session.state", session.StateEvent{State: session.Connecting, ProfileID: "known"})
+	srv.Publish("session.state", session.StateEvent{State: session.Connected, ProfileID: "known"})
+	srv.Publish("session.traffic", session.TrafficEvent{BytesUp: 1, BytesDown: 2})
+	var got []string
+	for len(got) < 3 {
+		select {
+		case e := <-c.Events():
+			got = append(got, e.Name+":"+string(e.Data))
+		case <-ctx.Done():
+			t.Fatalf("events %v", got)
+		}
+	}
+	if !strings.Contains(got[0], `"Connecting"`) || !strings.Contains(got[1], `"Connected"`) || !strings.Contains(got[2], `"bytesDown":2`) {
+		t.Fatalf("events %v", got)
 	}
 }

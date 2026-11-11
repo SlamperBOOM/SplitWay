@@ -3,7 +3,6 @@ package wfp
 import (
 	"errors"
 	"fmt"
-	"unsafe"
 
 	"github.com/tailscale/wf"
 	win "golang.org/x/sys/windows"
@@ -116,7 +115,7 @@ func conditions(f windows.Filter) ([]*wf.Match, error) {
 		ms = append(ms, &wf.Match{Field: wf.FieldALEAppID, Op: wf.MatchTypeEqual, Value: id})
 	}
 	if f.Interface != "" {
-		luid, err := aliasToLUID(f.Interface)
+		luid, err := windows.AliasToLUID(f.Interface)
 		if err != nil {
 			return nil, err
 		}
@@ -173,18 +172,3 @@ func (m *Manager) Installed() (bool, error) {
 
 // Close ends the session (a dynamic session removes its objects).
 func (m *Manager) Close() error { return m.s.Close() }
-
-var procConvertInterfaceAliasToLuid = win.NewLazySystemDLL("iphlpapi.dll").NewProc("ConvertInterfaceAliasToLuid")
-
-func aliasToLUID(alias string) (uint64, error) {
-	p, err := win.UTF16PtrFromString(alias)
-	if err != nil {
-		return 0, err
-	}
-	var luid uint64
-	r, _, _ := procConvertInterfaceAliasToLuid.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&luid))) //nolint:gosec // Win32 call with pointers to live Go values
-	if r != 0 {
-		return 0, fmt.Errorf("interface %q not found (error %d)", alias, r)
-	}
-	return luid, nil
-}

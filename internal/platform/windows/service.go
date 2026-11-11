@@ -111,19 +111,9 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 	}
 }
 
-// Noop managers stand in until the real implementations land.
-// shortcut: replace with the WFP manager (T095), adapter manager, and netstate DNS manager
-// (T046) before any filter, adapter, or DNS change is made; until then nothing is installed,
-// so there is nothing to recover.
-type (
-	NoopFilters  struct{}
-	NoopAdapters struct{}
-	NoopDNS      struct{}
-)
+// NoopDNS is the DNSManager: the client never changes system DNS (sing-box strict_route blocks
+// DNS sent around the TUN, research R1), so there is nothing to snapshot or restore.
+type NoopDNS struct{}
 
-func (NoopFilters) Apply([]Filter) error            { return errors.New("filters: not implemented") }
-func (NoopFilters) RemoveAll() error                { return nil }
-func (NoopFilters) Installed() (bool, error)        { return false, nil }
-func (NoopAdapters) RemoveStale() ([]string, error) { return nil, nil }
-func (NoopDNS) Snapshot() (DNSSnapshot, error)      { return DNSSnapshot{}, nil }
-func (NoopDNS) Restore(DNSSnapshot) error           { return nil }
+func (NoopDNS) Snapshot() (DNSSnapshot, error) { return DNSSnapshot{}, nil }
+func (NoopDNS) Restore(DNSSnapshot) error      { return nil }

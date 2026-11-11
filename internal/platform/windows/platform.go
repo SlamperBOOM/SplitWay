@@ -38,6 +38,14 @@ type FilterManager interface {
 	Installed() (bool, error)
 }
 
+// RouteManager adds the high-metric default route an Interface exit needs: Windows refuses
+// sockets bound to an adapter without a route (spikes S-1, S-3). Normal traffic keeps using
+// the physical adapter's lower-metric route.
+type RouteManager interface {
+	AddExitRoute(alias string, ipv6 bool) error
+	RemoveExitRoute(alias string) error
+}
+
 // AdapterManager finds and removes virtual adapters this app's engines created.
 type AdapterManager interface {
 	// RemoveStale deletes leftover TUN and OpenVPN adapters created by this app.

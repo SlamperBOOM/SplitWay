@@ -4,10 +4,11 @@ Every protocol exit implements this Go interface in `internal/engine`. Nothing o
 
 ```go
 type Adapter interface {
-    // Prepare validates the profile and resolves binaries; no network side effects.
+    // Prepare validates the profile, resolves binaries and server names; no other network side effects.
     Prepare(ctx context.Context, p profile.Profile, secrets Secrets) (Exit, error)
-    // Start launches the engine and returns once the exit is usable or has failed.
-    Start(ctx context.Context) error
+    // Start launches the engine and returns once the exit is usable or has failed; the returned
+    // Exit is final (DNS pushed by an OpenVPN server is only known after connecting).
+    Start(ctx context.Context) (Exit, error)
     Stop(ctx context.Context) error
     Events() <-chan Event   // StateChanged, Traffic, Error
 }

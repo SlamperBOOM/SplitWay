@@ -1,0 +1,118 @@
+package singbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"customvpnclient/internal/engine"
+	"customvpnclient/internal/platform/windows"
+)
+
+// Supervisor runs the pinned sing-box data plane.
+type Supervisor struct {
+	Bin     string // pinned sing-box.exe
+	WorkDir string // service-owned, SYSTEM/Administrators-only
+
+	// Overridable for tests.
+	Verify    func(path string) error
+	StartProc func(bin string, args ...string) (*engine.Process, error)
+	Ready     func() bool // the TUN adapter exists
+
+	mu   sync.Mutex
+	proc *engine.Process
+	tmu  sync.Mutex // guards tail
+	tail []string
+}
+
+// NewSupervisor returns a supervisor for the pinned binary.
+func NewSupervisor(bin, workDir string, lock engine.Lock) *Supervisor {
+	return &Supervisor{
+		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary, StartProc: engine.StartProcess,
+		Ready: func() bool { _, err := windows.AliasToLUID(TunName); return err == nil },
+	}
+}
+
+func (s *Supervisor) configPath() string { return filepath.Join(s.WorkDir, "sing-box.json") }
+
+// Start writes config, verifies the binary, launches sing-box, and returns when the TUN
+// adapter is up. Exited is closed if sing-box later dies.
+func (s *Supervisor) Start(ctx context.Context, config []byte) (exited <-chan struct{}, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc != nil {
+		return nil, errors.New("singbox: already running")
+	}
+	if err := os.WriteFile(s.configPath(), config, 0o600); err != nil {
+		return nil, err
+	}
+	if err := s.Verify(s.Bin); err != nil { // rule 6: re-hash before every launch
+		return nil, err
+	}
+	p, err := s.StartProc(s.Bin, "run", "-c", s.configPath(), "-D", s.WorkDir, "--disable-color")
+	if err != nil {
+		return nil, err
+	}
+	s.proc = p
+	s.tmu.Lock()
+	s.tail = nil
+	s.tmu.Unlock()
+	go s.collect(p)
+	t := time.NewTicker(100 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.Done():
+			s.proc = nil
+			return nil, fmt.Errorf("singbox: exited during start: %s", s.lastLines())
+		case <-ctx.Done():
+			s.stopLocked()
+			return nil, fmt.Errorf("singbox: TUN not up before deadline: %s", s.lastLines())
+		case <-t.C:
+			if s.Ready() {
+				return p.Done(), nil
+			}
+		}
+	}
+}
+
+// collect keeps the last log lines for error messages (sing-box logs no secrets: the config
+// holds none).
+func (s *Supervisor) collect(p *engine.Process) {
+	for line := range p.Lines() {
+		s.tmu.Lock()
+		if s.tail = append(s.tail, line); len(s.tail) > 5 {
+			s.tail = s.tail[1:]
+		}
+		s.tmu.Unlock()
+	}
+}
+
+func (s *Supervisor) lastLines() string {
+	time.Sleep(50 * time.Millisecond) // let the final lines after an exit arrive
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	return strings.Join(s.tail, " | ")
+}
+
+// Stop kills sing-box; Windows removes its TUN adapter and routes with it (spikes S-2, S-4).
+// Idempotent.
+func (s *Supervisor) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopLocked()
+}
+
+func (s *Supervisor) stopLocked() {
+	if s.proc != nil {
+		p := s.proc
+		p.Stop(p.Kill)
+		s.proc = nil
+	}
+	_ = os.Remove(s.configPath())
+}

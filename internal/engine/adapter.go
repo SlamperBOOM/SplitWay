@@ -12,11 +12,13 @@ import (
 // Adapter is the contract every protocol exit implements (contracts/engine-adapter.md).
 // Nothing outside an adapter package may mention a protocol by name.
 type Adapter interface {
-	// Prepare validates the profile and resolves binaries; no network side effects.
+	// Prepare validates the profile, resolves binaries and server names; no other network
+	// side effects. The returned Exit holds what is known before connecting.
 	Prepare(ctx context.Context, p profile.Profile, secrets Secrets) (Exit, error)
-	// Start launches the engine and returns once the exit is usable or has failed.
-	// On failure it returns an *Error and leaves no process, adapter, or filter behind.
-	Start(ctx context.Context) error
+	// Start launches the engine and returns once the exit is usable or has failed. The returned
+	// Exit is final (for example DNS pushed by the server). On failure it returns an *Error
+	// and leaves no process, adapter, or filter behind.
+	Start(ctx context.Context) (Exit, error)
 	// Stop is idempotent and terminates child processes within 5 s, then force-kills.
 	Stop(ctx context.Context) error
 	// Events emits StateChanged, Traffic, and Error events. Adapters never retry.

@@ -1,0 +1,287 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"customvpnclient/internal/engine"
+	"customvpnclient/internal/engine/fakeadapter"
+	"customvpnclient/internal/platform/windows/fake"
+	"customvpnclient/internal/policy"
+	"customvpnclient/internal/profile"
+)
+
+var fakeBin string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "session")
+	if err != nil {
+		panic(err)
+	}
+	fakeBin = filepath.Join(dir, "fakeengine.exe")
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
+	engine.StopTimeout = time.Second // the fake "hang" engine ignores graceful stop
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// dataPlane is a fake sing-box supervisor.
+type dataPlane struct {
+	mu      sync.Mutex
+	running bool
+	config  string
+	exited  chan struct{}
+	starts  int
+}
+
+func (d *dataPlane) Start(_ context.Context, cfg []byte) (<-chan struct{}, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.running, d.config, d.exited = true, string(cfg), make(chan struct{})
+	d.starts++
+	return d.exited, nil
+}
+
+func (d *dataPlane) Stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.running {
+		close(d.exited)
+	}
+	d.running = false
+}
+
+func (d *dataPlane) isRunning() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
+
+type env struct {
+	m        *Manager
+	filters  *fake.Filters
+	routes   *fake.Routes
+	dp       *dataPlane
+	adapters []*fakeadapter.Adapter
+	verify   error
+	mu       sync.Mutex
+	states   []string
+	codes    []string
+}
+
+func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
+	t.Helper()
+	e := &env{filters: &fake.Filters{}, routes: &fake.Routes{}, dp: &dataPlane{}}
+	e.m = NewManager(Deps{
+		Profiles: func(id string) (profile.Profile, error) {
+			mode, ok := modes[id]
+			if !ok {
+				return profile.Profile{}, profile.ErrNotFound
+			}
+			s, _ := json.Marshal(fakeadapter.Settings{Mode: mode})
+			return profile.Profile{ID: id, Name: id, Settings: s, PolicyID: "pol", KillSwitch: killSwitch}, nil
+		},
+		Secrets:  func(string) (map[string]string, error) { return nil, nil },
+		Policies: func(string) (policy.Policy, error) { return policy.New("pol", "Default", "b", "w"), nil },
+		Engine: func(profile.Profile) (Engine, error) {
+			a := fakeadapter.New(fakeBin)
+			e.mu.Lock()
+			e.adapters = append(e.adapters, a)
+			e.mu.Unlock()
+			return Engine{Adapter: a, Sidecar: `C:\engines\fakeengine.exe`}, nil
+		},
+		DataPlane:    e.dp,
+		DataPlaneBin: `C:\engines\sing-box.exe`,
+		Filters:      e.filters,
+		Routes:       e.routes,
+		Verify: func(context.Context, engine.Exit) error {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.verify
+		},
+		Publish: func(event string, data any) {
+			if event != "session.state" {
+				return
+			}
+			ev := data.(StateEvent)
+			e.mu.Lock()
+			e.states = append(e.states, string(ev.State))
+			if ev.Error != nil {
+				e.codes = append(e.codes, ev.Error.Code)
+			}
+			e.mu.Unlock()
+		},
+		ConnectTimeout: 2 * time.Second,
+	})
+	t.Cleanup(func() { _ = e.m.Disconnect() })
+	return e
+}
+
+func (e *env) waitState(t *testing.T, want State) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if e.m.Status().State == want {
+			return
+		}
+	}
+	t.Fatalf("state %s, want %s (history %v)", e.m.Status().State, want, e.history())
+}
+
+func (e *env) history() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return strings.Join(e.states, ",")
+}
+
+// clean asserts that nothing of a session is left: no filters, routes, data plane, engine.
+func (e *env) clean(t *testing.T) {
+	t.Helper()
+	if ok, _ := e.filters.Installed(); ok {
+		t.Error("filters left")
+	}
+	if e.routes.Count() != 0 {
+		t.Error("exit route left")
+	}
+	if e.dp.isRunning() {
+		t.Error("data plane left running")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, a := range e.adapters {
+		if a.Leftovers() {
+			t.Error("engine process left running")
+		}
+	}
+}
+
+func TestConnectDisconnect(t *testing.T) {
+	e := newEnv(t, map[string]string{"p1": "start-ok"}, true)
+	if err := e.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, Connected)
+	if ok, _ := e.filters.Installed(); !ok {
+		t.Error("kill switch on but no filters")
+	}
+	if e.routes.Active["fake0"] != false || e.routes.Count() != 1 {
+		t.Errorf("exit route: %v", e.routes.Active)
+	}
+	if !strings.Contains(e.dp.config, `"bind_interface": "fake0"`) {
+		t.Errorf("data plane config does not use the exit: %s", e.dp.config)
+	}
+	time.Sleep(300 * time.Millisecond) // fake engine reports traffic every 100 ms
+	if s := e.m.Status(); s.BytesDown == 0 || s.ProfileID != "p1" {
+		t.Errorf("status %+v", s)
+	}
+	if err := e.m.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(t, Disconnected)
+	e.clean(t)
+	if h := e.history(); h != "Connecting,Connected,Disconnected" {
+		t.Errorf("history %s", h)
+	}
+}
+
+func TestConnectFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, code string
+		verify           error
+	}{
+		{"auth failed", "fail-auth", "AUTH_FAILED", nil},
+		{"server unreachable", "hang", "SERVER_UNREACHABLE", nil},
+		{"verify failed", "start-ok", "VERIFY_FAILED", errors.New("probe: no answer")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"p": tc.mode}, true)
+			e.verify = tc.verify
+			if err := e.m.Connect("p"); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(6 * time.Second); !strings.HasSuffix(e.history(), "Disconnected") && time.Now().Before(deadline); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			// FR-017: Connected is never reported when the exit or the verification fails.
+			if h := e.history(); h != "Connecting,Failed,Disconnected" {
+				t.Fatalf("history %s", h)
+			}
+			if s := e.m.Status(); s.LastError == nil || s.LastError.Code != tc.code {
+				t.Fatalf("lastError %+v, want %s", s.LastError, tc.code)
+			}
+			e.clean(t)
+		})
+	}
+}
+
+func TestSecondConnectReplacesFirst(t *testing.T) {
+	e := newEnv(t, map[string]string{"a": "start-ok", "b": "start-ok"}, true)
+	_ = e.m.Connect("a")
+	e.waitState(t, Connected)
+	if err := e.m.Connect("b"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); e.m.Status().ProfileID != "b" || e.m.Status().State != Connected; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("status %+v history %s", e.m.Status(), e.history())
+		}
+	}
+	if h := e.history(); h != "Connecting,Connected,Disconnected,Connecting,Connected" {
+		t.Errorf("history %s", h)
+	}
+	if e.adapters[0].Leftovers() {
+		t.Error("first engine still running (FR-022)")
+	}
+}
+
+func TestKillSwitchOffInstallsNoFilters(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "start-ok"}, false)
+	_ = e.m.Connect("p")
+	e.waitState(t, Connected)
+	if e.filters.Applies != 0 {
+		t.Error("filters applied with kill switch off")
+	}
+}
+
+func TestUnexpectedDrop(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "exit-unexpectedly"}, true)
+	_ = e.m.Connect("p")
+	for deadline := time.Now().Add(6 * time.Second); !strings.HasSuffix(e.history(), "Connected,Reconnecting,Disconnected"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("history %s", e.history())
+		}
+	}
+	if s := e.m.Status(); s.LastError == nil || !strings.Contains(s.LastError.Message, "connection lost") {
+		t.Fatalf("lastError %+v", s.LastError)
+	}
+	e.clean(t)
+}
+
+func TestDataPlaneCrash(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
+	_ = e.m.Connect("p")
+	e.waitState(t, Connected)
+	e.dp.Stop() // sing-box died
+	for deadline := time.Now().Add(5 * time.Second); !strings.HasSuffix(e.history(), "Reconnecting,Disconnected"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("history %s", e.history())
+		}
+	}
+	e.clean(t)
+}
+
+func TestConnectUnknownProfile(t *testing.T) {
+	e := newEnv(t, map[string]string{}, true)
+	if err := e.m.Connect("nope"); !errors.Is(err, profile.ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if e.m.Status().State != Disconnected {
+		t.Fatal("state changed for an unknown profile")
+	}
+}

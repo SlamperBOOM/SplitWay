@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"customvpnclient/internal/engine"
+	"customvpnclient/internal/engine/awg"
+	"customvpnclient/internal/engine/openvpn"
+	"customvpnclient/internal/platform/windows"
+	"customvpnclient/internal/profile"
+	"customvpnclient/internal/session"
+)
+
+// engines locates the pinned binaries. sing-box ships next to vpnsvc.exe; OpenVPN and
+// AmneziaWG are installed from their pinned MSIs into Program Files. Every launch re-hashes
+// the binary against engines.lock (contract rule 6).
+type engines struct {
+	lock                      engine.Lock
+	lockErr                   error
+	singBox, openVPN, amnezia string
+}
+
+func findEngines() engines {
+	exe, _ := os.Executable()
+	dir := filepath.Join(filepath.Dir(exe), "engines")
+	pf := os.Getenv("ProgramFiles")
+	e := engines{
+		singBox: filepath.Join(dir, "sing-box", "sing-box.exe"),
+		openVPN: filepath.Join(pf, "OpenVPN", "bin", "openvpn.exe"),
+		amnezia: filepath.Join(pf, "AmneziaWG", "amneziawg.exe"),
+	}
+	e.lock, e.lockErr = engine.LoadLock(filepath.Join(dir, "engines.lock"))
+	return e
+}
+
+// forProfile is the only place outside the adapter packages that maps a protocol to its engine
+// (Constitution II).
+func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engine, error) {
+	return func(p profile.Profile) (session.Engine, error) {
+		if e.lockErr != nil {
+			return session.Engine{}, fmt.Errorf("engines.lock: %w", e.lockErr)
+		}
+		switch p.Protocol {
+		case profile.OpenVPN:
+			return session.Engine{Adapter: openvpn.New(e.openVPN, workDir, e.lock), Sidecar: e.openVPN}, nil
+		case profile.AmneziaWG:
+			return session.Engine{Adapter: awg.New(e.amnezia, workDir, e.lock), Sidecar: e.amnezia}, nil
+		}
+		return session.Engine{}, fmt.Errorf("protocol %q is not supported in this version", p.Protocol)
+	}
+}
+
+// staleExits removes what a crashed session can leave: the AmneziaWG tunnel service and the
+// metric-9000 routes on both exit adapters (the OpenVPN DCO adapter persists, spike S-4).
+type staleExits struct {
+	routes  windows.RouteManager
+	workDir string
+	e       engines
+}
+
+func (s staleExits) RemoveStale() ([]string, error) {
+	_ = s.routes.RemoveExitRoute(openvpn.DCOAdapter)
+	_ = s.routes.RemoveExitRoute(awg.TunnelName)
+	removed := []string{openvpn.DCOAdapter + " route", awg.TunnelName + " route"}
+	if _, err := os.Stat(s.e.amnezia); err == nil {
+		// Stop on a fresh adapter only uninstalls the tunnel service and deletes its config.
+		_ = awg.New(s.e.amnezia, s.workDir, s.e.lock).Stop(context.Background())
+		removed = append(removed, awg.TunnelName)
+	}
+	return removed, nil
+}
