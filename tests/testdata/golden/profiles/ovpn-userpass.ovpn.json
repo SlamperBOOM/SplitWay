@@ -1,0 +1,26 @@
+{
+  "protocol": "openvpn",
+  "name": "ovpn-userpass",
+  "settings": {
+    "config": "client\ndev tun\nproto tcp-client\nremote 203.0.113.5 443 tcp\nremote backup.example.com 8443\nremote-random\nnobind\nauth-user-pass\nauth-nocache\nkey-direction 1\ndata-ciphers AES-256-GCM:CHACHA20-POLY1305\ncompress lz4-v2\nkeepalive 10 60\n\u003cca\u003e\n-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTESTONLYTESTONLYTESTONLY0123456789\n-----END CERTIFICATE-----\n\u003c/ca\u003e\n",
+    "remotes": [
+      {
+        "host": "203.0.113.5",
+        "port": 443,
+        "proto": "tcp"
+      },
+      {
+        "host": "backup.example.com",
+        "port": 8443,
+        "proto": "tcp-client"
+      }
+    ],
+    "cert": false,
+    "userPass": true
+  },
+  "secretKeys": [
+    "password",
+    "tls-auth",
+    "username"
+  ]
+}

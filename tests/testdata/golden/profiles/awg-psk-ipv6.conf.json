@@ -1,0 +1,41 @@
+{
+  "protocol": "amneziawg",
+  "name": "awg-psk-ipv6",
+  "settings": {
+    "address": [
+      "10.8.1.2/32",
+      "fd00:8::2/128"
+    ],
+    "dns": [
+      "10.8.1.1",
+      "fd00:8::1"
+    ],
+    "mtu": 1280,
+    "obfuscated": true,
+    "obfuscation": {
+      "H1": "1",
+      "H2": "2",
+      "H3": "3",
+      "H4": "4",
+      "Jc": "120",
+      "Jmax": "1279",
+      "Jmin": "0",
+      "S1": "0",
+      "S2": "0"
+    },
+    "peer": {
+      "publicKey": "c/Ubnh7XVNwuq8KjYt57ig7u/iLlbqKneEtYObmzEG0=",
+      "endpoint": {
+        "host": "2001:db8::10",
+        "port": 443
+      },
+      "allowedIPs": [
+        "0.0.0.0/0"
+      ]
+    }
+  },
+  "secretKeys": [
+    "presharedKey",
+    "privateKey"
+  ]
+}

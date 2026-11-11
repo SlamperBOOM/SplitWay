@@ -18,6 +18,10 @@
 - Q: Should the client reconnect by itself after a drop or network change? → A: Yes, automatically with growing pauses between attempts; the kill switch stays active meanwhile.
 - Q: Should the client start with Windows and connect the last profile on its own? → A: Optional settings "start with Windows" and "connect on start", both off by default.
 
+### Session 2026-11-11
+
+- Q: Spike S-2 showed the data plane cannot follow a process tree (it matches the process that owns each connection). How should an application rule cover processes the application launches? → A: The rule covers every executable in the application's folder and its subfolders (launchers, helpers, crash reporters shipped with it). Processes started from elsewhere, such as system tools, are not covered. Supersedes the 2026-11-08 "whole process tree" answer.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Connect to a VPN with an imported profile (Priority: P1)
@@ -128,7 +132,7 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 - **FR-006**: In blacklist mode, targets matching a rule MUST bypass the VPN and all other traffic MUST use it.
 - **FR-007**: In whitelist mode, only targets matching a rule MUST use the VPN and all other traffic MUST bypass it.
 - **FR-008**: A rule target MUST be one of: exact domain, wildcard domain, single IP address, CIDR range, or application.
-- **FR-008a**: An application rule MUST apply to the named application and to every process it launches.
+- **FR-008a**: An application rule MUST apply to the named executable and to every executable located in the same folder or its subfolders, so processes the application starts from its own install folder follow the rule. Processes it starts from other locations (for example system tools) are not covered; the GUI states this next to application rules. Exception: when the executable sits in a drive root, directly in a top-level folder (such as `C:\Program Files` or `C:\Games`), or anywhere under the Windows folder, the rule matches that executable only, so one rule can never cover a whole shared folder.
 - **FR-009**: The system MUST resolve rule precedence deterministically: the most specific match wins, and the matching rule MUST be inspectable by the user. All rules in one list share one action (set by the mode), so precedence decides which rule is reported as the match, not the action.
 - **FR-010**: Each mode MUST keep its own rule list, and switching modes MUST NOT delete either list.
 - **FR-011**: Users MUST be able to edit rules while connected, and changes MUST apply without a full reconnect.
@@ -174,13 +178,14 @@ If the VPN drops or the routing policy cannot be applied, the user's traffic doe
 - v1 supports AmneziaWG and OpenVPN only. VLESS, VMess, Trojan, and Shadowsocks are deferred to a later version; the engine adapter boundary keeps them addable without changes to routing or the GUI. Any requirement that says "every supported protocol" means these two in v1.
 - The user has administrator rights to install the client's background service once.
 - Users bring their own servers or subscriptions; the product does not sell or host VPN service.
-- The AmneziaWG version to support is "3.1" as given by the user; the exact protocol version and its client engine are verified in spike S-1 before implementation starts. If no engine passes, AmneziaWG moves out of v1.
+- The AmneziaWG version to support is "3.1" as given by the user; spike S-1 (2026-11-11) confirmed a real 3.1 server works through amneziawg-windows 3.1.0, which v1 uses as the AmneziaWG engine.
 - A rule change applies to new connections; connections already open when the rule changes are not reset.
 - Domain rules do not cover traffic that bypasses system DNS (encrypted DNS inside an application, hard-coded IP addresses); this limit is documented for users.
 - An application rule whose executable path no longer exists stays in the list and the GUI shows a warning on it.
 - If the background service is stopped or missing, the GUI shows that state with a way to start it and does not offer Connect.
 - Supported protocols run through existing engines; the product does not invent a new protocol.
 - Rule targets by application are matched by executable path; matching by process signature is a later improvement.
+- An application rule covers its folder, not its process tree (Session 2026-11-11). Two applications installed in the same folder therefore share each other's rules; this is documented for users.
 - Domain rules work by resolved IP addresses; other sites sharing an address (for example behind one CDN) may follow the same rule. This limit is documented for users.
 - Local network stays reachable by default.
 - No telemetry, accounts, or cloud sync in v1.

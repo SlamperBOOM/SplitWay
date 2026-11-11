@@ -1,0 +1,190 @@
+package wfp
+
+import (
+	"errors"
+	"fmt"
+	"unsafe"
+
+	"github.com/tailscale/wf"
+	win "golang.org/x/sys/windows"
+
+	"customvpnclient/internal/platform/windows"
+)
+
+// Fixed IDs so cleanup finds this app's objects after a crash and never touches others'.
+var (
+	providerID = wf.ProviderID{Data1: 0x6f1d3a52, Data2: 0x8c4e, Data3: 0x4b7a, Data4: [8]byte{0x9a, 0x51, 0x2e, 0x7c, 0x10, 0xd4, 0x83, 0x01}}
+	sublayerID = wf.SublayerID{Data1: 0x6f1d3a52, Data2: 0x8c4e, Data3: 0x4b7a, Data4: [8]byte{0x9a, 0x51, 0x2e, 0x7c, 0x10, 0xd4, 0x83, 0x02}}
+)
+
+// Manager installs filters from Plan into this app's provider and sublayer.
+type Manager struct {
+	s *wf.Session
+}
+
+var _ windows.FilterManager = (*Manager)(nil)
+
+// Open starts a WFP session. With dynamic, every object it adds disappears when the session
+// closes or this process dies (used by spikes and as a crash-safe mode).
+func Open(dynamic bool) (*Manager, error) {
+	s, err := wf.New(&wf.Options{Name: "CustomVPNClient", Description: "Kill switch", Dynamic: dynamic})
+	if err != nil {
+		return nil, fmt.Errorf("wfp: open session: %w", err)
+	}
+	m := &Manager{s: s}
+	if err := m.ensureObjects(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *Manager) ensureObjects() error {
+	ps, err := m.s.Providers()
+	if err != nil {
+		return err
+	}
+	if !hasProvider(ps) {
+		if err := m.s.AddProvider(&wf.Provider{ID: providerID, Name: "CustomVPNClient"}); err != nil {
+			return fmt.Errorf("wfp: add provider: %w", err)
+		}
+	}
+	sls, err := m.s.Sublayers(providerID)
+	if err != nil {
+		return err
+	}
+	if len(sls) == 0 {
+		err := m.s.AddSublayer(&wf.Sublayer{ID: sublayerID, Name: "CustomVPNClient kill switch", Provider: providerID, Weight: 0xffff})
+		if err != nil {
+			return fmt.Errorf("wfp: add sublayer: %w", err)
+		}
+	}
+	return nil
+}
+
+func hasProvider(ps []*wf.Provider) bool {
+	for _, p := range ps {
+		if p.ID == providerID {
+			return true
+		}
+	}
+	return false
+}
+
+// Apply replaces this app's filters with fs.
+// shortcut: remove-then-add is not one transaction, so there is a brief gap with no filters;
+// wrap in a WFP transaction before the kill switch ships (T095 hardening).
+func (m *Manager) Apply(fs []windows.Filter) error {
+	if err := m.RemoveAll(); err != nil {
+		return err
+	}
+	for _, f := range fs {
+		conds, err := conditions(f)
+		if err != nil {
+			return fmt.Errorf("wfp: filter %q: %w", f.Name, err)
+		}
+		action := wf.ActionPermit
+		if f.Action == windows.Block {
+			action = wf.ActionBlock
+		}
+		layers := []wf.LayerID{wf.LayerALEAuthConnectV4, wf.LayerALEAuthRecvAcceptV4}
+		if f.IPv6 {
+			layers = []wf.LayerID{wf.LayerALEAuthConnectV6, wf.LayerALEAuthRecvAcceptV6}
+		}
+		for _, layer := range layers {
+			guid, err := win.GenerateGUID()
+			if err != nil {
+				return err
+			}
+			r := &wf.Rule{ID: wf.RuleID(guid), Name: f.Name, Layer: layer, Sublayer: sublayerID,
+				Provider: providerID, Weight: uint64(f.Weight), Conditions: conds, Action: action}
+			if err := m.s.AddRule(r); err != nil {
+				return fmt.Errorf("wfp: add rule %q: %w", f.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func conditions(f windows.Filter) ([]*wf.Match, error) {
+	var ms []*wf.Match
+	if f.AppPath != "" {
+		id, err := wf.AppID(f.AppPath)
+		if err != nil {
+			return nil, err
+		}
+		ms = append(ms, &wf.Match{Field: wf.FieldALEAppID, Op: wf.MatchTypeEqual, Value: id})
+	}
+	if f.Interface != "" {
+		luid, err := aliasToLUID(f.Interface)
+		if err != nil {
+			return nil, err
+		}
+		ms = append(ms, &wf.Match{Field: wf.FieldIPLocalInterface, Op: wf.MatchTypeEqual, Value: luid})
+	}
+	if f.Remote.IsValid() {
+		ms = append(ms, &wf.Match{Field: wf.FieldIPRemoteAddress, Op: wf.MatchTypeEqual, Value: f.Remote})
+	}
+	if f.Loopback {
+		ms = append(ms, &wf.Match{Field: wf.FieldFlags, Op: wf.MatchTypeFlagsAllSet, Value: wf.ConditionFlagIsLoopback})
+	}
+	if f.Protocol != 0 {
+		ms = append(ms, &wf.Match{Field: wf.FieldIPProtocol, Op: wf.MatchTypeEqual, Value: wf.IPProto(f.Protocol)})
+	}
+	if f.LocalPort != 0 {
+		ms = append(ms, &wf.Match{Field: wf.FieldIPLocalPort, Op: wf.MatchTypeEqual, Value: f.LocalPort})
+	}
+	if f.RemotePort != 0 {
+		ms = append(ms, &wf.Match{Field: wf.FieldIPRemotePort, Op: wf.MatchTypeEqual, Value: f.RemotePort})
+	}
+	return ms, nil
+}
+
+// RemoveAll deletes every rule of this app's provider.
+func (m *Manager) RemoveAll() error {
+	rs, err := m.s.Rules()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, r := range rs {
+		if r.Provider == providerID {
+			if err := m.s.DeleteRule(r.ID); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Installed reports whether any rule of this app's provider exists.
+func (m *Manager) Installed() (bool, error) {
+	rs, err := m.s.Rules()
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rs {
+		if r.Provider == providerID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Close ends the session (a dynamic session removes its objects).
+func (m *Manager) Close() error { return m.s.Close() }
+
+var procConvertInterfaceAliasToLuid = win.NewLazySystemDLL("iphlpapi.dll").NewProc("ConvertInterfaceAliasToLuid")
+
+func aliasToLUID(alias string) (uint64, error) {
+	p, err := win.UTF16PtrFromString(alias)
+	if err != nil {
+		return 0, err
+	}
+	var luid uint64
+	r, _, _ := procConvertInterfaceAliasToLuid.Call(uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&luid))) //nolint:gosec // Win32 call with pointers to live Go values
+	if r != 0 {
+		return 0, fmt.Errorf("interface %q not found (error %d)", alias, r)
+	}
+	return luid, nil
+}

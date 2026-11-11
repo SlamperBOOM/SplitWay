@@ -1,0 +1,2 @@
+# expect: unrecognized profile format
+hello world

@@ -1,0 +1,2 @@
+# expect: amnezia: invalid vpn:// export
+vpn://%%%not-base64%%%

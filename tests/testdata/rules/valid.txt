@@ -1,0 +1,12 @@
+# banking
+mybank.example
+*.mybank.example   # includes api.mybank.example
+MyBank.Example.
+10.20.0.0/16
+10.20.9.9/16  # same network, duplicate after masking
+2001:db8::/32
+203.0.113.7
+2001:DB8::1
+app:C:\Program Files\Game\game.exe
+app:C:\Tools\vpn-bypass.exe # tool with comment
+

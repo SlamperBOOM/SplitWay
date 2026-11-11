@@ -1,0 +1,95 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+
+	"customvpnclient/internal/profile"
+)
+
+// Adapter is the contract every protocol exit implements (contracts/engine-adapter.md).
+// Nothing outside an adapter package may mention a protocol by name.
+type Adapter interface {
+	// Prepare validates the profile and resolves binaries; no network side effects.
+	Prepare(ctx context.Context, p profile.Profile, secrets Secrets) (Exit, error)
+	// Start launches the engine and returns once the exit is usable or has failed.
+	// On failure it returns an *Error and leaves no process, adapter, or filter behind.
+	Start(ctx context.Context) error
+	// Stop is idempotent and terminates child processes within 5 s, then force-kills.
+	Stop(ctx context.Context) error
+	// Events emits StateChanged, Traffic, and Error events. Adapters never retry.
+	Events() <-chan Event
+}
+
+// Secrets are in-memory secret values (private key, password); never logged or put on
+// a command line.
+type Secrets map[string]string
+
+// Exit tells the data plane how to reach the VPN. Exactly one of Outbound or Interface is set.
+type Exit struct {
+	Outbound  json.RawMessage // native sing-box outbound/endpoint
+	Interface string          // OS adapter name for a bind_interface direct outbound
+	DNS       []netip.Addr    // resolver reachable only through this exit (FR-014)
+	HasIPv6   bool            // drives FR-015
+	ServerIPs []netip.Addr    // always bypass the tunnel so the VPN can reach its server
+}
+
+// EventKind distinguishes adapter events.
+type EventKind int
+
+// Event kinds.
+const (
+	StateChanged EventKind = iota + 1
+	Traffic
+	ErrorEvent
+)
+
+// Event is emitted on Adapter.Events.
+type Event struct {
+	Kind EventKind
+	// StateChanged: Up is true only when the exit can carry traffic; Reason explains a drop.
+	Up     bool
+	Reason string
+	// Traffic: cumulative byte counters.
+	BytesUp, BytesDown uint64
+	// ErrorEvent.
+	Err error
+}
+
+// ErrorCode is a stable error code shared with the IPC layer.
+type ErrorCode string
+
+// Typed start errors (rule 1).
+const (
+	AuthFailed        ErrorCode = "AUTH_FAILED"
+	ServerUnreachable ErrorCode = "SERVER_UNREACHABLE"
+	EngineStartFailed ErrorCode = "ENGINE_START_FAILED"
+)
+
+// Error is a typed adapter error. errors.Is(err, &Error{Code: AuthFailed}) matches by code.
+type Error struct {
+	Code    ErrorCode
+	Message string // never contains secrets
+}
+
+func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
+
+// Is matches any *Error with the same code.
+func (e *Error) Is(target error) bool {
+	var t *Error
+	return errors.As(target, &t) && t.Code == e.Code
+}
+
+// Errorf builds a typed adapter error.
+func Errorf(code ErrorCode, msg string) *Error { return &Error{Code: code, Message: msg} }
+
+// CodeOf returns the code of a typed error, or "" if err is not one.
+func CodeOf(err error) ErrorCode {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}

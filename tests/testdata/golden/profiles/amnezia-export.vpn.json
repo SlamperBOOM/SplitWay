@@ -1,0 +1,52 @@
+{
+  "protocol": "amneziawg",
+  "name": "Home Server",
+  "settings": {
+    "address": [
+      "10.8.1.5/32"
+    ],
+    "dns": [
+      "1.1.1.1",
+      "1.0.0.1"
+    ],
+    "obfuscated": true,
+    "obfuscation": {
+      "DisableCookies": "on",
+      "H1": "1",
+      "H2": "2",
+      "H3": "3",
+      "H4": "4",
+      "I1": "\u003cr 2\u003e\u003cb 0x858000010001000000000669636c6f756403636f6d0000010001\u003e",
+      "Jc": "4",
+      "Jmax": "50",
+      "Jmin": "10",
+      "KeepaliveTimeout": "5-15",
+      "MaxHandshakeAttempts": "15-20",
+      "RandomTrailers": "on",
+      "RejectAfterTime": "150-180",
+      "RekeyAfterTime": "100-120",
+      "RekeyTimeout": "3-7",
+      "S1": "12",
+      "S2": "12",
+      "S3": "12",
+      "S4": "12"
+    },
+    "peer": {
+      "publicKey": "8Ng/Mh/NAVP02ec2Q27kvHBu+u9Syk7RbFcil/I7ZZ4=",
+      "endpoint": {
+        "host": "198.51.100.77",
+        "port": 41287
+      },
+      "allowedIPs": [
+        "0.0.0.0/0",
+        "::/0"
+      ],
+      "persistentKeepalive": "25-35"
+    }
+  },
+  "secretKeys": [
+    "headerProtectionKey",
+    "presharedKey",
+    "privateKey"
+  ]
+}

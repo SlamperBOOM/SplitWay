@@ -1,0 +1,137 @@
+package wfp
+
+import (
+	"net/netip"
+	"reflect"
+	"testing"
+
+	"customvpnclient/internal/platform/windows"
+)
+
+var sidecars = []string{`C:\Program Files\CustomVPNClient\engines\sing-box.exe`, `C:\Program Files\CustomVPNClient\engines\openvpn.exe`}
+
+func input() Input {
+	return Input{SidecarApps: sidecars, TunInterface: "CustomVPN", AllowLocalNetwork: true, ExitHasIPv6: true}
+}
+
+func find(fs []windows.Filter, pred func(windows.Filter) bool) []windows.Filter {
+	var out []windows.Filter
+	for _, f := range fs {
+		if pred(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func permitted(fs []windows.Filter, v6 bool, pred func(windows.Filter) bool) bool {
+	return len(find(fs, func(f windows.Filter) bool { return f.Action == windows.Permit && f.IPv6 == v6 && pred(f) })) > 0
+}
+
+func TestPlanPermitsAndFinalBlock(t *testing.T) {
+	fs, err := Plan(input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v6 := range []bool{false, true} {
+		for _, app := range sidecars {
+			if !permitted(fs, v6, func(f windows.Filter) bool { return f.AppPath == app && f.Remote == netip.Prefix{} }) {
+				t.Errorf("v6=%v: sidecar %s not permitted", v6, app)
+			}
+		}
+		if !permitted(fs, v6, func(f windows.Filter) bool { return f.Loopback }) {
+			t.Errorf("v6=%v: loopback not permitted", v6)
+		}
+		if !permitted(fs, v6, func(f windows.Filter) bool { return f.Interface == "CustomVPN" }) {
+			t.Errorf("v6=%v: TUN interface not permitted", v6)
+		}
+		blocks := find(fs, func(f windows.Filter) bool { return f.Action == windows.Block && f.IPv6 == v6 })
+		if len(blocks) != 1 || blocks[0] != (windows.Filter{Name: blocks[0].Name, Action: windows.Block, IPv6: v6}) {
+			t.Errorf("v6=%v: want exactly one unconditional block, got %+v", v6, blocks)
+		}
+	}
+	if !permitted(fs, false, func(f windows.Filter) bool { return f.Protocol == 17 && f.LocalPort == 68 && f.RemotePort == 67 }) {
+		t.Error("DHCPv4 not permitted")
+	}
+	if !permitted(fs, true, func(f windows.Filter) bool { return f.Protocol == 17 && f.LocalPort == 546 && f.RemotePort == 547 }) {
+		t.Error("DHCPv6 not permitted")
+	}
+	// Every permit outranks the block, so the block only catches what nothing permits.
+	for _, f := range fs {
+		if f.Action == windows.Permit && f.Weight <= BlockWeight {
+			t.Errorf("permit %q has weight %d <= block %d", f.Name, f.Weight, BlockWeight)
+		}
+	}
+}
+
+func TestPlanLocalNetwork(t *testing.T) {
+	in := input()
+	fs, _ := Plan(in)
+	for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"} {
+		pr := netip.MustParsePrefix(p)
+		if !permitted(fs, false, func(f windows.Filter) bool { return f.Remote == pr && f.AppPath == "" }) {
+			t.Errorf("local range %s not permitted", p)
+		}
+	}
+	for _, p := range []string{"fe80::/10", "fc00::/7", "ff00::/8"} {
+		pr := netip.MustParsePrefix(p)
+		if !permitted(fs, true, func(f windows.Filter) bool { return f.Remote == pr }) {
+			t.Errorf("local range %s not permitted", p)
+		}
+	}
+
+	in.AllowLocalNetwork = false
+	fs, _ = Plan(in)
+	if got := find(fs, func(f windows.Filter) bool { return f.Remote.IsValid() }); len(got) != 0 {
+		t.Errorf("local network permitted although disabled: %+v", got)
+	}
+}
+
+func TestPlanNoIPv6Exit(t *testing.T) {
+	in := input()
+	in.ExitHasIPv6 = false
+	fs, _ := Plan(in)
+	// FR-015: without an IPv6 exit, IPv6 may not leave through the tunnel either; only sidecars,
+	// loopback, DHCPv6, and the local network get through.
+	if permitted(fs, true, func(f windows.Filter) bool { return f.Interface != "" }) {
+		t.Error("IPv6 permitted on the TUN although the exit has no IPv6")
+	}
+	for _, f := range find(fs, func(f windows.Filter) bool { return f.Action == windows.Permit && f.IPv6 }) {
+		local := f.Remote.IsValid() && !f.Remote.Addr().Is4()
+		dhcp := f.LocalPort == 546
+		if f.AppPath == "" && !f.Loopback && !local && !dhcp {
+			t.Errorf("unexpected IPv6 permit for non-sidecar traffic: %+v", f)
+		}
+	}
+	if !permitted(fs, false, func(f windows.Filter) bool { return f.Interface == "CustomVPN" }) {
+		t.Error("IPv4 TUN permit missing")
+	}
+}
+
+func TestPlanValidation(t *testing.T) {
+	for name, in := range map[string]Input{
+		"no sidecars":       {TunInterface: "x"},
+		"relative sidecar":  {SidecarApps: []string{"sing-box.exe"}, TunInterface: "x"},
+		"no tun":            {SidecarApps: sidecars},
+		"duplicate sidecar": {SidecarApps: []string{sidecars[0], sidecars[0]}, TunInterface: "x"},
+	} {
+		if _, err := Plan(in); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestPlanDeterministic(t *testing.T) {
+	a, _ := Plan(input())
+	b, _ := Plan(input())
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("same input, different plan")
+	}
+	names := map[string]bool{}
+	for _, f := range a {
+		if f.Name == "" || names[f.Name] {
+			t.Fatalf("filter names must be unique and set: %q", f.Name)
+		}
+		names[f.Name] = true
+	}
+}

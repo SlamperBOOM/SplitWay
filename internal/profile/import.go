@@ -1,0 +1,320 @@
+package profile
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"customvpnclient/internal/store"
+)
+
+// MaxImportSize is the largest accepted import (contracts/profile-import.md).
+const MaxImportSize = 1 << 20
+
+// InvalidError is a specific, user-facing validation error (IPC code PROFILE_INVALID).
+// Messages never contain secret values.
+type InvalidError struct{ Msg string }
+
+func (e *InvalidError) Error() string { return e.Msg }
+
+func invalid(format string, args ...any) error {
+	return &InvalidError{Msg: fmt.Sprintf(format, args...)}
+}
+
+func lineErr(n int, format string, args ...any) error {
+	return &InvalidError{Msg: fmt.Sprintf("line %d: ", n) + fmt.Sprintf(format, args...)}
+}
+
+// errorf builds a field error that callers wrap with a line number.
+func errorf(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+// Parsed is the result of parsing imported content: settings and secrets kept apart.
+type Parsed struct {
+	Protocol Protocol
+	Name     string
+	Settings any // AWGSettings or OpenVPNSettings
+	Secrets  map[string]string
+}
+
+var shareSchemes = []string{"vless://", "vmess://", "trojan://", "ss://", "ssr://", "hysteria2://", "tuic://"}
+
+// Parse detects the format of content, validates it, and splits secrets from settings. It is
+// pure; nothing is stored.
+func Parse(content, sourceName string) (Parsed, error) {
+	if len(content) > MaxImportSize {
+		return Parsed{}, invalid("profile exceeds 1 MiB")
+	}
+	if !utf8.ValidString(content) {
+		return Parsed{}, invalid("profile is not valid UTF-8 text")
+	}
+	content = strings.TrimPrefix(strings.ReplaceAll(content, "\r\n", "\n"), "\xef\xbb\xbf") // strip BOM
+	trimmed := strings.ToLower(strings.TrimSpace(content))
+	for _, s := range shareSchemes {
+		if strings.HasPrefix(trimmed, s) {
+			return Parsed{}, invalid("%s: protocol not supported in this version", strings.TrimSuffix(s, "://"))
+		}
+	}
+	var p Parsed
+	var err error
+	if strings.HasPrefix(trimmed, "vpn://") {
+		var s AWGSettings
+		var desc string
+		s, p.Secrets, desc, err = parseAmnezia(content)
+		if err != nil {
+			return Parsed{}, err
+		}
+		p.Protocol, p.Settings = AmneziaWG, s
+		p.Name = nameFrom(desc, AmneziaWG)
+		if desc == "" {
+			p.Name = nameFrom(sourceName, AmneziaWG)
+		}
+		return p, nil
+	}
+	switch detect(content) {
+	case AmneziaWG:
+		var s AWGSettings
+		s, p.Secrets, err = parseAWG(content)
+		p.Protocol, p.Settings = AmneziaWG, s
+	case OpenVPN:
+		var s OpenVPNSettings
+		s, p.Secrets, err = parseOpenVPN(content)
+		p.Protocol, p.Settings = OpenVPN, s
+	default:
+		return Parsed{}, invalid("unrecognized profile format: expected an AmneziaWG/WireGuard .conf, an Amnezia vpn:// export, or an OpenVPN .ovpn")
+	}
+	if err != nil {
+		return Parsed{}, err
+	}
+	p.Name = nameFrom(sourceName, p.Protocol)
+	return p, nil
+}
+
+func detect(content string) Protocol {
+	for _, raw := range strings.Split(content, "\n") {
+		l := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case l == "" || l[0] == '#' || l[0] == ';':
+			continue
+		case l == "[interface]" || l == "[peer]":
+			return AmneziaWG
+		case l == "client" || l == "<ca>" || strings.HasPrefix(l, "remote ") || strings.HasPrefix(l, "dev ") || strings.HasPrefix(l, "proto "):
+			return OpenVPN
+		}
+	}
+	return ""
+}
+
+func nameFrom(sourceName string, proto Protocol) string {
+	n := strings.TrimSpace(strings.TrimSuffix(filepath.Base(sourceName), filepath.Ext(sourceName)))
+	if n == "" || n == "." {
+		n = map[Protocol]string{AmneziaWG: "AmneziaWG", OpenVPN: "OpenVPN"}[proto]
+	}
+	if r := []rune(n); len(r) > 64 {
+		n = string(r[:64])
+	}
+	return n
+}
+
+// ValidateName checks the data-model rule: 1-64 characters.
+func ValidateName(n string) error {
+	if c := utf8.RuneCountInString(strings.TrimSpace(n)); c < 1 || c > 64 {
+		return invalid("name must be 1-64 characters")
+	}
+	return nil
+}
+
+// Repository errors.
+var (
+	ErrNotFound      = errors.New("profile not found")
+	ErrDuplicateName = errors.New("a profile with this name already exists")
+)
+
+const profilesDoc, profilesVersion = "profiles", 1
+
+// Repo persists profiles in the store and their secrets in the DPAPI secret store.
+type Repo struct {
+	Store   *store.Store
+	Secrets *store.Secrets
+	// DefaultPolicy returns the ID of the default policy (mode off), creating it on first use.
+	DefaultPolicy func() (string, error)
+	Now           func() time.Time
+
+	mu sync.Mutex
+}
+
+func (r *Repo) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now().UTC()
+}
+
+func (r *Repo) load() ([]Profile, error) {
+	var ps []Profile
+	_, err := r.Store.Load(profilesDoc, profilesVersion, &ps)
+	return ps, err
+}
+
+// List returns all profiles (they never contain secrets).
+func (r *Repo) List() ([]Profile, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.load()
+}
+
+// Get returns one profile.
+func (r *Repo) Get(id string) (Profile, error) {
+	ps, err := r.List()
+	if err != nil {
+		return Profile{}, err
+	}
+	for _, p := range ps {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return Profile{}, ErrNotFound
+}
+
+// Import parses content and stores the profile. On any error nothing is stored (FR-002).
+func (r *Repo) Import(content, sourceName string) (Profile, error) {
+	parsed, err := Parse(content, sourceName)
+	if err != nil {
+		return Profile{}, err
+	}
+	settings, err := json.Marshal(parsed.Settings)
+	if err != nil {
+		return Profile{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, err := r.load()
+	if err != nil {
+		return Profile{}, err
+	}
+	policyID, err := r.DefaultPolicy()
+	if err != nil {
+		return Profile{}, err
+	}
+	now := r.now()
+	p := Profile{
+		ID: store.NewID(), Name: uniqueName(ps, parsed.Name), Protocol: parsed.Protocol,
+		Settings: settings, PolicyID: policyID, KillSwitch: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if len(parsed.Secrets) > 0 {
+		if p.SecretRef, err = r.Secrets.Put(parsed.Secrets); err != nil {
+			return Profile{}, err
+		}
+	}
+	if err := r.Store.Save(profilesDoc, profilesVersion, append(ps, p)); err != nil {
+		if p.SecretRef != "" {
+			_ = r.Secrets.Delete(p.SecretRef)
+		}
+		return Profile{}, err
+	}
+	return p, nil
+}
+
+// uniqueName appends " (2)", " (3)", ... until the name is unique (case-insensitive).
+func uniqueName(ps []Profile, base string) string {
+	taken := func(n string) bool {
+		for _, p := range ps {
+			if strings.EqualFold(p.Name, n) {
+				return true
+			}
+		}
+		return false
+	}
+	n := base
+	for i := 2; taken(n); i++ {
+		suffix := fmt.Sprintf(" (%d)", i)
+		r := []rune(base)
+		if len(r)+len(suffix) > 64 {
+			r = r[:64-len(suffix)]
+		}
+		n = string(r) + suffix
+	}
+	return n
+}
+
+// Update holds the editable fields of profile.update; nil means unchanged.
+type Update struct {
+	Name       *string
+	PolicyID   *string
+	KillSwitch *bool
+}
+
+// Update edits a profile.
+func (r *Repo) Update(id string, u Update) (Profile, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, err := r.load()
+	if err != nil {
+		return Profile{}, err
+	}
+	i := indexOf(ps, id)
+	if i < 0 {
+		return Profile{}, ErrNotFound
+	}
+	p := ps[i]
+	if u.Name != nil {
+		name := strings.TrimSpace(*u.Name)
+		if err := ValidateName(name); err != nil {
+			return Profile{}, err
+		}
+		for _, o := range ps {
+			if o.ID != id && strings.EqualFold(o.Name, name) {
+				return Profile{}, ErrDuplicateName
+			}
+		}
+		p.Name = name
+	}
+	if u.PolicyID != nil {
+		if *u.PolicyID == "" {
+			return Profile{}, invalid("policyId is required")
+		}
+		p.PolicyID = *u.PolicyID
+	}
+	if u.KillSwitch != nil {
+		p.KillSwitch = *u.KillSwitch
+	}
+	p.UpdatedAt = r.now()
+	ps[i] = p
+	return p, r.Store.Save(profilesDoc, profilesVersion, ps)
+}
+
+// Delete removes a profile and its secret blob, never its policy.
+func (r *Repo) Delete(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, err := r.load()
+	if err != nil {
+		return err
+	}
+	i := indexOf(ps, id)
+	if i < 0 {
+		return ErrNotFound
+	}
+	ref := ps[i].SecretRef
+	if err := r.Store.Save(profilesDoc, profilesVersion, append(ps[:i:i], ps[i+1:]...)); err != nil {
+		return err
+	}
+	if ref != "" {
+		return r.Secrets.Delete(ref)
+	}
+	return nil
+}
+
+func indexOf(ps []Profile, id string) int {
+	for i, p := range ps {
+		if p.ID == id {
+			return i
+		}
+	}
+	return -1
+}

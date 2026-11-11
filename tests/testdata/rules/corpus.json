@@ -1,0 +1,350 @@
+{
+  "description": "Shared evaluator corpus (FR-009). Each case runs through rules.Match (unit), the sing-box compiler (golden), and the VM leak harness (observed path). Targets may give app, ip, and/or domain.",
+  "rules": [
+    {
+      "kind": "app",
+      "value": "C:\\Games\\Game\\game.exe",
+      "comment": "game bypass"
+    },
+    {
+      "kind": "ip",
+      "value": "203.0.113.7"
+    },
+    {
+      "kind": "domain",
+      "value": "mybank.example"
+    },
+    {
+      "kind": "domainWildcard",
+      "value": "*.mybank.example"
+    },
+    {
+      "kind": "domainWildcard",
+      "value": "*.api.mybank.example"
+    },
+    {
+      "kind": "cidr",
+      "value": "10.0.0.0/8"
+    },
+    {
+      "kind": "cidr",
+      "value": "10.20.0.0/16"
+    },
+    {
+      "kind": "cidr",
+      "value": "2001:db8::/32"
+    },
+    {
+      "kind": "app",
+      "value": "C:\\Tools\\tool.exe"
+    },
+    {
+      "kind": "app",
+      "value": "C:\\Windows\\System32\\curl.exe"
+    }
+  ],
+  "resolutions": {
+    "mybank.example": [
+      "198.51.100.10"
+    ],
+    "*.mybank.example": [
+      "198.51.100.20"
+    ],
+    "*.api.mybank.example": [
+      "198.51.100.30"
+    ],
+    "www.mybank.example": [
+      "198.51.100.20"
+    ],
+    "v1.api.mybank.example": [
+      "198.51.100.30"
+    ],
+    "inside.example": [
+      "10.20.1.1"
+    ],
+    "unlisted.example": [
+      "192.0.2.50"
+    ]
+  },
+  "cases": [
+    {
+      "name": "app wins over everything",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\Game\\game.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "app beats ip",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\Game\\game.exe",
+        "ip": "203.0.113.7"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "other app falls through to ip",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Other\\x.exe",
+        "ip": "203.0.113.7"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "ip",
+        "value": "203.0.113.7"
+      }
+    },
+    {
+      "name": "exact domain",
+      "mode": "blacklist",
+      "target": {
+        "domain": "mybank.example"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domain",
+        "value": "mybank.example"
+      }
+    },
+    {
+      "name": "domain by resolved ip",
+      "mode": "blacklist",
+      "target": {
+        "ip": "198.51.100.10"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domain",
+        "value": "mybank.example"
+      }
+    },
+    {
+      "name": "wildcard matches subdomain",
+      "mode": "blacklist",
+      "target": {
+        "domain": "www.mybank.example"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domainWildcard",
+        "value": "*.mybank.example"
+      }
+    },
+    {
+      "name": "longer wildcard suffix wins",
+      "mode": "blacklist",
+      "target": {
+        "domain": "v1.api.mybank.example"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domainWildcard",
+        "value": "*.api.mybank.example"
+      }
+    },
+    {
+      "name": "wildcard by learned ip",
+      "mode": "blacklist",
+      "target": {
+        "ip": "198.51.100.30"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domainWildcard",
+        "value": "*.api.mybank.example"
+      }
+    },
+    {
+      "name": "domain target matched by cidr via resolved ip",
+      "mode": "blacklist",
+      "target": {
+        "domain": "inside.example"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "cidr",
+        "value": "10.20.0.0/16"
+      }
+    },
+    {
+      "name": "longer cidr prefix wins",
+      "mode": "blacklist",
+      "target": {
+        "ip": "10.20.5.5"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "cidr",
+        "value": "10.20.0.0/16"
+      }
+    },
+    {
+      "name": "shorter cidr",
+      "mode": "blacklist",
+      "target": {
+        "ip": "10.1.1.1"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "cidr",
+        "value": "10.0.0.0/8"
+      }
+    },
+    {
+      "name": "ipv6 cidr",
+      "mode": "blacklist",
+      "target": {
+        "ip": "2001:db8:1::5"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "cidr",
+        "value": "2001:db8::/32"
+      }
+    },
+    {
+      "name": "unlisted ip tunnels",
+      "mode": "blacklist",
+      "target": {
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "unlisted domain tunnels",
+      "mode": "blacklist",
+      "target": {
+        "domain": "unlisted.example"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "apex not matched by wildcard only",
+      "mode": "blacklist",
+      "target": {
+        "domain": "api.mybank.example"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "domainWildcard",
+        "value": "*.mybank.example"
+      }
+    },
+    {
+      "name": "mode off ignores rules",
+      "mode": "off",
+      "target": {
+        "app": "C:\\Games\\Game\\game.exe",
+        "ip": "203.0.113.7"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "FR-008a: sibling exe in the app folder",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\Game\\launcher.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "FR-008a: exe in an app subfolder",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\Game\\bin\\x64\\crashreport.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "FR-008a: folder name prefix is not the folder",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\GameX\\other.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "FR-008a: parent folder not covered",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Games\\other.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "FR-008a: top-level folder rule matches only itself",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Tools\\other.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "FR-008a: top-level folder rule matches the file",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Tools\\tool.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Tools\\tool.exe"
+      }
+    },
+    {
+      "name": "FR-008a: Windows folder rule matches only itself",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\Windows\\System32\\svchost.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": null
+    },
+    {
+      "name": "FR-008a: Windows folder rule matches the file",
+      "mode": "blacklist",
+      "target": {
+        "app": "C:\\WINDOWS\\system32\\curl.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Windows\\System32\\curl.exe"
+      }
+    }
+  ]
+}

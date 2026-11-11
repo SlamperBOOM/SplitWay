@@ -1,0 +1,10 @@
+# each line below is invalid; expected (line, message) live in textformat_test.go
+10.0.0.0/33
+app:game.exe
+example*.com
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.com
+0.0.0.0/0
+300.1.1.1
+good.example extra
+valid-line.example
+app:C:\Games\notes.txt

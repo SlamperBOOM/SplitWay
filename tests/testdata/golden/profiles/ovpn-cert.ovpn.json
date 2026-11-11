@@ -1,0 +1,20 @@
+{
+  "protocol": "openvpn",
+  "name": "ovpn-cert",
+  "settings": {
+    "config": "client\ndev tun\nproto udp\nexplicit-exit-notify\ntls-client\nremote vpn.example.com 1194\nresolv-retry infinite\nnobind\npersist-key\npersist-tun\nremote-cert-tls server\ncipher AES-256-GCM\nverb 3\ndata-ciphers AES-128-GCM\n\u003cca\u003e\n-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTESTONLYTESTONLYTESTONLY0123456789\n-----END CERTIFICATE-----\n\u003c/ca\u003e\n\u003ccert\u003e\n-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTESTONLYTESTONLYTESTONLY0123456789\n-----END CERTIFICATE-----\n\u003c/cert\u003e\n",
+    "remotes": [
+      {
+        "host": "vpn.example.com",
+        "port": 1194,
+        "proto": "udp"
+      }
+    ],
+    "cert": true,
+    "userPass": false
+  },
+  "secretKeys": [
+    "key",
+    "tls-crypt"
+  ]
+}

@@ -8,13 +8,13 @@
 
 A Windows 11 VPN client that imports profiles for AmneziaWG 3.1 and OpenVPN (VLESS, VMess, Trojan, and Shadowsocks are deferred after v1) and applies per-profile split tunneling in blacklist or whitelist mode (domains, IP/CIDR, applications).
 
-Approach: one **data plane** decides, for every flow, "tunnel or bypass". A pinned **sing-box** sidecar owns the system TUN adapter and the route rules, because it already supports process-based, CIDR, and DNS-split rules. Protocol engines only provide an **exit**: native sing-box outbounds for proxy protocols, the Amnezia sing-box `awg` endpoint (or the AmneziaWG Windows adapter as fallback) for AmneziaWG, and `openvpn.exe` on its own adapter for OpenVPN. A privileged **Windows service** (Go) compiles the user's policy into engine configs, supervises the sidecars, applies Windows Filtering Platform (WFP) kill-switch filters, and restores network state. An unprivileged **Wails GUI** talks to it over a named pipe. See [research.md](research.md) for decisions and open spikes.
+Approach: one **data plane** decides, for every flow, "tunnel or bypass". A pinned **sing-box** sidecar owns the system TUN adapter and the route rules, because it already supports process-based, CIDR, and DNS-split rules. Protocol engines only provide an **exit**: the AmneziaWG Windows tunnel (`amneziawg.exe`, `Table = off`) and `openvpn.exe` (ovpn-dco, `--route-nopull`) each on their own adapter, reached by a sing-box `direct` outbound with `bind_interface` plus a metric-9000 default route on that adapter (spikes S-1 and S-3, 2026-11-11); proxy protocols, deferred, would be native sing-box outbounds. A privileged **Windows service** (Go) compiles the user's policy into engine configs, supervises the sidecars, applies Windows Filtering Platform (WFP) kill-switch filters, and restores network state. An unprivileged **Wails GUI** talks to it over a named pipe. See [research.md](research.md) for decisions and open spikes.
 
 ## Technical Context
 
 **Language/Version**: Go 1.26+ (required by Wails v3); frontend TypeScript
 
-**Primary Dependencies**: Wails v3 (GUI + tray); sing-box (sidecar, pinned; Amnezia fork if it supports AmneziaWG 3.1); OpenVPN 2.7.x (sidecar, win-dco or tap-windows6 driver); AmneziaWG Windows tunnel (fallback sidecar); a Go WFP binding for kill-switch filters; `golang.org/x/sys/windows`
+**Primary Dependencies**: Wails v3 (GUI + tray); upstream sing-box 1.14.4 (sidecar, pinned); OpenVPN 2.7.9 (sidecar, ovpn-dco driver); amneziawg-windows 3.1.0 (sidecar exit); `github.com/tailscale/wf` for kill-switch filters; `golang.org/x/sys/windows`
 
 **Storage**: Versioned JSON files in `%ProgramData%\CustomVPNClient\` (service-owned, ACL-restricted); secrets encrypted with machine-scope DPAPI; GUI keeps only UI preferences in the user profile
 
@@ -36,13 +36,12 @@ Status "known" = stated from upstream pages seen during research; "verify" = mus
 
 | Dependency | Role | Licence | Maintenance | Status |
 |------------|------|---------|-------------|--------|
-| Wails v3 | GUI, tray | MIT | v3.0.0 stable released | known |
-| sing-box (upstream or Amnezia fork) | Data plane, proxy protocols, `awg` endpoint in fork | GPL-3.0-or-later with name-use clause; run as separate process only | upstream active (1.14.x line); fork 3.1 support unconfirmed | known; fork verify (S-1) |
-| OpenVPN 2.7.x | OpenVPN exit | GPL-2.0 (separate process) | active; 2.7.5 route regression reported | verify |
-| amneziawg-go / amneziawg-windows | AmneziaWG fallback exit | MIT | recent updates | known |
-| go-winio | Named pipe server and ACLs | MIT | Microsoft-maintained | verify |
-| Go WFP binding (candidate: `github.com/tailscale/wf`) | Kill-switch filters | BSD-3-Clause | maintained by Tailscale | verify |
-| `golang.org/x/sys/windows` | Win32 calls, DPAPI, service | BSD-3-Clause | Go project | known |
+| Wails v3 (pinned v3.1.0) | GUI, tray | MIT | v3.1.0 stable, active nightlies | known |
+| sing-box 1.14.4 (upstream) | Data plane (TUN, rules, `bind_interface` exits) | GPL-3.0-or-later with name-use clause; run as separate process only | upstream active (1.14.x line); Amnezia fork not used (T012) | known |
+| OpenVPN 2.7.9-I001 | OpenVPN exit (ovpn-dco) | GPL-2.0 (separate process) | active: 2.7.9 built 2026-11-05 (`openvpn --version` in the lab VM); avoid 2.7.5 (route regression) | known (T007b) |
+| amneziawg-windows 3.1.0 | AmneziaWG 3.1 exit (tunnel service, `Table = off`) | MIT | recent updates; passed S-1 | known |
+| go-winio v0.6.4 | Named pipe server and ACLs | MIT (LICENSE checked 2026-11-08) | Microsoft-maintained, v0.6.4 current | known |
+| Go WFP binding (candidate: `github.com/tailscale/wf`) | Kill-switch filters | BSD-3-Clause (LICENSE checked 2026-11-08) | last commit 2024-02-14 (pseudo-version only, no tags); stable but inactive. Accepted for v1 because the WFP API it wraps is frozen; fallback is direct `fwpuclnt.dll` calls through `golang.org/x/sys/windows` | known, revisit at T095 || `golang.org/x/sys/windows` | Win32 calls, DPAPI, service | BSD-3-Clause | Go project | known |
 
 Any dependency that fails the check is replaced before use; any addition later must extend this table.
 
@@ -95,7 +94,7 @@ internal/
 │   ├── adapter.go           # Adapter interface, state events
 │   ├── singbox/             # sing-box config compiler + process supervisor
 │   ├── openvpn/             # openvpn.exe supervisor + management interface client
-│   └── awg/                 # AmneziaWG exit (sing-box awg endpoint or adapter fallback)
+│   └── awg/                 # AmneziaWG exit: amneziawg-windows tunnel service, kind Interface
 ├── platform/windows/        # WFP filters, DNS, adapters, DPAPI, service, routes
 ├── session/                 # Connection state machine, reconnect, verification probe
 ├── ipc/                     # Named pipe server/client, message types

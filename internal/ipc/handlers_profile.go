@@ -1,0 +1,104 @@
+package ipc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"customvpnclient/internal/profile"
+)
+
+// ProfileService is what the profile.* handlers need (profile.Repo in production).
+type ProfileService interface {
+	List() ([]profile.Profile, error)
+	Import(content, sourceName string) (profile.Profile, error)
+	Update(id string, u profile.Update) (profile.Profile, error)
+	Delete(id string) error
+}
+
+// ProfileImportParams are the params of profile.import.
+type ProfileImportParams struct {
+	Content    string `json:"content"`
+	SourceName string `json:"sourceName,omitempty"`
+}
+
+// Validate requires content.
+func (p *ProfileImportParams) Validate() error {
+	if p.Content == "" {
+		return errors.New("content is required")
+	}
+	return nil
+}
+
+// ProfileUpdateParams are the params of profile.update.
+type ProfileUpdateParams struct {
+	ID         string          `json:"id"`
+	Name       *string         `json:"name,omitempty"`
+	PolicyID   *string         `json:"policyId,omitempty"`
+	KillSwitch *bool           `json:"killSwitch,omitempty"`
+	Settings   json.RawMessage `json:"settings,omitempty"`
+}
+
+// Validate requires id.
+func (p *ProfileUpdateParams) Validate() error { return requireID(p.ID) }
+
+// IDParams are params holding only an id.
+type IDParams struct {
+	ID string `json:"id"`
+}
+
+// Validate requires id.
+func (p *IDParams) Validate() error { return requireID(p.ID) }
+
+func requireID(id string) error {
+	if id == "" {
+		return errors.New("id is required")
+	}
+	return nil
+}
+
+// ProfileResult wraps one profile.
+type ProfileResult struct {
+	Profile profile.Profile `json:"profile"`
+}
+
+// RegisterProfile adds profile.list, profile.import, profile.update, and profile.delete.
+func RegisterProfile(r *Router, svc ProfileService) {
+	Register(r, "profile.list", func(context.Context, Empty) ([]profile.Profile, error) {
+		ps, err := svc.List()
+		if ps == nil {
+			ps = []profile.Profile{}
+		}
+		return ps, profileErr(err)
+	})
+	Register(r, "profile.import", func(_ context.Context, p ProfileImportParams) (ProfileResult, error) {
+		pr, err := svc.Import(p.Content, p.SourceName)
+		return ProfileResult{pr}, profileErr(err)
+	})
+	Register(r, "profile.update", func(_ context.Context, p ProfileUpdateParams) (ProfileResult, error) {
+		if len(p.Settings) > 0 {
+			// shortcut: settings edits need per-protocol revalidation; re-import instead until then.
+			return ProfileResult{}, Errorf(CodeProfileInvalid, "editing settings is not supported yet; re-import the profile")
+		}
+		pr, err := svc.Update(p.ID, profile.Update{Name: p.Name, PolicyID: p.PolicyID, KillSwitch: p.KillSwitch})
+		return ProfileResult{pr}, profileErr(err)
+	})
+	Register(r, "profile.delete", func(_ context.Context, p IDParams) (Empty, error) {
+		return Empty{}, profileErr(svc.Delete(p.ID))
+	})
+}
+
+func profileErr(err error) error {
+	var inv *profile.InvalidError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &inv):
+		return Errorf(CodeProfileInvalid, "%s", inv.Msg)
+	case errors.Is(err, profile.ErrDuplicateName):
+		return Errorf(CodeProfileDuplicate, "%s", err.Error())
+	case errors.Is(err, profile.ErrNotFound):
+		return Errorf(CodeNotFound, "%s", err.Error())
+	}
+	return err // becomes INTERNAL without details
+}

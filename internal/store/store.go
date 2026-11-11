@@ -1,0 +1,162 @@
+package store
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+)
+
+// ErrUnsupportedVersion means a file was written by a newer schema than this build knows.
+var ErrUnsupportedVersion = errors.New("store: unsupported schema version")
+
+// DefaultDir is %ProgramData%\CustomVPNClient.
+func DefaultDir() string {
+	return filepath.Join(os.Getenv("ProgramData"), "CustomVPNClient")
+}
+
+var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// Store keeps versioned JSON documents, one file per name: {"schemaVersion": N, "data": ...}.
+// Writes are atomic (temp file + rename) and the previous version is kept as name.json.bak.
+type Store struct {
+	Dir string
+	mu  sync.Mutex
+}
+
+// New returns a store rooted at dir.
+func New(dir string) *Store { return &Store{Dir: dir} }
+
+type envelope struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	Data          json.RawMessage `json:"data"`
+}
+
+func (s *Store) path(name string) (string, error) {
+	if !validName.MatchString(name) {
+		return "", fmt.Errorf("store: invalid document name %q", name)
+	}
+	return filepath.Join(s.Dir, name+".json"), nil
+}
+
+// Save writes v as version `version` of document name.
+func (s *Store) Save(name string, version int, v any) error {
+	p, err := s.path(name)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(envelope{SchemaVersion: version, Data: data}, "", "  ")
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	return writeAtomic(p, b, true)
+}
+
+// writeAtomic writes b to p through a synced temp file; with backup, the current p becomes p.bak.
+func writeAtomic(p string, b []byte, backup bool) error {
+	tmp, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if backup {
+		if cur, err := os.ReadFile(p); err == nil && json.Valid(cur) { // #nosec G304 -- validated name
+			_ = os.WriteFile(p+".bak", cur, 0o600) //nolint:gosec // p built from a validated name
+		}
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
+// Load reads document name into v. found is false if no file exists. A file with a schema
+// newer than maxVersion returns ErrUnsupportedVersion; a corrupt file falls back to the
+// previous version.
+func (s *Store) Load(name string, maxVersion int, v any) (found bool, err error) {
+	p, err := s.path(name)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = loadFile(p, maxVersion, v)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err == nil || errors.Is(err, ErrUnsupportedVersion) {
+		return err == nil, err
+	}
+	if berr := loadFile(p+".bak", maxVersion, v); berr == nil {
+		return true, nil
+	}
+	return false, fmt.Errorf("store: %s is corrupt and has no usable backup: %w", name, err)
+}
+
+func loadFile(p string, maxVersion int, v any) error {
+	b, err := os.ReadFile(p) // #nosec G304 -- validated name
+	if err != nil {
+		return err
+	}
+	var env envelope
+	if err := json.Unmarshal(b, &env); err != nil {
+		return err
+	}
+	if env.SchemaVersion < 1 {
+		return errors.New("schemaVersion missing")
+	}
+	if env.SchemaVersion > maxVersion {
+		return fmt.Errorf("%w: file has %d, this build supports up to %d", ErrUnsupportedVersion, env.SchemaVersion, maxVersion)
+	}
+	return json.Unmarshal(env.Data, v)
+}
+
+// Delete removes document name and its backup; a missing document is not an error.
+func (s *Store) Delete(name string) error {
+	p, err := s.path(name)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range []string{p, p + ".bak"} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// NewID returns a random UUID v4.
+func NewID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

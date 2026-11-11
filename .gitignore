@@ -1,0 +1,30 @@
+# Engine binaries are fetched and verified at build time (tools/fetchengines)
+engines/bin/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+frontend/bindings/
+
+# Go build output
+*.exe
+*.test
+*.out
+bin/
+build/bin/
+
+# Local lab material (client configs, secrets) never lives in the repo
+CustomVPNClient-lab/
+
+# Logs and env
+*.log
+.env*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/

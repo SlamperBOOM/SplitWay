@@ -1,0 +1,28 @@
+{
+  "protocol": "amneziawg",
+  "name": "awg-plain-wireguard",
+  "settings": {
+    "address": [
+      "10.8.1.2/32"
+    ],
+    "dns": [
+      "1.1.1.1"
+    ],
+    "obfuscated": false,
+    "peer": {
+      "publicKey": "c/Ubnh7XVNwuq8KjYt57ig7u/iLlbqKneEtYObmzEG0=",
+      "endpoint": {
+        "host": "vpn.example.com",
+        "port": 51820
+      },
+      "allowedIPs": [
+        "0.0.0.0/0",
+        "::/0"
+      ],
+      "persistentKeepalive": "25"
+    }
+  },
+  "secretKeys": [
+    "privateKey"
+  ]
+}

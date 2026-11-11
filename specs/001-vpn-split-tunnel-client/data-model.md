@@ -51,7 +51,7 @@ Validation per kind:
 - `domainWildcard`: `*.` prefix plus a valid hostname; matches any subdomain but not the apex.
 - `ip`: IPv4 or IPv6 literal.
 - `cidr`: IPv4 prefix 0-32 or IPv6 prefix 0-128; `/0` is rejected (use mode `off`).
-- `app`: absolute path ending `.exe`; matches that executable and every process it launches (FR-008a).
+- `app`: absolute path ending `.exe`; matches every executable in that file's folder and its subfolders (FR-008a as amended 2026-11-11), case-insensitively. Compiled to a sing-box `process_path_regex` anchored on the folder. Exception: an executable in a drive root, directly in a top-level folder, or under `X:\Windows\` matches only itself (`process_path`).
 
 **Precedence** (FR-009), most specific first: `app` > `ip` > `domain` > `domainWildcard` (longer suffix wins) > `cidr` (longer prefix wins). The result always reports the winning rule. Within one list all rules share one action determined by mode (blacklist: bypass; whitelist: tunnel), so precedence matters only for explanation and for the evaluator's deterministic choice of "which rule matched".
 
@@ -85,6 +85,8 @@ Reconnecting --success--> Connected
 Reconnecting --credentials rejected--> Failed
 Reconnecting --user cancel--> Disconnected
 Connected --disconnect--> Disconnected
+Connecting --disconnect--> Disconnected      (user abort; also a new connect, FR-022)
+Reconnecting --disconnect--> Disconnected
 ```
 
 Rules:

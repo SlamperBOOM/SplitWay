@@ -1,0 +1,25 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - gosec
+    - misspell
+    - unconvert
+  exclusions:
+    presets:
+      - std-error-handling # unchecked Close/Flush/Remove in defers
+    rules:
+      # Spikes are throwaway harnesses.
+      - path: spikes/
+        linters: [gosec, errcheck]
+      - path: _test\.go
+        linters: [gosec]
+
+formatters:
+  enable:
+    - gofmt

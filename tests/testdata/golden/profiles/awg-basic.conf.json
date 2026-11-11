@@ -1,0 +1,42 @@
+{
+  "protocol": "amneziawg",
+  "name": "awg-basic",
+  "settings": {
+    "address": [
+      "10.8.1.2/32"
+    ],
+    "dns": [
+      "1.1.1.1"
+    ],
+    "obfuscated": true,
+    "obfuscation": {
+      "H1": "1234567",
+      "H2": "2345678-2345999",
+      "H3": "3456789",
+      "H4": "4567890",
+      "I1": "\u003cb 0xf6ab3267fa\u003e\u003cc\u003e\u003cb 0xf6ab\u003e\u003ct\u003e\u003cr 10\u003e\u003cwt 10\u003e",
+      "Jc": "4",
+      "Jmax": "70",
+      "Jmin": "40",
+      "S1": "50",
+      "S2": "100",
+      "S3": "20",
+      "S4": "10"
+    },
+    "peer": {
+      "publicKey": "c/Ubnh7XVNwuq8KjYt57ig7u/iLlbqKneEtYObmzEG0=",
+      "endpoint": {
+        "host": "vpn.example.com",
+        "port": 51820
+      },
+      "allowedIPs": [
+        "0.0.0.0/0",
+        "::/0"
+      ],
+      "persistentKeepalive": "25"
+    }
+  },
+  "secretKeys": [
+    "privateKey"
+  ]
+}

@@ -1,0 +1,135 @@
+package rules
+
+import (
+	"cmp"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+)
+
+// LineError is one rejected line of a text import.
+type LineError struct {
+	Line    int    `json:"line"`
+	Message string `json:"message"`
+}
+
+// ImportResult summarizes a text import (contracts/rules-text-format.md).
+type ImportResult struct {
+	Added   int         `json:"added"`
+	Skipped int         `json:"skipped"`
+	Errors  []LineError `json:"errors"`
+}
+
+// ParseLine parses one non-blank, non-comment line of the text format.
+func ParseLine(line string) (Rule, error) {
+	var r Rule
+	if rest, ok := strings.CutPrefix(line, "app:"); ok {
+		// The path may contain spaces; it runs to an optional " #" comment.
+		path, comment, _ := strings.Cut(rest, " #")
+		r = Rule{Kind: App, Value: strings.TrimSpace(path), Comment: strings.TrimSpace(comment)}
+	} else {
+		value, tail, _ := strings.Cut(line, " ")
+		if i := strings.IndexAny(value, "\t"); i >= 0 {
+			value, tail = value[:i], value[i:]+" "+tail
+		}
+		tail = strings.TrimSpace(tail)
+		if tail != "" {
+			c, ok := strings.CutPrefix(tail, "#")
+			if !ok {
+				return r, fmt.Errorf("unexpected text after rule: %q (comments start with #)", tail)
+			}
+			r.Comment = strings.TrimSpace(c)
+		}
+		r.Value, r.Kind = value, detectKind(value)
+	}
+	return Normalize(r)
+}
+
+func detectKind(v string) Kind {
+	switch {
+	case strings.HasPrefix(v, "*"):
+		return DomainWildcard
+	case strings.Contains(v, "/"):
+		return CIDR
+	}
+	if _, err := netip.ParseAddr(v); err == nil {
+		return IP
+	}
+	return Domain
+}
+
+// ImportText parses content and adds its rules to existing (replace=false) or replaces the
+// list. Invalid lines never abort the import; duplicates after normalization are skipped.
+// existing is not modified.
+func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportResult) {
+	var out []Rule
+	if !replace {
+		out = slices.Clone(existing)
+	}
+	seen := make(map[string]bool, len(out))
+	for _, r := range out {
+		seen[r.Key()] = true
+	}
+	res := ImportResult{Errors: []LineError{}}
+	for i, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		r, err := ParseLine(line)
+		switch {
+		case err != nil:
+			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: err.Error()})
+		case seen[r.Key()]:
+			res.Skipped++
+		case len(out) >= MaxRules:
+			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: fmt.Sprintf("list is full (%d rules)", MaxRules)})
+		default:
+			seen[r.Key()] = true
+			out = append(out, r)
+			res.Added++
+		}
+	}
+	return out, res
+}
+
+var exportOrder = map[Kind]int{App: 0, IP: 1, Domain: 2, DomainWildcard: 3, CIDR: 4}
+
+// ExportText writes rules grouped by kind in precedence order, each group sorted, comments
+// preserved. ImportText(nil, ExportText(l)) yields l in export order.
+func ExportText(rs []Rule) string {
+	sorted := slices.Clone(rs)
+	slices.SortStableFunc(sorted, func(a, b Rule) int {
+		if c := cmp.Compare(exportOrder[a.Kind], exportOrder[b.Kind]); c != 0 {
+			return c
+		}
+		switch a.Kind {
+		case IP:
+			x, _ := netip.ParseAddr(a.Value)
+			y, _ := netip.ParseAddr(b.Value)
+			return x.Compare(y)
+		case CIDR:
+			x, _ := netip.ParsePrefix(a.Value)
+			y, _ := netip.ParsePrefix(b.Value)
+			if c := x.Addr().Compare(y.Addr()); c != 0 {
+				return c
+			}
+			return cmp.Compare(x.Bits(), y.Bits())
+		}
+		return cmp.Compare(strings.ToLower(a.Value), strings.ToLower(b.Value))
+	})
+	var b strings.Builder
+	for _, r := range sorted {
+		if r.Kind == App {
+			b.WriteString("app:")
+		}
+		b.WriteString(r.Value)
+		if r.Comment != "" {
+			b.WriteString(" # ")
+			b.WriteString(r.Comment)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
