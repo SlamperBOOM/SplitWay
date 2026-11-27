@@ -243,6 +243,7 @@ Removed from v1 scope by the user on 2026-11-08; keep the adapter boundary so th
 - Share-link importers `vless://`, `vmess://` (base64 JSON), `trojan://`, `ss://` (legacy and SIP002) in `internal/profile/sharelink.go`, with golden tests per contracts/profile-import.md
 - Proxy-protocol adapter in `internal/engine/singbox/adapter.go` (kind `Outbound`) compiling VLESS (Reality, ws, grpc), VMess, Trojan, and Shadowsocks outbounds, with config-compile tests
 - Test servers or links for those protocols in the test lab
+- Happ subscriptions (requested by the user 2026-11-28; needs the proxy protocols above, plan as its own Spec Kit feature): import a plain subscription URL (HTTP GET returning base64 or plain share links), read the `profile-title`, `profile-update-interval`, and `subscription-userinfo` headers, create one profile per link, refresh on the interval through the service (the only network call besides the VPN, configured by the user), and report transports sing-box cannot run (for example Xray-only XHTTP) per link instead of failing the whole list. Out of scope: encrypted `happ://crypt*` links and encrypted subscription bodies, which exist to hide the URL from the user and can only be opened with Happ's private keys; Happ routing profiles (`happ://routing/...`) may map to rule lists later.
 
 ---
 
