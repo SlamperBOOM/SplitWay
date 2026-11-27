@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -45,6 +46,7 @@ type Deps struct {
 	Verify         func(ctx context.Context, x engine.Exit) error // Probe.Check
 	Publish        func(event string, data any)
 	ConnectTimeout time.Duration // default 30 s
+	Log            *slog.Logger  // state changes and errors; messages carry no secrets
 }
 
 // ErrorInfo is a session error safe to show: messages never contain secrets.
@@ -99,6 +101,9 @@ func NewManager(d Deps) *Manager {
 	}
 	if d.Publish == nil {
 		d.Publish = func(string, any) {}
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
 	}
 	return &Manager{d: d, st: Status{State: Disconnected}}
 }
@@ -164,6 +169,11 @@ func (m *Manager) transition(t Trigger, e *ErrorInfo) {
 	}
 	ev := StateEvent{State: next, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
 	m.mu.Unlock()
+	if e != nil {
+		m.d.Log.Warn("session", "state", next, "profile", ev.ProfileID, "code", e.Code, "message", e.Message)
+	} else {
+		m.d.Log.Info("session", "state", next, "profile", ev.ProfileID)
+	}
 	m.d.Publish("session.state", ev)
 }
 

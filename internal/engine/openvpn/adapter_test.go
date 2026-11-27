@@ -34,8 +34,32 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// fakeMgmt is one management connection as openvpn 2.7.9 behaves on it.
+type fakeMgmt struct {
+	t *testing.T
+	c net.Conn
+	r *bufio.Reader
+}
+
+func (m *fakeMgmt) w(s string) { _, _ = m.c.Write([]byte(s)) }
+
+// cmd reads one command and fails the test if the next one is already on the wire: openvpn
+// 2.7.9 mishandles commands that arrive together (lab 2026-11-28).
+func (m *fakeMgmt) cmd() string {
+	s := readCmd(m.r)
+	_ = m.c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, err := m.r.Peek(1); err == nil {
+		m.t.Errorf("command sent after %q before openvpn answered it", s)
+	}
+	_ = m.c.SetReadDeadline(time.Time{})
+	return s
+}
+
+// ok answers the last command.
+func (m *fakeMgmt) ok() { m.w("SUCCESS: ok\r\n") }
+
 // mgmtServer imitates openvpn's management interface; script drives one connection.
-func mgmtServer(t *testing.T, script func(w func(string), r *bufio.Reader)) int {
+func mgmtServer(t *testing.T, script func(m *fakeMgmt)) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -48,7 +72,7 @@ func mgmtServer(t *testing.T, script func(w func(string), r *bufio.Reader)) int 
 			return
 		}
 		defer c.Close()
-		script(func(s string) { _, _ = c.Write([]byte(s)) }, bufio.NewReader(c))
+		script(&fakeMgmt{t: t, c: c, r: bufio.NewReader(c)})
 	}()
 	return l.Addr().(*net.TCPAddr).Port
 }
@@ -81,19 +105,26 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 func TestAdapterConnectTrafficStop(t *testing.T) {
 	var a *Adapter
 	got := make(chan []string, 1)
-	port := mgmtServer(t, func(w func(string), r *bufio.Reader) {
+	port := mgmtServer(t, func(m *fakeMgmt) {
 		var cmds []string
-		w(">INFO:OpenVPN Management Interface Version 5\r\nENTER PASSWORD:")
-		for range 4 { // password, state on, bytecount 1, hold release
-			cmds = append(cmds, readCmd(r))
+		// Real openvpn 2.7.9 dialogue (lab logs 2026-11-27/28).
+		m.w("ENTER PASSWORD:")
+		cmds = append(cmds, m.cmd())
+		m.w("SUCCESS: password is correct\r\n>INFO:OpenVPN Management Interface Version 6\r\n>HOLD:Waiting for hold release:0\r\n")
+		for range 3 { // state on, bytecount 1, hold release: one at a time
+			cmds = append(cmds, m.cmd())
+			m.ok()
 		}
-		w(">HOLD:Waiting for hold release:0\r\n>PASSWORD:Need 'Auth' username/password\r\n")
-		cmds = append(cmds, readCmd(r), readCmd(r))
+		m.w(">PASSWORD:Need 'Auth' username/password\r\n")
+		for range 2 {
+			cmds = append(cmds, m.cmd())
+			m.ok()
+		}
 		cfg, _ := os.ReadFile(filepath.Join(a.WorkDir, "openvpn.conf"))
 		cmds = append(cmds, "cfg-has-key="+boolStr(strings.Contains(string(cfg), "KEYDATA")))
 		_ = os.WriteFile(filepath.Join(a.WorkDir, "openvpn.log"), []byte("x PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 10.8.0.1,ifconfig-ipv6 fd42::2/112 fd42::1,ifconfig 10.8.0.2 255.255.255.0'\n"), 0o600)
-		w(">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.5,1194,,,\r\n>BYTECOUNT:100,200\r\n")
-		cmds = append(cmds, readCmd(r)) // signal SIGTERM on Stop
+		m.w(">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.5,1194,,,\r\n>BYTECOUNT:100,200\r\n")
+		cmds = append(cmds, readCmd(m.r)) // signal SIGTERM on Stop
 		got <- cmds
 	})
 	a, p, sec := newTestAdapter(t, port, true)
@@ -148,16 +179,21 @@ func TestAdapterConnectTrafficStop(t *testing.T) {
 }
 
 func TestAdapterAuthFailed(t *testing.T) {
-	port := mgmtServer(t, func(w func(string), r *bufio.Reader) {
-		w("ENTER PASSWORD:")
-		for range 4 {
-			readCmd(r)
+	port := mgmtServer(t, func(m *fakeMgmt) {
+		m.w("ENTER PASSWORD:")
+		m.cmd()
+		m.w("SUCCESS: password is correct\r\n>HOLD:Waiting for hold release:0\r\n")
+		for range 3 {
+			m.cmd()
+			m.ok()
 		}
-		w(">PASSWORD:Need 'Auth' username/password\r\n")
-		readCmd(r)
-		readCmd(r)
-		w(">PASSWORD:Verification Failed: 'Auth'\r\n")
-		readCmd(r)
+		m.w(">PASSWORD:Need 'Auth' username/password\r\n")
+		for range 2 {
+			m.cmd()
+			m.ok()
+		}
+		m.w(">PASSWORD:Verification Failed: 'Auth'\r\n")
+		readCmd(m.r)
 	})
 	a, p, sec := newTestAdapter(t, port, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -174,12 +210,46 @@ func TestAdapterAuthFailed(t *testing.T) {
 	}
 }
 
-func TestAdapterTimeout(t *testing.T) {
-	port := mgmtServer(t, func(w func(string), r *bufio.Reader) {
-		w("ENTER PASSWORD:")
-		for range 5 {
-			readCmd(r)
+// The management state stream can miss CONNECTED; the log line still completes the start.
+func TestAdapterConnectedViaLog(t *testing.T) {
+	var a *Adapter
+	port := mgmtServer(t, func(m *fakeMgmt) {
+		m.w("ENTER PASSWORD:")
+		m.cmd()
+		m.w("SUCCESS: password is correct\r\n>HOLD:Waiting for hold release:0\r\n")
+		for range 3 {
+			m.cmd()
+			m.ok()
 		}
+		_ = os.WriteFile(filepath.Join(a.WorkDir, "openvpn.log"), []byte("x PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 94.140.14.14'\nx Initialization Sequence Completed\n"), 0o600)
+		readCmd(m.r) // signal SIGTERM on Stop
+	})
+	a, p, sec := newTestAdapter(t, port, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := a.Prepare(ctx, p, sec); err != nil {
+		t.Fatal(err)
+	}
+	x, err := a.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.DNS[0].String() != "94.140.14.14" {
+		t.Fatalf("exit %+v", x)
+	}
+	_ = a.Stop(ctx)
+}
+
+func TestAdapterTimeout(t *testing.T) {
+	port := mgmtServer(t, func(m *fakeMgmt) {
+		m.w("ENTER PASSWORD:")
+		m.cmd()
+		m.w("SUCCESS: password is correct\r\n>HOLD:Waiting for hold release:0\r\n")
+		for range 3 {
+			m.cmd()
+			m.ok()
+		}
+		readCmd(m.r) // signal SIGTERM after the deadline
 	})
 	a, p, sec := newTestAdapter(t, port, false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

@@ -35,7 +35,6 @@ type Adapter struct {
 	Run          func(ctx context.Context, bin string, args ...string) error
 	Stats        func(alias string) (rx, tx uint64, err error)
 	PollInterval time.Duration
-	DropAfter    time.Duration // no received bytes for this long means the server is gone
 
 	mu       sync.Mutex
 	conf     string
@@ -56,9 +55,7 @@ func New(bin, workDir string, lock engine.Lock) *Adapter {
 		Run:          run,
 		Stats:        windows.AdapterStats,
 		PollInterval: time.Second,
-		// Rekey every ~2 min plus keepalive: 3 min of silence means the peer is gone.
-		DropAfter: 3 * time.Minute,
-		events:    make(chan engine.Event, 256),
+		events:       make(chan engine.Event, 256),
 	}
 }
 
@@ -96,9 +93,10 @@ func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine
 	return x, nil
 }
 
-// Start installs the tunnel service and returns once the server has answered (bytes received
-// on the tunnel adapter). WireGuard has no explicit auth failure: a rejected key looks like an
-// unreachable server.
+// Start installs the tunnel service and returns once its adapter exists. Whether the server
+// answers is proven by the session's probe (a DNS query through the tunnel): handshake and
+// keepalive packets never show on the tunnel adapter's counters, and awg.exe cannot report
+// handshakes (lab run 2026-11-27, spike S-1). WireGuard has no explicit auth failure either.
 func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -122,9 +120,9 @@ func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 		select {
 		case <-ctx.Done():
 			a.uninstall()
-			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no handshake before deadline")
+			return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "tunnel adapter did not appear before deadline")
 		case <-t.C:
-			if rx, _, err := a.Stats(TunnelName); err == nil && rx > 0 {
+			if _, _, err := a.Stats(TunnelName); err == nil {
 				a.running = true
 				a.stopMon = make(chan struct{})
 				a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
@@ -135,12 +133,12 @@ func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	}
 }
 
-// monitor reports traffic and declares the exit down when the adapter vanishes or stays silent.
+// monitor reports traffic and declares the exit down when the adapter vanishes.
+// shortcut: a server that goes silent is not detected here (an idle tunnel has no traffic);
+// add handshake age from the AmneziaWG UAPI when reconnect (T097) needs it.
 func (a *Adapter) monitor(stop <-chan struct{}) {
 	t := time.NewTicker(a.PollInterval)
 	defer t.Stop()
-	var lastRx uint64
-	lastChange := time.Now()
 	for {
 		select {
 		case <-stop:
@@ -148,14 +146,8 @@ func (a *Adapter) monitor(stop <-chan struct{}) {
 		case <-t.C:
 		}
 		rx, tx, err := a.Stats(TunnelName)
-		switch {
-		case err != nil:
+		if err != nil {
 			a.down("tunnel adapter disappeared")
-			return
-		case rx != lastRx:
-			lastRx, lastChange = rx, time.Now()
-		case time.Since(lastChange) > a.DropAfter:
-			a.down("no data from the server")
 			return
 		}
 		a.emit(engine.Event{Kind: engine.Traffic, BytesDown: rx, BytesUp: tx})

@@ -29,8 +29,18 @@ func (p Probe) Check(ctx context.Context, x engine.Exit) error {
 	}
 	dns := x.DNS[0]
 	if dns.Is4() {
-		if src, err := source(dns); err != nil || !p.TunPrefix.Contains(src) {
-			return fmt.Errorf("probe: route to the VPN resolver does not go through the TUN (source %v, %v)", src, err)
+		// sing-box creates the TUN first and its routes a moment later (lab 2026-11-28), so the
+		// route may need a few hundred milliseconds to appear.
+		deadline := time.Now().Add(probeAttempts * p.timeout())
+		for {
+			src, err := source(dns)
+			if err == nil && p.TunPrefix.Contains(src) {
+				break
+			}
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				return fmt.Errorf("probe: route to the VPN resolver does not go through the TUN (source %v, %v)", src, err)
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
 	}
 	for _, s := range x.ServerIPs {
@@ -50,13 +60,21 @@ func source(dst netip.Addr) (netip.Addr, error) {
 	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(), nil
 }
 
+// probeAttempts covers a tunnel that is up but not yet passing data (OpenVPN DCO right after
+// CONNECTED, lab 2026-11-28); UDP queries are simply resent, as resolvers do.
+const probeAttempts = 3
+
 // query sends "NS ." and waits for any reply with the same ID (even an error rcode proves the
 // path works).
-func (p Probe) query(ctx context.Context, dns netip.Addr) error {
-	timeout := p.Timeout
-	if timeout == 0 {
-		timeout = 3 * time.Second
+func (p Probe) timeout() time.Duration {
+	if p.Timeout == 0 {
+		return 2 * time.Second
 	}
+	return p.Timeout
+}
+
+func (p Probe) query(ctx context.Context, dns netip.Addr) error {
+	timeout := p.timeout()
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "udp", net.JoinHostPort(dns.String(), strconv.Itoa(p.DNSPort)))
 	if err != nil {
@@ -65,18 +83,23 @@ func (p Probe) query(ctx context.Context, dns netip.Addr) error {
 	defer c.Close()
 	q := []byte{0, 0, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0x00, 0, 2, 0, 1} // RD, 1 question: . NS IN
 	_, _ = rand.Read(q[:2])
-	_ = c.SetDeadline(time.Now().Add(timeout))
-	if _, err := c.Write(q); err != nil {
-		return fmt.Errorf("probe: %w", err)
-	}
 	buf := make([]byte, 512)
-	for {
-		n, err := c.Read(buf)
-		if err != nil {
-			return fmt.Errorf("probe: no answer from the VPN resolver %s: %w", dns, err)
+	for attempt := 1; ; attempt++ {
+		_ = c.SetDeadline(time.Now().Add(timeout))
+		if _, err := c.Write(q); err != nil {
+			return fmt.Errorf("probe: %w", err)
 		}
-		if n >= 12 && buf[0] == q[0] && buf[1] == q[1] && buf[2]&0x80 != 0 {
-			return nil
+		for {
+			n, err := c.Read(buf)
+			if err != nil {
+				if attempt < probeAttempts && ctx.Err() == nil {
+					break // resend
+				}
+				return fmt.Errorf("probe: no answer from the VPN resolver %s after %d tries: %w", dns, attempt, err)
+			}
+			if n >= 12 && buf[0] == q[0] && buf[1] == q[1] && buf[2]&0x80 != 0 {
+				return nil
+			}
 		}
 	}
 }

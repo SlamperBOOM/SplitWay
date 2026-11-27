@@ -87,3 +87,26 @@
 | S-4 | WFP permit-by-app-ID design leaves sidecar traffic working and survives sleep/wake? | Kill switch (FR-016, FR-023) |
 
 Results (2026-11-11, VM CVPN-Lab): S-1 PASS via amneziawg-windows (fork untested, not used); S-2 PASS except process tree, FR-008a amended to the app folder; S-3 PASS with ovpn-dco; S-4 PASS (sleep/wake and persistent mode still to check). Gate T012 closed.
+
+## R11. US1 lab validation (T053, 2026-11-28)
+
+Run with `tests/lab/run-us1.ps1` in VM CVPN-Lab against the user's real servers, service installed from the bundle, driven over the named pipe exactly like the GUI.
+
+| Check | OpenVPN (DCO) | AmneziaWG 3.1 |
+|-------|---------------|---------------|
+| V1 connect time (SC-007, target <= 10 s) | 4.4 s | 5.4 s |
+| Exit address | VPN server | VPN server |
+| DNS through the tunnel | works | works |
+| Leak attempt bound to the physical NIC (kill switch on) | blocked | blocked |
+| Disconnect | own address back, no TUN, route, or engine left | same |
+| V2 script-injecting `.ovpn` | `PROFILE_INVALID`, nothing stored | n/a |
+| Service killed while connected | traffic stayed in the tunnel; after the automatic restart recovery removed sing-box, openvpn.exe, TUN, and the exit route | not run |
+
+Defects the lab found and fixed on the way:
+- AmneziaWG "up" was detected by bytes on the tunnel adapter, which stay at zero until data flows (handshake and keepalive packets never reach it). Start now waits for the adapter; the session probe proves the server answers.
+- The exit resolver can sit in a private range (Amnezia `172.29.172.254`, OpenVPN `10.8.0.1`) and was excluded from the TUN with the local network. The compiler now cuts exit DNS addresses out of the excluded ranges.
+- OpenVPN 2.7.9 mishandles several management commands arriving together (logged one command three times, ran none of the others). Commands now go one at a time, each after the previous SUCCESS/ERROR.
+- sing-box adds its routes shortly after the TUN appears; the probe now waits up to 6 s for the route and resends its DNS query up to 3 times.
+- A crashed service left sing-box and openvpn.exe running; recovery now kills engine processes by exact image path.
+
+Not yet checked in the lab: kill switch off (V11), reconnect (V12), DNS leak capture (V8), IPv6 (V9), reboot after a crash (V13 full), sleep/wake.

@@ -11,8 +11,9 @@ import (
 	"customvpnclient/internal/engine"
 )
 
-// dnsServer answers every query on 127.0.0.1 with a header-only reply (answer may be empty).
-func dnsServer(t *testing.T, answer bool) int {
+// dnsServer answers queries on 127.0.0.1 with a header-only reply after ignoring the first
+// `skip` ones; skip < 0 never answers.
+func dnsServer(t *testing.T, skip int) int {
 	t.Helper()
 	c, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -26,7 +27,11 @@ func dnsServer(t *testing.T, answer bool) int {
 			if err != nil {
 				return
 			}
-			if answer && n >= 12 {
+			if skip != 0 {
+				skip--
+				continue
+			}
+			if n >= 12 {
 				reply := append([]byte{}, buf[:n]...)
 				reply[2] |= 0x80 // QR: response
 				_, _ = c.WriteTo(reply, addr)
@@ -42,8 +47,9 @@ func exitFor(dns, server string) engine.Exit {
 
 func TestProbe(t *testing.T) {
 	loop := netip.MustParsePrefix("127.0.0.0/8") // stands in for the TUN subnet
-	ok := dnsServer(t, true)
-	silent := dnsServer(t, false)
+	ok := dnsServer(t, 0)
+	silent := dnsServer(t, -1)
+	late := dnsServer(t, 1) // a tunnel that drops the first query
 	cases := []struct {
 		name    string
 		p       Probe
@@ -51,9 +57,10 @@ func TestProbe(t *testing.T) {
 		wantErr string
 	}{
 		{"healthy", Probe{TunPrefix: loop, DNSPort: ok}, exitFor("127.0.0.1", "192.0.2.1"), ""},
-		{"dns not via tun", Probe{TunPrefix: netip.MustParsePrefix("198.18.0.0/30"), DNSPort: ok}, exitFor("127.0.0.1", "192.0.2.1"), "does not go through the TUN"},
+		{"dns not via tun", Probe{TunPrefix: netip.MustParsePrefix("198.18.0.0/30"), DNSPort: ok, Timeout: 100 * time.Millisecond}, exitFor("127.0.0.1", "192.0.2.1"), "does not go through the TUN"},
 		{"server via tun", Probe{TunPrefix: loop, DNSPort: ok}, exitFor("127.0.0.1", "127.0.0.9"), "goes through the TUN"},
-		{"no dns answer", Probe{TunPrefix: loop, DNSPort: silent, Timeout: 300 * time.Millisecond}, exitFor("127.0.0.1", "192.0.2.1"), "no answer"},
+		{"no dns answer", Probe{TunPrefix: loop, DNSPort: silent, Timeout: 300 * time.Millisecond}, exitFor("127.0.0.1", "192.0.2.1"), "after 3 tries"},
+		{"answer on second try", Probe{TunPrefix: loop, DNSPort: late, Timeout: 300 * time.Millisecond}, exitFor("127.0.0.1", "192.0.2.1"), ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

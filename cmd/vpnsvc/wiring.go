@@ -53,8 +53,9 @@ func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engin
 	}
 }
 
-// staleExits removes what a crashed session can leave: the AmneziaWG tunnel service and the
-// metric-9000 routes on both exit adapters (the OpenVPN DCO adapter persists, spike S-4).
+// staleExits removes what a crashed session can leave: running engine processes, the AmneziaWG
+// tunnel service, and the metric-9000 routes on both exit adapters (the OpenVPN DCO adapter
+// persists, spike S-4).
 type staleExits struct {
 	routes  windows.RouteManager
 	workDir string
@@ -62,9 +63,16 @@ type staleExits struct {
 }
 
 func (s staleExits) RemoveStale() ([]string, error) {
+	var removed []string
+	// A crashed service leaves its children running: sing-box would keep the TUN up unmanaged.
+	for _, exe := range []string{s.e.singBox, s.e.openVPN} {
+		if n, _ := windows.KillByPath(exe); n > 0 {
+			removed = append(removed, filepath.Base(exe))
+		}
+	}
 	_ = s.routes.RemoveExitRoute(openvpn.DCOAdapter)
 	_ = s.routes.RemoveExitRoute(awg.TunnelName)
-	removed := []string{openvpn.DCOAdapter + " route", awg.TunnelName + " route"}
+	removed = append(removed, openvpn.DCOAdapter+" route", awg.TunnelName+" route")
 	if _, err := os.Stat(s.e.amnezia); err == nil {
 		// Stop on a fresh adapter only uninstalls the tunnel service and deletes its config.
 		_ = awg.New(s.e.amnezia, s.workDir, s.e.lock).Stop(context.Background())

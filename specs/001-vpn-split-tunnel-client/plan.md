@@ -42,6 +42,7 @@ Status "known" = stated from upstream pages seen during research; "verify" = mus
 | amneziawg-windows 3.1.0 | AmneziaWG 3.1 exit (tunnel service, `Table = off`) | MIT | recent updates; passed S-1 | known |
 | go-winio v0.6.4 | Named pipe server and ACLs | MIT (LICENSE checked 2026-11-08) | Microsoft-maintained, v0.6.4 current | known |
 | Go WFP binding (candidate: `github.com/tailscale/wf`) | Kill-switch filters | BSD-3-Clause (LICENSE checked 2026-11-08) | last commit 2024-02-14 (pseudo-version only, no tags); stable but inactive. Accepted for v1 because the WFP API it wraps is frozen; fallback is direct `fwpuclnt.dll` calls through `golang.org/x/sys/windows` | known, revisit at T095 || `golang.org/x/sys/windows` | Win32 calls, DPAPI, service | BSD-3-Clause | Go project | known |
+| `go4.org/netipx` | IP set arithmetic (exit resolver cut out of excluded private ranges) | BSD-3-Clause | stable; already pulled in by `tailscale/wf` | known (2026-11-28) |
 
 Any dependency that fails the check is replaced before use; any addition later must extend this table.
 

@@ -146,6 +146,7 @@ func run(ctx context.Context) error {
 		Routes:       windows.NewExitRoutes(),
 		Verify:       session.Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}.Check,
 		Publish:      server.Publish,
+		Log:          log,
 	})
 	defer mgr.Disconnect() //nolint:errcheck
 	ipc.RegisterSession(router, mgr)

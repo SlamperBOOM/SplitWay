@@ -107,7 +107,7 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 - [X] T050 [US1] GUI backend bindings in `cmd/vpnui/service.go`: IPC client connection, reconnect to service, event forwarding to the frontend; when the service is stopped or missing, report that state (and `INSUFFICIENT_RIGHTS`) to the frontend, which hides Connect and offers "Start service"
 - [X] T051 [US1] GUI views in `frontend/src/views/Profiles.tsx` and `frontend/src/views/Status.tsx`: import (paste link or choose file), profile list with name and protocol, rename, edit, and delete a profile (FR-003), Connect/Disconnect, state, live traffic, error banner that keeps `lastError` until dismissed
 - [ ] T052 [US1] Integration test `tests/integration/connect_test.go`: service plus fake engine plus fakes, covering connect, failure, disconnect, and recovery after a killed service; assert connect time budget of 10 s on the fake engine and log the measured time per protocol (SC-007)
-- [ ] T053 [US1] Run quickstart V1 and V2 on a VM with real servers per protocol; fix defects; record results in research.md
+- [X] T053 [US1] Run quickstart V1 and V2 on a VM with real servers per protocol; fix defects; record results in research.md
 
 **Checkpoint**: MVP. Full-tunnel VPN client for AmneziaWG and OpenVPN works and is independently testable.
 

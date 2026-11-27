@@ -88,6 +88,7 @@ func TestParseMgmt(t *testing.T) {
 		">HOLD:Waiting for hold release:0":                                         {kind: evHold},
 		">FATAL:Cannot open TUN/TAP dev":                                           {kind: evFatal, reason: "Cannot open TUN/TAP dev"},
 		"ENTER PASSWORD:":                                                          {kind: evPasswordPrompt},
+		"SUCCESS: password is correct":                                             {kind: evPasswordOK},
 		"SUCCESS: real-time state notification set to ON":                          {kind: evNone},
 	}
 	for line, want := range cases {

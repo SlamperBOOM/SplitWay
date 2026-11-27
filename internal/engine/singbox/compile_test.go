@@ -36,6 +36,8 @@ var awgExit = engine.Exit{Interface: "cvpn-awg", DNS: addrs("1.1.1.1", "1.0.0.1"
 var cases = map[string]Input{
 	"awg-off-local":   {Exit: awgExit, AllowLocalNetwork: true},
 	"awg-off-nolocal": {Exit: awgExit, AllowLocalNetwork: false},
+	// Amnezia servers hand out a resolver inside a private range; it must stay in the tunnel.
+	"awg-off-private-dns": {Exit: engine.Exit{Interface: "cvpn-awg", DNS: addrs("172.29.172.254"), ServerIPs: addrs("198.51.100.77")}, AllowLocalNetwork: true},
 	"ovpn-off-ipv6": {Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
 		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true}, AllowLocalNetwork: true},
 }
@@ -134,6 +136,12 @@ func TestCompileStructure(t *testing.T) {
 			hasLocal := slices.Contains(tun.RouteExcludeAddress, "192.168.0.0/16") && slices.Contains(tun.RouteExcludeAddress, "fe80::/10")
 			if hasLocal != in.AllowLocalNetwork {
 				t.Errorf("local ranges excluded = %v, AllowLocalNetwork = %v", hasLocal, in.AllowLocalNetwork)
+			}
+			// The exit resolver must never be excluded, even inside a private range (lab 2026-11-27).
+			for _, r := range tun.RouteExcludeAddress {
+				if netip.MustParsePrefix(r).Contains(in.Exit.DNS[0]) {
+					t.Errorf("exit resolver %s excluded from the TUN by %s", in.Exit.DNS[0], r)
+				}
 			}
 			var vpn bool
 			for _, o := range c.Outbounds {

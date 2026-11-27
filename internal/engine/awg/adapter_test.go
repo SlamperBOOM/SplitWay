@@ -51,7 +51,6 @@ func newFake(t *testing.T) (*Adapter, *fakeEngine, profile.Profile, engine.Secre
 		return f.rx.Load(), 10, nil
 	}
 	a.PollInterval = 20 * time.Millisecond
-	a.DropAfter = 200 * time.Millisecond
 	return a, f, profile.Profile{Protocol: profile.AmneziaWG, Settings: raw}, engine.Secrets(sec)
 }
 
@@ -81,7 +80,7 @@ func TestAdapterUpTrafficStop(t *testing.T) {
 	if x.Interface != TunnelName || x.HasIPv6 || x.DNS[0].String() != "1.1.1.1" || x.ServerIPs[0].String() != "198.51.100.77" {
 		t.Fatalf("exit %+v", x)
 	}
-	go func() { time.Sleep(100 * time.Millisecond); f.rx.Store(148) }() // handshake response
+	// rx stays 0: an idle tunnel is up; the session's probe checks that the server answers
 	if _, err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -107,15 +106,16 @@ func TestAdapterUpTrafficStop(t *testing.T) {
 	}
 }
 
-func TestAdapterNoHandshake(t *testing.T) {
+func TestAdapterNeverAppears(t *testing.T) {
 	a, f, p, sec := newFake(t)
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
+	f.gone.Store(true) // the tunnel service never creates its adapter
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if _, err := a.Start(ctx); engine.CodeOf(err) != engine.ServerUnreachable {
-		t.Fatalf("err = %v, want SERVER_UNREACHABLE", err)
+	if _, err := a.Start(ctx); engine.CodeOf(err) != engine.EngineStartFailed {
+		t.Fatalf("err = %v, want ENGINE_START_FAILED", err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -126,7 +126,6 @@ func TestAdapterNoHandshake(t *testing.T) {
 
 func TestAdapterDetectsDrop(t *testing.T) {
 	for name, cause := range map[string]func(*fakeEngine){
-		"silence":         func(*fakeEngine) {}, // rx stops changing
 		"adapter removed": func(f *fakeEngine) { f.gone.Store(true) },
 	} {
 		t.Run(name, func(t *testing.T) {

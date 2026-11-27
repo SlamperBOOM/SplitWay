@@ -67,6 +67,7 @@ const (
 	evHold
 	evFatal
 	evPasswordPrompt
+	evPasswordOK
 )
 
 type mgmtEvent struct {
@@ -109,6 +110,8 @@ func parseMgmt(line string) mgmtEvent {
 		return mgmtEvent{kind: evFatal, reason: strings.TrimPrefix(line, ">FATAL:")}
 	case strings.HasPrefix(line, "ENTER PASSWORD:"):
 		return mgmtEvent{kind: evPasswordPrompt}
+	case strings.HasPrefix(line, "SUCCESS: password is correct"):
+		return mgmtEvent{kind: evPasswordOK}
 	}
 	return mgmtEvent{}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -30,6 +31,7 @@ type Adapter struct {
 	Resolve   func(ctx context.Context, host string) ([]netip.Addr, error)
 	StartProc func(bin string, args ...string) (*engine.Process, error)
 	PickPort  func() (int, error)
+	Log       *slog.Logger // management lines during start (they carry no secrets)
 
 	mu       sync.Mutex
 	settings profile.OpenVPNSettings
@@ -51,6 +53,7 @@ func New(bin, workDir string, lock engine.Lock) *Adapter {
 		},
 		StartProc: engine.StartProcess,
 		PickPort:  freePort,
+		Log:       slog.Default(),
 		events:    make(chan engine.Event, 256),
 	}
 }
@@ -133,46 +136,90 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "management interface: "+err.Error())
 	}
 	lines := readLines(a.conn)
+	connected := func() (engine.Exit, error) {
+		x := a.exit
+		if b, err := os.ReadFile(logPath); err == nil { // #nosec G304 -- service-owned path
+			x.DNS, x.HasIPv6 = parsePushReply(string(b))
+		}
+		if len(x.DNS) == 0 {
+			// shortcut: no pushed resolver; use a public one through the tunnel. Replace with
+			// a per-profile DNS override setting if users hit this.
+			x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+		}
+		a.exit = x
+		a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
+		go a.pump(lines)
+		return x, nil
+	}
+	// The management state stream is the primary signal; the log line is a fallback in case a
+	// state notification is missed (spike S-3 used the log line alone).
+	poll := time.NewTicker(500 * time.Millisecond)
+	defer poll.Stop()
+	cmds := &cmdQueue{send: a.send}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no connection before deadline")
+		case <-poll.C:
+			if b, err := os.ReadFile(logPath); err == nil && strings.Contains(string(b), "Initialization Sequence Completed") { // #nosec G304
+				return connected()
+			}
 		case line, ok := <-lines:
 			if !ok {
 				return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn exited during start")
 			}
+			a.Log.Info("openvpn management", "line", line) // openvpn never echoes secrets here
+			if strings.HasPrefix(line, "SUCCESS:") || strings.HasPrefix(line, "ERROR:") {
+				cmds.answered()
+			}
 			ev := parseMgmt(line)
 			switch ev.kind {
 			case evPasswordPrompt:
-				a.send(pw)
-				a.send("state on")
-				a.send("bytecount 1")
-				a.send("hold release")
+				cmds.push(pw)
+			case evPasswordOK:
+				cmds.push("state on", "bytecount 1")
+			case evHold:
+				cmds.push("hold release")
 			case evNeedAuth:
-				a.send(fmt.Sprintf(`username "Auth" %s`, quote(a.secrets[profile.SecretUsername])))
-				a.send(fmt.Sprintf(`password "Auth" %s`, quote(a.secrets[profile.SecretPassword])))
+				cmds.push(fmt.Sprintf(`username "Auth" %s`, quote(a.secrets[profile.SecretUsername])),
+					fmt.Sprintf(`password "Auth" %s`, quote(a.secrets[profile.SecretPassword])))
 			case evAuthFailed:
 				return engine.Exit{}, engine.Errorf(engine.AuthFailed, "credentials rejected by the server")
 			case evFatal:
 				return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn: "+ev.reason)
 			case evConnected:
-				x := a.exit
-				if b, err := os.ReadFile(logPath); err == nil { // #nosec G304 -- service-owned path
-					x.DNS, x.HasIPv6 = parsePushReply(string(b))
-				}
-				if len(x.DNS) == 0 {
-					// shortcut: no pushed resolver; use a public one through the tunnel. Replace with
-					// a per-profile DNS override setting if users hit this.
-					x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
-				}
-				a.exit = x
-				a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
-				go a.pump(lines)
-				return x, nil
+				return connected()
 			}
 		}
 	}
+}
+
+// cmdQueue sends one management command at a time: openvpn 2.7.9 mishandles several commands
+// arriving together (lab 2026-11-28: three lines logged as `CMD 'state on'` three times, the
+// rest never ran), so each waits for the previous one's SUCCESS:/ERROR: answer.
+type cmdQueue struct {
+	send     func(string)
+	pending  []string
+	inflight bool
+}
+
+func (q *cmdQueue) push(cmds ...string) {
+	q.pending = append(q.pending, cmds...)
+	q.next()
+}
+
+func (q *cmdQueue) answered() {
+	q.inflight = false
+	q.next()
+}
+
+func (q *cmdQueue) next() {
+	if q.inflight || len(q.pending) == 0 {
+		return
+	}
+	q.send(q.pending[0])
+	q.pending, q.inflight = q.pending[1:], true
 }
 
 func (a *Adapter) pump(lines <-chan string) {

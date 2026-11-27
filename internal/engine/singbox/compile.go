@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 
+	"go4.org/netipx"
+
 	"customvpnclient/internal/engine"
 )
 
@@ -114,7 +116,22 @@ func Compile(in Input) ([]byte, error) {
 		exclude = append(exclude, netip.PrefixFrom(ip, ip.BitLen()).String())
 	}
 	if in.AllowLocalNetwork {
-		exclude = append(exclude, localRanges...)
+		var b netipx.IPSetBuilder
+		for _, r := range localRanges {
+			b.AddPrefix(netip.MustParsePrefix(r))
+		}
+		// The exit resolver often lives in a private range (Amnezia: 172.29.172.254, OpenVPN:
+		// 10.8.0.1) and is reachable only through the tunnel, so it is cut out of the exclusions.
+		for _, d := range x.DNS {
+			b.Remove(d.Unmap())
+		}
+		set, err := b.IPSet()
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range set.Prefixes() {
+			exclude = append(exclude, p.String())
+		}
 	}
 
 	rules := []routeRule{{Action: "sniff"}, {Action: "hijack-dns", Protocol: "dns"}}
