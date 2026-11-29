@@ -1,0 +1,127 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "vpn-dns",
+        "server": "10.8.0.1",
+        "detour": "vpn"
+      },
+      {
+        "type": "udp",
+        "tag": "local-dns",
+        "server": "192.168.1.1"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": [
+          "cvpn-dns"
+        ],
+        "server": "local-dns",
+        "strategy": "ipv4_only"
+      }
+    ],
+    "final": "vpn-dns",
+    "reverse_mapping": true
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "cvpn-tun",
+      "address": [
+        "198.18.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "route_exclude_address": [
+        "203.0.113.5/32",
+        "10.0.0.0/13",
+        "10.8.0.0/32",
+        "10.8.0.2/31",
+        "10.8.0.4/30",
+        "10.8.0.8/29",
+        "10.8.0.16/28",
+        "10.8.0.32/27",
+        "10.8.0.64/26",
+        "10.8.0.128/25",
+        "10.8.1.0/24",
+        "10.8.2.0/23",
+        "10.8.4.0/22",
+        "10.8.8.0/21",
+        "10.8.16.0/20",
+        "10.8.32.0/19",
+        "10.8.64.0/18",
+        "10.8.128.0/17",
+        "10.9.0.0/16",
+        "10.10.0.0/15",
+        "10.12.0.0/14",
+        "10.16.0.0/12",
+        "10.32.0.0/11",
+        "10.64.0.0/10",
+        "10.128.0.0/9",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "255.255.255.255/32",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "vpn",
+      "bind_interface": "OpenVPN Data Channel Offload"
+    },
+    {
+      "type": "direct",
+      "tag": "bypass"
+    }
+  ],
+  "route": {
+    "rule_set": [
+      {
+        "type": "local",
+        "tag": "cvpn-route",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-route.json"
+      },
+      {
+        "type": "local",
+        "tag": "cvpn-dns",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-dns.json"
+      }
+    ],
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "action": "hijack-dns",
+        "protocol": "dns"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "cvpn-route"
+        ],
+        "outbound": "bypass"
+      }
+    ],
+    "final": "vpn",
+    "auto_detect_interface": true,
+    "find_process": true,
+    "default_domain_resolver": "vpn-dns"
+  }
+}

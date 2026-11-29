@@ -1,0 +1,147 @@
+package session
+
+import (
+	"context"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"customvpnclient/internal/engine/singbox"
+	"customvpnclient/internal/policy"
+	"customvpnclient/internal/rules"
+)
+
+// policyEnv is a connected-session environment whose policy and rule list the test edits.
+type policyEnv struct {
+	*env
+	dir     string
+	mu      sync.Mutex
+	pol     policy.Policy
+	list    rules.List
+	applied chan AppliedEvent
+}
+
+func newPolicyEnv(t *testing.T) *policyEnv {
+	t.Helper()
+	pe := &policyEnv{env: newEnv(t, map[string]string{"p1": "start-ok"}, true), dir: t.TempDir(), applied: make(chan AppliedEvent, 10)}
+	pe.pol = policy.New("pol", "Default", "bl", "wl")
+	pe.pol.Mode = rules.Blacklist
+	pe.list = rules.List{ID: "bl", Name: "bl", Rules: []rules.Rule{{Kind: rules.IP, Value: "203.0.113.7"}}}
+	d := &pe.m.d
+	d.RuleDir = pe.dir
+	d.Policies = func(string) (policy.Policy, error) { pe.mu.Lock(); defer pe.mu.Unlock(); return pe.pol, nil }
+	d.Lists = func(string) (rules.List, error) { pe.mu.Lock(); defer pe.mu.Unlock(); return pe.list, nil }
+	d.LocalDNS = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("192.168.1.1")} }
+	states := d.Publish
+	d.Publish = func(event string, data any) {
+		if event == "policy.applied" {
+			pe.applied <- data.(AppliedEvent)
+		}
+		states(event, data)
+	}
+	return pe
+}
+
+func (pe *policyEnv) routeSet(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(pe.dir, singbox.RouteSetTag+".json"))
+	if err != nil {
+		t.Fatalf("route rule-set: %v", err)
+	}
+	return string(b)
+}
+
+func TestLiveRuleEdit(t *testing.T) {
+	pe := newPolicyEnv(t)
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	if s := pe.routeSet(t); !strings.Contains(s, "203.0.113.7/32") {
+		t.Fatalf("rule-set at connect lacks the listed IP: %s", s)
+	}
+	if !strings.Contains(pe.dp.config, singbox.RouteSetTag) {
+		t.Fatal("data plane config does not reference the route rule-set")
+	}
+
+	pe.mu.Lock()
+	pe.list.Rules = append(pe.list.Rules, rules.Rule{Kind: rules.CIDR, Value: "198.51.100.0/24"})
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	select {
+	case ev := <-pe.applied:
+		if ev.ProfileID != "p1" || ev.RuleCount != 2 || ev.DurationMs < 0 || ev.DurationMs > 5000 {
+			t.Errorf("policy.applied %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no policy.applied event")
+	}
+	if s := pe.routeSet(t); !strings.Contains(s, "198.51.100.0/24") {
+		t.Errorf("edit not written: %s", s)
+	}
+	// Nothing else is touched: same data plane, same engine, still Connected (FR-011).
+	if pe.dp.starts != 1 || len(pe.adapters) != 1 || strings.Contains(pe.history(), string(Reconnecting)) {
+		t.Errorf("edit restarted something: data plane starts %d, engines %d, states %s", pe.dp.starts, len(pe.adapters), pe.history())
+	}
+}
+
+func TestModeChangeReconnects(t *testing.T) {
+	pe := newPolicyEnv(t)
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	pe.mu.Lock()
+	pe.pol.Mode = rules.Off
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	for deadline := time.Now().Add(5 * time.Second); pe.dp.starts < 2 || pe.m.Status().State != Connected; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no reconnect for the mode change: starts %d, states %s", pe.dp.starts, pe.history())
+		}
+	}
+	if !strings.Contains(pe.history(), "Connected,Reconnecting,Connected") {
+		t.Errorf("states %s", pe.history())
+	}
+	if _, err := os.Stat(filepath.Join(pe.dir, singbox.RouteSetTag+".json")); !os.IsNotExist(err) {
+		t.Errorf("mode off left the rule-set behind: %v", err)
+	}
+	if strings.Contains(pe.dp.config, singbox.RouteSetTag) {
+		t.Error("mode off config still references the rule-set")
+	}
+}
+
+func TestResolvedDomainRefresh(t *testing.T) {
+	pe := newPolicyEnv(t)
+	var mu sync.Mutex
+	answer := "198.51.100.10"
+	pe.m.d.Resolver = &policy.Resolver{TTL: time.Millisecond, Lookup: func(context.Context, string) ([]netip.Addr, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return []netip.Addr{netip.MustParseAddr(answer)}, nil
+	}}
+	pe.m.d.RefreshEvery = 20 * time.Millisecond
+	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "bank.example"}}
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	if s := pe.routeSet(t); !strings.Contains(s, "198.51.100.10/32") || !strings.Contains(s, `"bank.example"`) {
+		t.Fatalf("domain not applied by address and name: %s", s)
+	}
+	mu.Lock()
+	answer = "198.51.100.11"
+	mu.Unlock()
+	for deadline := time.Now().Add(3 * time.Second); !strings.Contains(pe.routeSet(t), "198.51.100.11/32"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("changed answer never written: %s", pe.routeSet(t))
+		}
+	}
+	if strings.Contains(pe.routeSet(t), "198.51.100.10/32") {
+		t.Error("stale address kept")
+	}
+}

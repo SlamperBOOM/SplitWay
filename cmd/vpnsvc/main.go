@@ -4,10 +4,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 
+	"customvpnclient/internal/engine/awg"
+	"customvpnclient/internal/engine/openvpn"
 	"customvpnclient/internal/engine/singbox"
 	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/logging"
@@ -128,6 +133,10 @@ func run(ctx context.Context) error {
 	policies := &policy.Repo{Store: st}
 	secrets := &store.Secrets{Dir: filepath.Join(dataDir, "secrets"), P: windows.DPAPI{}, Secure: windows.SecureDir}
 	profiles := &profile.Repo{Store: st, Secrets: secrets, DefaultPolicy: policies.EnsureDefault}
+	policies.InUse = func(id string) (bool, error) {
+		ps, err := profiles.List()
+		return slices.ContainsFunc(ps, func(p profile.Profile) bool { return p.PolicyID == id }), err
+	}
 	ipc.RegisterProfile(router, profiles)
 
 	eng := findEngines()
@@ -139,6 +148,10 @@ func run(ctx context.Context) error {
 		Profiles:     profiles.Get,
 		Secrets:      secrets.Get,
 		Policies:     policies.Get,
+		Lists:        policies.GetList,
+		Resolver:     &policy.Resolver{Lookup: systemLookup},
+		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(singbox.TunName, awg.TunnelName, openvpn.DCOAdapter) },
+		RuleDir:      workDir,
 		Engine:       eng.forProfile(workDir),
 		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
 		DataPlaneBin: eng.singBox,
@@ -150,6 +163,7 @@ func run(ctx context.Context) error {
 	})
 	defer mgr.Disconnect() //nolint:errcheck
 	ipc.RegisterSession(router, mgr)
+	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
 
 	l, err := ipc.Listen(ipc.PipeName)
 	if err != nil {
@@ -159,4 +173,11 @@ func run(ctx context.Context) error {
 	err = server.Serve(ctx, l)
 	log.Info("service stopped")
 	return err
+}
+
+// systemLookup resolves through the Windows resolver. While connected that query enters the TUN
+// and sing-box answers it per its DNS split, so bypass-class names get the local network's
+// answer, as the applications using them do (FR-014).
+func systemLookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }

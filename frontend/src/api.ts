@@ -30,6 +30,36 @@ export interface Status {
   lastError?: ErrorInfo;
 }
 
+export type Mode = "off" | "blacklist" | "whitelist";
+export type RuleKind = "domain" | "domainWildcard" | "ip" | "cidr" | "app";
+
+export interface Policy {
+  id: string;
+  name: string;
+  mode: Mode;
+  blacklistListId: string;
+  whitelistListId: string;
+  allowLocalNetwork: boolean;
+}
+
+export interface Rule {
+  kind: RuleKind;
+  value: string;
+  comment?: string;
+}
+
+export interface RuleList {
+  id: string;
+  name: string;
+  rules: Rule[];
+}
+
+export interface Applied {
+  profileId: string;
+  ruleCount: number;
+  durationMs: number;
+}
+
 export interface Link {
   up: boolean;
   reason?: string;
@@ -47,10 +77,19 @@ export const api = {
   disconnect: () => call<void>("Disconnect"),
   status: () => call<Status>("Status"),
   startService: () => call<void>("StartService"),
+  getPolicy: (id: string) => call<Policy>("GetPolicy", id),
+  savePolicy: (p: Policy) => call<Policy>("SavePolicy", p),
+  getRuleList: async (id: string) => {
+    const l = await call<RuleList>("GetRuleList", id);
+    return { ...l, rules: l.rules ?? [] };
+  },
+  saveRuleList: (l: RuleList) => call<RuleList>("SaveRuleList", l),
+  pickExecutable: () => call<string>("PickExecutable"),
+  missingPaths: async (paths: string[]) => (await call<string[] | null>("MissingPaths", paths)) ?? [],
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.state" | "session.traffic" | "service.link", fn: (data: T) => void): () => void {
+export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

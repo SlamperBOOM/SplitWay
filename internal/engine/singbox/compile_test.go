@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"customvpnclient/internal/engine"
+	"customvpnclient/internal/policy"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -34,12 +35,12 @@ func addrs(s ...string) []netip.Addr {
 var awgExit = engine.Exit{Interface: "cvpn-awg", DNS: addrs("1.1.1.1", "1.0.0.1"), ServerIPs: addrs("198.51.100.77")}
 
 var cases = map[string]Input{
-	"awg-off-local":   {Exit: awgExit, AllowLocalNetwork: true},
-	"awg-off-nolocal": {Exit: awgExit, AllowLocalNetwork: false},
+	"awg-off-local":   {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: true}},
+	"awg-off-nolocal": {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: false}},
 	// Amnezia servers hand out a resolver inside a private range; it must stay in the tunnel.
-	"awg-off-private-dns": {Exit: engine.Exit{Interface: "cvpn-awg", DNS: addrs("172.29.172.254"), ServerIPs: addrs("198.51.100.77")}, AllowLocalNetwork: true},
+	"awg-off-private-dns": {Exit: engine.Exit{Interface: "cvpn-awg", DNS: addrs("172.29.172.254"), ServerIPs: addrs("198.51.100.77")}, Plan: policy.Plan{AllowLocalNetwork: true}},
 	"ovpn-off-ipv6": {Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
-		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true}, AllowLocalNetwork: true},
+		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true}, Plan: policy.Plan{AllowLocalNetwork: true}},
 }
 
 // cfg is the subset of the sing-box config the assertions read.
@@ -134,8 +135,8 @@ func TestCompileStructure(t *testing.T) {
 				}
 			}
 			hasLocal := slices.Contains(tun.RouteExcludeAddress, "192.168.0.0/16") && slices.Contains(tun.RouteExcludeAddress, "fe80::/10")
-			if hasLocal != in.AllowLocalNetwork {
-				t.Errorf("local ranges excluded = %v, AllowLocalNetwork = %v", hasLocal, in.AllowLocalNetwork)
+			if hasLocal != in.Plan.AllowLocalNetwork {
+				t.Errorf("local ranges excluded = %v, AllowLocalNetwork = %v", hasLocal, in.Plan.AllowLocalNetwork)
 			}
 			// The exit resolver must never be excluded, even inside a private range (lab 2026-11-27).
 			for _, r := range tun.RouteExcludeAddress {
@@ -199,6 +200,10 @@ func TestCompileAcceptedBySingBox(t *testing.T) {
 		t.Skip("pinned sing-box not fetched (go run ./tools/fetchengines)")
 	}
 	for name, in := range cases {
+		in.RuleDir = t.TempDir() // the rule-set files must exist for the check
+		if err := WriteRuleSets(in.RuleDir, in.Plan); err != nil {
+			t.Fatal(err)
+		}
 		_, b := compile(t, in)
 		p := filepath.Join(t.TempDir(), name+".json")
 		if err := os.WriteFile(p, b, 0o600); err != nil {

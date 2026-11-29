@@ -1,0 +1,109 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "vpn-dns",
+        "server": "1.1.1.1",
+        "detour": "vpn"
+      },
+      {
+        "type": "udp",
+        "tag": "local-dns",
+        "server": "192.168.1.1"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": [
+          "cvpn-dns"
+        ],
+        "server": "local-dns",
+        "strategy": "ipv4_only"
+      }
+    ],
+    "final": "vpn-dns",
+    "strategy": "ipv4_only",
+    "reverse_mapping": true
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "cvpn-tun",
+      "address": [
+        "198.18.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "route_exclude_address": [
+        "198.51.100.77/32",
+        "10.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "255.255.255.255/32",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "vpn",
+      "bind_interface": "cvpn-awg"
+    },
+    {
+      "type": "direct",
+      "tag": "bypass"
+    }
+  ],
+  "route": {
+    "rule_set": [
+      {
+        "type": "local",
+        "tag": "cvpn-route",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-route.json"
+      },
+      {
+        "type": "local",
+        "tag": "cvpn-dns",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-dns.json"
+      }
+    ],
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "action": "hijack-dns",
+        "protocol": "dns"
+      },
+      {
+        "action": "reject",
+        "ip_version": 6
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "cvpn-route"
+        ],
+        "outbound": "bypass"
+      }
+    ],
+    "final": "vpn",
+    "auto_detect_interface": true,
+    "find_process": true,
+    "default_domain_resolver": "vpn-dns"
+  }
+}

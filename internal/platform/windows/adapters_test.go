@@ -19,3 +19,13 @@ func TestAdapterStats(t *testing.T) {
 		t.Error("unknown adapter accepted")
 	}
 }
+
+func TestDefaultDNS(t *testing.T) {
+	// Machine-dependent: only checks the call works and returns plausible addresses.
+	for _, a := range DefaultDNS() {
+		if !a.IsValid() || a.IsUnspecified() {
+			t.Errorf("implausible DNS server %v", a)
+		}
+	}
+	t.Logf("default DNS: %v", DefaultDNS())
+}

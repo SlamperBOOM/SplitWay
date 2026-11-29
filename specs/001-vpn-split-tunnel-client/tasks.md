@@ -123,26 +123,26 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 - [X] T054 [P] [US2] Write rule parsing and normalization tests in `internal/rules/rule_test.go` for every kind: `domain` "valid hostname (RFC 1123), no wildcard"; `domainWildcard` "`*.` prefix plus a valid hostname; matches any subdomain but not the apex"; `ip` "IPv4 or IPv6 literal"; `cidr` "IPv4 prefix 0-32 or IPv6 prefix 0-128; `/0` is rejected"; `app` "absolute path ending `.exe`"; normalization: lowercase domain without trailing dot, canonical IP, CIDR with masked host bits
 - [X] T055 [P] [US2] Write precedence tests in `internal/rules/match_test.go` and a shared corpus `tests/testdata/rules/corpus.json`: order `app` > `ip` > `domain` > `domainWildcard` (longer suffix wins) > `cidr` (longer prefix wins); result always names the winning rule (FR-009)
-- [ ] T056 [P] [US2] Write golden policy-compile tests in `internal/engine/singbox/route_blacklist_test.go`: listed apps via `process_path`, IPs/CIDRs via rule-set, domains via resolved-IP rule-set, server IPs always bypass, local network per `allowLocalNetwork` (default `true`, FR-021)
-- [ ] T057 [P] [US2] Write resolver tests in `internal/policy/resolve_test.go`: domain to IP set, refresh on TTL expiry, wildcard addresses learned from observed DNS answers, removal of stale addresses (FR-013a); the resolver output is the immutable `Resolutions` snapshot (domain to IPs) consumed by the evaluator
-- [ ] T058 [P] [US2] Write DNS-split compile tests in `internal/engine/singbox/dns_test.go`: bypassed domains use the local resolver, tunneled domains use `Exit.DNS` (FR-014)
-- [ ] T059 [P] [US2] Write live-edit tests in `internal/policy/apply_test.go`: rule change rewrites the rule-set file and emits `policy.applied` with `durationMs`; other flows untouched (FR-011)
-- [ ] T060 [P] [US2] Write IPC contract tests for `policy.*` and `rules.list.*` in `tests/contract/ipc_policy_test.go`
+- [X] T056 [P] [US2] Write golden policy-compile tests in `internal/engine/singbox/route_blacklist_test.go`: listed apps via `process_path`, IPs/CIDRs via rule-set, domains via resolved-IP rule-set, server IPs always bypass, local network per `allowLocalNetwork` (default `true`, FR-021)
+- [X] T057 [P] [US2] Write resolver tests in `internal/policy/resolve_test.go`: domain to IP set, refresh on TTL expiry, wildcard addresses learned from observed DNS answers, removal of stale addresses (FR-013a); the resolver output is the immutable `Resolutions` snapshot (domain to IPs) consumed by the evaluator. Done 2026-11-28 with one change: wildcard addresses are learned by sing-box itself (DNS `reverse_mapping` plus `domain_suffix` items in the rule-set), so the resolver only looks up exact domains; the wildcard path is asserted in `dns_test.go` and `route_blacklist_test.go` (research R12).
+- [X] T058 [P] [US2] Write DNS-split compile tests in `internal/engine/singbox/dns_test.go`: bypassed domains use the local resolver, tunneled domains use `Exit.DNS` (FR-014)
+- [X] T059 [P] [US2] Write live-edit tests in `internal/policy/apply_test.go`: rule change rewrites the rule-set file and emits `policy.applied` with `durationMs`; other flows untouched (FR-011). Done 2026-11-28 in `internal/session/apply_test.go`: the live apply runs in the session manager, which owns the rule-set files.
+- [X] T060 [P] [US2] Write IPC contract tests for `policy.*` and `rules.list.*` in `tests/contract/ipc_policy_test.go`
 
 ### Implementation for User Story 2
 
 - [X] T061 [US2] Implement Rule, Rule List, and Routing Policy types in `internal/rules/rule.go` and `internal/policy/policy.go` with data-model constraints: list "0-5,000 entries", "no two equal normalized rules", `comment` "0-200 chars", policy `mode` `off`/`blacklist`/`whitelist`, separate `blacklistListId` and `whitelistListId`, `allowLocalNetwork` default `true`
 - [X] T062 [US2] Implement parsing and normalization in `internal/rules/normalize.go`
 - [X] T063 [US2] Implement the pure evaluator in `internal/rules/match.go` (no I/O; takes a list, mode, a target, and an immutable `Resolutions` snapshot so domain rules match by resolved IP without a lookup; returns action and winning rule)
-- [ ] T064 [US2] Implement the engine-neutral routing plan in `internal/policy/plan.go` (list plus mode plus exit plus options to a plan the engine compilers consume)
-- [ ] T065 [US2] Extend the sing-box compiler for blacklist routing in `internal/engine/singbox/route.go`, including application rules compiled as a folder-subtree `process_path_regex` (FR-008a as amended 2026-11-11 after S-2)
-- [ ] T066 [US2] Implement the domain resolver in `internal/policy/resolve.go` using the local resolver for bypass-class names and observed DNS answers for wildcards
-- [ ] T067 [US2] Implement rule-set file writing, file-watch hot apply, and the `policy.applied` event in `internal/engine/singbox/ruleset.go`
-- [ ] T068 [US2] Implement DNS-split compile in `internal/engine/singbox/dns.go` (FR-014)
-- [ ] T069 [US2] Implement `policy.*` and `rules.list.*` IPC handlers in `internal/ipc/handlers_policy.go`
-- [ ] T070 [US2] GUI policy editor in `frontend/src/views/Policy.tsx`: mode selector, rule list editor per kind, executable picker for `app` rules, per-mode list, warning icon on an `app` rule whose path no longer exists
-- [ ] T071 [US2] Add blacklist cases to the leak harness in `tests/leak/blacklist_test.go` (domain, CIDR, app; listed and unlisted probes), and for each blacklist entry of `tests/testdata/rules/corpus.json` assert the observed path equals the evaluator's action
-- [ ] T072 [US2] Run quickstart V3 and V5; fix defects; record results
+- [X] T064 [US2] Implement the engine-neutral routing plan in `internal/policy/plan.go` (list plus mode plus exit plus options to a plan the engine compilers consume)
+- [X] T065 [US2] Extend the sing-box compiler for blacklist routing in `internal/engine/singbox/route.go`, including application rules compiled as a folder-subtree `process_path_regex` (FR-008a as amended 2026-11-11 after S-2)
+- [X] T066 [US2] Implement the domain resolver in `internal/policy/resolve.go` using the local resolver for bypass-class names and observed DNS answers for wildcards
+- [X] T067 [US2] Implement rule-set file writing, file-watch hot apply, and the `policy.applied` event in `internal/engine/singbox/ruleset.go`
+- [X] T068 [US2] Implement DNS-split compile in `internal/engine/singbox/dns.go` (FR-014)
+- [X] T069 [US2] Implement `policy.*` and `rules.list.*` IPC handlers in `internal/ipc/handlers_policy.go`
+- [X] T070 [US2] GUI policy editor in `frontend/src/views/Policy.tsx`: mode selector, rule list editor per kind, executable picker for `app` rules, per-mode list, warning icon on an `app` rule whose path no longer exists
+- [X] T071 [US2] Add blacklist cases to the leak harness in `tests/leak/blacklist_test.go` (domain, CIDR, app; listed and unlisted probes), and for each blacklist entry of `tests/testdata/rules/corpus.json` assert the observed path equals the evaluator's action. Lab script `tests/lab/run-us2.ps1` written 2026-11-28 (PowerShell, not a Go test binary: Defender quarantines small unsigned Go executables in the VM); it probes a listed domain, wildcard, CIDR, app, an app in the same folder subtree, and unlisted targets. The corpus agreement uses the pinned sing-box `rule-set match` in `TestRuleSetsMatchInSingBox` because corpus targets are documentation addresses that cannot be reached in the VM. VM run passed 2026-11-29.
+- [X] T072 [US2] Run quickstart V3 and V5; fix defects; record results. First run 2026-11-29: AmneziaWG all pass; OpenVPN failed a listed domain over IPv6 (fixed: bypassed names resolve A-only), rerun 2026-11-29 13:26 passed with 0 failures; results in research.md R12.
 
 **Checkpoint**: blacklist split tunneling works with live edits, independently of US3-US5.
 

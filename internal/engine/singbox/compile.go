@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"path/filepath"
 	"strings"
 
 	"go4.org/netipx"
 
 	"customvpnclient/internal/engine"
+	"customvpnclient/internal/policy"
+	"customvpnclient/internal/rules"
 )
 
 // TunName is the alias of the data-plane TUN adapter (also used by the WFP planner).
@@ -32,10 +35,11 @@ var localRanges = []string{
 }
 
 // Input is everything the compiler needs for one connection.
-// shortcut: mode off only (US1); blacklist/whitelist rule sets arrive with US2 (T065, T076).
 type Input struct {
-	Exit              engine.Exit
-	AllowLocalNetwork bool
+	Exit     engine.Exit
+	Plan     policy.Plan
+	LocalDNS []netip.Addr // the physical network's resolvers, for names the policy bypasses (FR-014)
+	RuleDir  string       // absolute directory of the rule-set files (WriteRuleSets); unused in mode off
 }
 
 type config struct {
@@ -55,13 +59,21 @@ type dnsServer struct {
 	Type   string `json:"type"`
 	Tag    string `json:"tag"`
 	Server string `json:"server"`
-	Detour string `json:"detour"`
+	Detour string `json:"detour,omitempty"`
+}
+
+type dnsRule struct {
+	RuleSet  []string `json:"rule_set"`
+	Server   string   `json:"server"`
+	Strategy string   `json:"strategy,omitempty"`
 }
 
 type dnsCfg struct {
-	Servers  []dnsServer `json:"servers"`
-	Final    string      `json:"final"`
-	Strategy string      `json:"strategy,omitempty"`
+	Servers        []dnsServer `json:"servers"`
+	Rules          []dnsRule   `json:"rules,omitempty"`
+	Final          string      `json:"final"`
+	Strategy       string      `json:"strategy,omitempty"`
+	ReverseMapping bool        `json:"reverse_mapping,omitempty"`
 }
 
 type inbound struct {
@@ -81,15 +93,27 @@ type outbound struct {
 }
 
 type routeRule struct {
-	Action    string `json:"action"`
-	Protocol  string `json:"protocol,omitempty"`
-	IPVersion int    `json:"ip_version,omitempty"`
+	Action    string   `json:"action"`
+	Protocol  string   `json:"protocol,omitempty"`
+	IPVersion int      `json:"ip_version,omitempty"`
+	RuleSet   []string `json:"rule_set,omitempty"`
+	Outbound  string   `json:"outbound,omitempty"`
+}
+
+type ruleSetRef struct {
+	Type   string `json:"type"`
+	Tag    string `json:"tag"`
+	Format string `json:"format"`
+	Path   string `json:"path"`
 }
 
 type routeCfg struct {
-	Rules               []routeRule `json:"rules"`
-	Final               string      `json:"final"`
-	AutoDetectInterface bool        `json:"auto_detect_interface"`
+	RuleSet               []ruleSetRef `json:"rule_set,omitempty"`
+	Rules                 []routeRule  `json:"rules"`
+	Final                 string       `json:"final"`
+	AutoDetectInterface   bool         `json:"auto_detect_interface"`
+	FindProcess           bool         `json:"find_process,omitempty"`
+	DefaultDomainResolver string       `json:"default_domain_resolver,omitempty"`
 }
 
 // Compile returns the sing-box config for in. Traffic enters a strict TUN; the VPN server and
@@ -108,6 +132,11 @@ func Compile(in Input) ([]byte, error) {
 		return nil, errors.New("singbox: exit has no DNS server")
 	case len(x.ServerIPs) == 0:
 		return nil, errors.New("singbox: exit has no server address")
+	case in.Plan.Mode == rules.Whitelist:
+		// shortcut: whitelist routing and its DNS split arrive with US3 (T076).
+		return nil, errors.New("whitelist mode is not available yet")
+	case in.Plan.Mode == rules.Blacklist && !filepath.IsAbs(in.RuleDir):
+		return nil, errors.New("singbox: rule-set directory must be absolute")
 	}
 
 	exclude := make([]string, 0, len(x.ServerIPs)+len(localRanges))
@@ -115,7 +144,7 @@ func Compile(in Input) ([]byte, error) {
 		ip = ip.Unmap()
 		exclude = append(exclude, netip.PrefixFrom(ip, ip.BitLen()).String())
 	}
-	if in.AllowLocalNetwork {
+	if in.Plan.AllowLocalNetwork {
 		var b netipx.IPSetBuilder
 		for _, r := range localRanges {
 			b.AddPrefix(netip.MustParsePrefix(r))
@@ -134,14 +163,14 @@ func Compile(in Input) ([]byte, error) {
 		}
 	}
 
-	rules := []routeRule{{Action: "sniff"}, {Action: "hijack-dns", Protocol: "dns"}}
+	rs := []routeRule{{Action: "sniff"}, {Action: "hijack-dns", Protocol: "dns"}}
 	dns := dnsCfg{Final: "vpn-dns", Servers: []dnsServer{
 		// shortcut: only the first exit resolver is used; add fallback servers if one proves flaky.
 		{Type: "udp", Tag: "vpn-dns", Server: x.DNS[0].String(), Detour: "vpn"},
 	}}
 	if !x.HasIPv6 {
 		// FR-015: IPv6 still enters the TUN (it has an IPv6 address) and is refused there.
-		rules = append(rules, routeRule{Action: "reject", IPVersion: 6})
+		rs = append(rs, routeRule{Action: "reject", IPVersion: 6})
 		dns.Strategy = "ipv4_only"
 	}
 
@@ -156,7 +185,11 @@ func Compile(in Input) ([]byte, error) {
 			{Type: "direct", Tag: "vpn", BindInterface: x.Interface},
 			{Type: "direct", Tag: "bypass"},
 		},
-		Route: routeCfg{Rules: rules, Final: "vpn", AutoDetectInterface: true},
+		Route: routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
+	}
+	if in.Plan.Mode == rules.Blacklist {
+		blacklistRoute(&c.Route, in.RuleDir)
+		splitDNS(&c, in.LocalDNS, in.RuleDir)
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

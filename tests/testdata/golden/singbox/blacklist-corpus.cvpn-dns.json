@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "rules": [
+    {
+      "domain": [
+        "mybank.example"
+      ],
+      "domain_suffix": [
+        ".mybank.example",
+        ".api.mybank.example"
+      ]
+    }
+  ]
+}

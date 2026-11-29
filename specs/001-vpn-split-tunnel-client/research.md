@@ -110,3 +110,30 @@ Defects the lab found and fixed on the way:
 - A crashed service left sing-box and openvpn.exe running; recovery now kills engine processes by exact image path.
 
 Not yet checked in the lab: kill switch off (V11), reconnect (V12), DNS leak capture (V8), IPv6 (V9), reboot after a crash (V13 full), sleep/wake.
+
+## R12. Blacklist data plane (US2, 2026-11-28)
+
+Checked against the pinned sing-box 1.14.4 (`sing-box check`, `rule-set compile`, `rule-set match` in the unit tests) and in VM CVPN-Lab with `tests/lab/run-us2.ps1` (see the run table below).
+
+- **Rule-sets, not inline rules**: the config references two local source rule-sets in the service work dir, `cvpn-route.json` (route) and `cvpn-dns.json` (DNS split). A rule edit rewrites only these files (write, then rename), which sing-box reloads by itself (S-2: 0.8 s), so edits never restart anything (FR-011). Mode, local-network, or kill-switch changes do change the config; the session then reconnects (state `Reconnecting`, then `Connected`).
+- **Domains match by address and by name**: the route rule-set holds the resolved addresses of exact domain rules (resolver, 5-minute refresh) plus `domain`/`domain_suffix` items. sing-box fills the name from sniffing (TLS SNI, HTTP host) or from its DNS answers (`dns.reverse_mapping`). Wildcard rules therefore need no lookup: their addresses are learned from DNS answers passing the data plane, as R6 planned, but inside sing-box rather than by parsing its logs. Name matching is a superset of address matching and works the same for every protocol, because all traffic passes sing-box.
+- **`domain_suffix` with a leading dot** (`.example.com`) matches subdomains only, never the apex, as `domainWildcard` requires (confirmed with `rule-set match`).
+- **Applications** compile to case-insensitive `process_path_regex` (folder subtree, or the exact path for top-level and Windows folders); `process_path` is case-sensitive. `route.find_process` is always on in blacklist mode: sing-box decides at start whether to look up processes, and a live edit may add the first app rule.
+- **Headless rule semantics**: address and name items are ORed inside one rule; process items would be ANDed with them, so apps get their own rule.
+- **DNS split** (FR-014): names in the blacklist go to `local-dns`, the physical network's resolver (the DNS servers of the adapter Windows picks for a public destination, read before the exit starts); all others to the exit's resolver. Without a local resolver everything stays on the VPN resolver. sing-box 1.14 refuses DNS rules without `route.default_domain_resolver`, set to `vpn-dns`. Per-application DNS is impossible: Windows resolves through the DNS Client service, so an app rule does not change which resolver answers that app.
+- **Whitelist** compiles to an error until US3; the GUI shows it disabled.
+
+VM run 2026-11-29 13:15 (`run-us2.ps1`, user's servers):
+
+| Check | AmneziaWG 3.1 | OpenVPN (DCO, exit with IPv6) |
+|-------|---------------|-------------------------------|
+| Connect | 7.6 s | 6.0 s |
+| Unlisted IP / domain / app | VPN | VPN (ifconfig.me answered with the exit's IPv6: tunneled; the script compared it with IPv4) |
+| Listed domain `www.cloudflare.com` | own | **failed**, curl exit 35 |
+| Listed wildcard, CIDR, app, app in a subfolder | own | own |
+| V5 add rule, applied (SC-004 <= 5 s) | 0.6 s, `durationMs` 8, no reconnect | 0.5 s, `durationMs` 2, no reconnect |
+| Disconnect | own address, no TUN, no rule-set files | same |
+
+Defect: with an IPv6 exit the DNS strategy is no longer `ipv4_only`, so the local resolver also returned AAAA for bypassed names; curl chose IPv6, the TUN accepted the handshake, and the direct dial failed because the lab network has no IPv6. Fixed: the `local-dns` rule now uses `strategy: ipv4_only` (bypassed names get A records only). The script now compares IPv4 with IPv4 and logs the IPv6 probe separately.
+
+Rerun 2026-11-29 13:26: **0 failures** for both exits. Connect 7.6 s (AWG) and 6.0 s (OpenVPN); every listed target (domain, wildcard, CIDR, app, app in a subfolder) left with the own address, every unlisted one through the VPN; `www.cloudflare.com` now bypasses over OpenVPN too; an IPv6 probe of an unlisted domain over OpenVPN came out with the exit's IPv6 (AWG: no IPv6, request fails, nothing leaks); live edit applied in 0.5 s without reconnect (`durationMs` 2-7); no TUN, engine, or rule-set file left after disconnect; no Defender detections. US2 accepted.

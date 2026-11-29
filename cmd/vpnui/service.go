@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -10,7 +11,9 @@ import (
 	win "golang.org/x/sys/windows"
 
 	"customvpnclient/internal/ipc"
+	"customvpnclient/internal/policy"
 	"customvpnclient/internal/profile"
+	"customvpnclient/internal/rules"
 	"customvpnclient/internal/session"
 )
 
@@ -156,6 +159,48 @@ func (v *VPN) Disconnect() error { return v.call("session.disconnect", nil, nil)
 func (v *VPN) Status() (session.Status, error) {
 	var s session.Status
 	return s, v.call("session.status", nil, &s)
+}
+
+// GetPolicy returns a routing policy.
+func (v *VPN) GetPolicy(id string) (policy.Policy, error) {
+	var p policy.Policy
+	return p, v.call("policy.get", ipc.IDParams{ID: id}, &p)
+}
+
+// SavePolicy stores a policy; a connected session reconnects if its mode or local-network
+// setting changed.
+func (v *VPN) SavePolicy(p policy.Policy) (policy.Policy, error) {
+	var out policy.Policy
+	return out, v.call("policy.save", p, &out)
+}
+
+// GetRuleList returns a rule list.
+func (v *VPN) GetRuleList(id string) (rules.List, error) {
+	var l rules.List
+	return l, v.call("rules.list.get", ipc.IDParams{ID: id}, &l)
+}
+
+// SaveRuleList stores a rule list; the service normalizes it and applies it live (FR-011).
+func (v *VPN) SaveRuleList(l rules.List) (rules.List, error) {
+	var out rules.List
+	return out, v.call("rules.list.save", ipc.RuleListParams(l), &out)
+}
+
+// PickExecutable lets the user choose a program for an application rule; "" if cancelled.
+func (v *VPN) PickExecutable() (string, error) {
+	return v.app.Dialog.OpenFile().SetTitle("Choose an application").CanChooseFiles(true).
+		AddFilter("Programs (*.exe)", "*.exe").PromptForSingleSelection()
+}
+
+// MissingPaths returns the paths that no longer exist, so the GUI can flag stale app rules.
+func (v *VPN) MissingPaths(paths []string) []string {
+	missing := []string{}
+	for _, p := range paths {
+		if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, p)
+		}
+	}
+	return missing
 }
 
 // StartService asks Windows to start the service; the UAC prompt grants the rights the GUI

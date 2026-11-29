@@ -1,0 +1,79 @@
+package ipc
+
+import (
+	"context"
+	"errors"
+
+	"customvpnclient/internal/policy"
+	"customvpnclient/internal/rules"
+)
+
+// PolicyService is what the policy.* and rules.list.* handlers need (policy.Repo in production).
+type PolicyService interface {
+	ListPolicies() ([]policy.Policy, error)
+	Get(id string) (policy.Policy, error)
+	SavePolicy(p policy.Policy) (policy.Policy, error)
+	DeletePolicy(id string) error
+	GetList(id string) (rules.List, error)
+	SaveList(l rules.List) (rules.List, error)
+}
+
+// RuleListParams are the params of rules.list.save. Rules are validated by the service and
+// rejected with RULE_INVALID, so this type has no Validate of its own.
+type RuleListParams rules.List
+
+// RegisterPolicy adds policy.list, policy.get, policy.save, policy.delete, rules.list.get, and
+// rules.list.save. changed runs after every successful save, so a connected session applies the
+// edit live (FR-011).
+func RegisterPolicy(r *Router, svc PolicyService, changed func()) {
+	Register(r, "policy.list", func(context.Context, Empty) ([]policy.Policy, error) {
+		ps, err := svc.ListPolicies()
+		if ps == nil {
+			ps = []policy.Policy{}
+		}
+		return ps, policyErr(err)
+	})
+	Register(r, "policy.get", func(_ context.Context, p IDParams) (policy.Policy, error) {
+		pol, err := svc.Get(p.ID)
+		return pol, policyErr(err)
+	})
+	Register(r, "policy.save", func(_ context.Context, p policy.Policy) (policy.Policy, error) {
+		pol, err := svc.SavePolicy(p)
+		if err == nil {
+			changed()
+		}
+		return pol, policyErr(err)
+	})
+	Register(r, "policy.delete", func(_ context.Context, p IDParams) (Empty, error) {
+		return Empty{}, policyErr(svc.DeletePolicy(p.ID))
+	})
+	Register(r, "rules.list.get", func(_ context.Context, p IDParams) (rules.List, error) {
+		l, err := svc.GetList(p.ID)
+		return l, policyErr(err)
+	})
+	Register(r, "rules.list.save", func(_ context.Context, p RuleListParams) (rules.List, error) {
+		if p.Rules == nil {
+			p.Rules = []rules.Rule{}
+		}
+		l, err := svc.SaveList(rules.List(p))
+		if err == nil {
+			changed()
+		}
+		return l, policyErr(err)
+	})
+}
+
+func policyErr(err error) error {
+	var inv *policy.InvalidError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &inv) && inv.Rule:
+		return Errorf(CodeRuleInvalid, "%s", inv.Msg)
+	case errors.As(err, &inv):
+		return Errorf(CodeBadRequest, "%s", inv.Msg)
+	case errors.Is(err, policy.ErrNotFound):
+		return Errorf(CodeNotFound, "%s", "policy or rule list not found")
+	}
+	return err // becomes INTERNAL without details
+}
