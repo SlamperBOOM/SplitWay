@@ -214,3 +214,79 @@ func (v *VPN) StartService() error {
 	args, _ := win.UTF16PtrFromString("start CustomVPNClient")
 	return win.ShellExecute(0, verb, file, args, nil, win.SW_HIDE)
 }
+
+// ListPolicies returns every routing policy.
+func (v *VPN) ListPolicies() ([]policy.Policy, error) {
+	var ps []policy.Policy
+	return ps, v.call("policy.list", nil, &ps)
+}
+
+// CreatePolicy adds a policy in mode off. With shareFrom set it reuses that policy's two rule
+// lists (edits then apply to both); otherwise it gets two new empty lists.
+func (v *VPN) CreatePolicy(name, shareFrom string) (policy.Policy, error) {
+	p := policy.Policy{Name: name, Mode: rules.Off}
+	if shareFrom != "" {
+		from, err := v.GetPolicy(shareFrom)
+		if err != nil {
+			return p, err
+		}
+		p.BlacklistListID, p.WhitelistListID = from.BlacklistListID, from.WhitelistListID
+	} else {
+		for _, l := range []struct {
+			id   *string
+			name string
+		}{{&p.BlacklistListID, name + " blacklist"}, {&p.WhitelistListID, name + " whitelist"}} {
+			created, err := v.SaveRuleList(rules.List{Name: l.name, Rules: []rules.Rule{}})
+			if err != nil {
+				return p, err
+			}
+			*l.id = created.ID
+		}
+	}
+	return v.SavePolicy(p)
+}
+
+// SetProfilePolicy assigns a policy to a profile; a connected profile reconnects with it.
+func (v *VPN) SetProfilePolicy(profileID, policyID string) (profile.Profile, error) {
+	var r ipc.ProfileResult
+	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: profileID, PolicyID: &policyID}, &r)
+	return r.Profile, err
+}
+
+// ImportRules adds (mode "append") or replaces (mode "replace") a list's rules from text.
+func (v *VPN) ImportRules(listID, content, mode string) (rules.ImportResult, error) {
+	var r rules.ImportResult
+	return r, v.call("rules.import", ipc.RulesImportParams{ListID: listID, Content: content, Mode: mode}, &r)
+}
+
+// ExportRules returns a list as text.
+func (v *VPN) ExportRules(listID string) (string, error) {
+	var r ipc.ExportResult
+	return r.Content, v.call("rules.export", ipc.RulesExportParams{ListID: listID}, &r)
+}
+
+// Explain tells whether a domain, IP, or application would use the VPN under a profile, and why.
+func (v *VPN) Explain(profileID, kind, value string) (policy.Explanation, error) {
+	var e policy.Explanation
+	return e, v.call("rules.explain", ipc.RulesExplainParams{ProfileID: profileID, Target: ipc.ExplainTarget{Kind: kind, Value: value}}, &e)
+}
+
+// OpenTextFile lets the user pick a rule list file and returns its content; "" if cancelled.
+func (v *VPN) OpenTextFile() (string, error) {
+	path, err := v.app.Dialog.OpenFile().SetTitle("Import rules").CanChooseFiles(true).
+		AddFilter("Text files (*.txt)", "*.txt").AddFilter("All files", "*.*").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- a file the user picked, read with the user's rights
+	return string(b), err
+}
+
+// SaveTextFile asks where to save content; false if cancelled.
+func (v *VPN) SaveTextFile(content, filename string) (bool, error) {
+	path, err := v.app.Dialog.SaveFile().SetFilename(filename).AddFilter("Text files (*.txt)", "*.txt").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return false, err
+	}
+	return true, os.WriteFile(path, []byte(content), 0o600)
+}

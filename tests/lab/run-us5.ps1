@@ -246,6 +246,9 @@ try {
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     Block $false
+    # A fresh pipe: the old one is broken when the service died mid-run (lab run 2 left the
+    # test blacklist behind that way).
+    if ($pol) { try { Open-Pipe } catch { Log "reopening the pipe for the restore failed: $_" } }
     if ($script:pipe -and $pol) {
         try {
             $null = Rpc 'session.disconnect'

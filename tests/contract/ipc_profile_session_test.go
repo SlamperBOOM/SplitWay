@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,14 +32,16 @@ func xor(b []byte) []byte {
 }
 
 // profileClient starts a real pipe server with the profile handlers over a temp store.
-func profileClient(t *testing.T) *ipc.Client {
+func profileClient(t *testing.T) (*ipc.Client, *atomic.Int32) {
 	t.Helper()
 	dir := t.TempDir()
 	st := store.New(dir)
 	pol := &policy.Repo{Store: st}
-	repo := &profile.Repo{Store: st, Secrets: &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}, DefaultPolicy: pol.EnsureDefault}
+	repo := &profile.Repo{Store: st, Secrets: &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}, DefaultPolicy: pol.EnsureDefault,
+		PolicyExists: func(id string) bool { _, err := pol.Get(id); return err == nil }}
+	var changes atomic.Int32
 	r := ipc.NewRouter()
-	ipc.RegisterProfile(r, repo)
+	ipc.RegisterProfile(r, repo, func() { changes.Add(1) })
 	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
@@ -52,7 +55,7 @@ func profileClient(t *testing.T) *ipc.Client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	return c
+	return c, &changes
 }
 
 func sample(t *testing.T, name string) string {
@@ -77,7 +80,7 @@ func wantCode(t *testing.T, err error, code string) {
 }
 
 func TestIPCProfileMethods(t *testing.T) {
-	c := profileClient(t)
+	c, changes := profileClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -125,6 +128,13 @@ func TestIPCProfileMethods(t *testing.T) {
 	if upd.Profile.Name != "Office" || upd.Profile.KillSwitch {
 		t.Fatalf("update = %+v", upd.Profile)
 	}
+	if changes.Load() != 1 {
+		t.Errorf("update notified the session %d times, want 1", changes.Load())
+	}
+	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": "missing"}, nil), ipc.CodeProfileInvalid)
+	if err := c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": p.PolicyID}, &upd); err != nil {
+		t.Fatal(err)
+	}
 	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "settings": map[string]any{}}, nil), ipc.CodeProfileInvalid)
 
 	if err := c.Call(ctx, "profile.delete", map[string]string{"id": p.ID}, nil); err != nil {
@@ -134,7 +144,7 @@ func TestIPCProfileMethods(t *testing.T) {
 }
 
 func TestIPCProfileBadRequests(t *testing.T) {
-	c := profileClient(t)
+	c, _ := profileClient(t)
 	for name, tc := range map[string]struct {
 		method string
 		params any

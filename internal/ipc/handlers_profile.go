@@ -62,8 +62,10 @@ type ProfileResult struct {
 	Profile profile.Profile `json:"profile"`
 }
 
-// RegisterProfile adds profile.list, profile.import, profile.update, and profile.delete.
-func RegisterProfile(r *Router, svc ProfileService) {
+// RegisterProfile adds profile.list, profile.import, profile.update, and profile.delete. changed
+// runs after a successful update, so a connected profile picks up a new policy or kill-switch
+// setting (it reconnects with them).
+func RegisterProfile(r *Router, svc ProfileService, changed func()) {
 	Register(r, "profile.list", func(context.Context, Empty) ([]profile.Profile, error) {
 		ps, err := svc.List()
 		if ps == nil {
@@ -81,6 +83,9 @@ func RegisterProfile(r *Router, svc ProfileService) {
 			return ProfileResult{}, Errorf(CodeProfileInvalid, "editing settings is not supported yet; re-import the profile")
 		}
 		pr, err := svc.Update(p.ID, profile.Update{Name: p.Name, PolicyID: p.PolicyID, KillSwitch: p.KillSwitch})
+		if err == nil {
+			changed()
+		}
 		return ProfileResult{pr}, profileErr(err)
 	})
 	Register(r, "profile.delete", func(_ context.Context, p IDParams) (Empty, error) {

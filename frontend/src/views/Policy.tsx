@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import { RuleFileTools, TestTarget } from "./Rules";
 import { api, message, on, type Applied, type Mode, type Policy as PolicyT, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
 
 interface Props {
   profiles: Profile[];
   status: Status;
+  onProfilesChanged: () => void;
 }
 
 const kinds: { kind: RuleKind; label: string; placeholder: string }[] = [
@@ -23,7 +25,8 @@ const modes: { mode: Mode; label: string; hint: string }[] = [
 
 type Which = "blacklist" | "whitelist";
 
-export function Policy({ profiles, status }: Props) {
+export function Policy({ profiles, status, onProfilesChanged }: Props) {
+  const [policies, setPolicies] = useState<PolicyT[]>([]);
   const [profileId, setProfileId] = useState<string>();
   const [policy, setPolicy] = useState<PolicyT>();
   const [which, setWhich] = useState<Which>("blacklist");
@@ -41,6 +44,10 @@ export function Policy({ profiles, status }: Props) {
   const connected = status.state === "Connected" && status.profileId === selected?.id;
 
   useEffect(() => {
+    void api.listPolicies().then(setPolicies).catch((e) => setError(message(e)));
+  }, [policy?.id, policy?.name]);
+
+  useEffect(() => {
     if (!selected) return;
     setError(undefined);
     api
@@ -53,13 +60,35 @@ export function Policy({ profiles, status }: Props) {
   }, [selected?.policyId]);
 
   const listId = policy && (which === "blacklist" ? policy.blacklistListId : policy.whitelistListId);
-  useEffect(() => {
+  const loadList = useCallback(() => {
     if (!listId) return;
     api
       .getRuleList(listId)
       .then(setList)
       .catch((e) => setError(message(e)));
   }, [listId]);
+  useEffect(loadList, [loadList]);
+
+  // Profiles whose policy uses the shown list too: an edit applies to all of them (US4).
+  const sharedWith = policies.filter((p) => p.id !== policy?.id && (p.blacklistListId === listId || p.whitelistListId === listId));
+
+  const assignPolicy = async (value: string) => {
+    if (!selected) return;
+    setError(undefined);
+    try {
+      let id = value;
+      if (value === "new" || value === "copy") {
+        const name = window.prompt("Name of the new policy");
+        if (!name?.trim()) return;
+        id = (await api.createPolicy(name.trim(), value === "copy" ? selected.policyId : "")).id;
+      }
+      await api.setProfilePolicy(selected.id, id);
+      setNote(connected ? "Reconnecting with the profile's new policy…" : undefined);
+      onProfilesChanged();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
 
   // Flag app rules whose executable is gone (renamed or uninstalled).
   useEffect(() => {
@@ -126,7 +155,21 @@ export function Policy({ profiles, status }: Props) {
       </div>
       {policy && (
         <>
-          <p className="muted">Policy “{policy.name}”. Mode and local-network changes reconnect an active connection; rule edits apply live.</p>
+          <label className="toggle">
+            Policy
+            <select aria-label="Policy of this profile" value={policy.id} onChange={(e) => void assignPolicy(e.target.value)}>
+              {policies.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="new">New policy with empty lists…</option>
+              <option value="copy">New policy sharing these lists…</option>
+            </select>
+          </label>
+          <p className="muted">
+            Used by {profiles.filter((p) => p.policyId === policy.id).map((p) => p.name).join(", ")}. Mode and local-network changes reconnect an active connection; rule edits apply live.
+          </p>
           <fieldset className="modes">
             <legend className="sr-only">Mode</legend>
             {modes.map((m) => (
@@ -153,6 +196,8 @@ export function Policy({ profiles, status }: Props) {
 
           {list && (
             <>
+              <RuleFileTools list={list} onImported={loadList} onError={setError} />
+              {sharedWith.length > 0 && <p className="muted small">This list is shared with the policy {sharedWith.map((p) => `“${p.name}”`).join(", ")}: edits apply there too.</p>}
               {list.rules.length === 0 && which === "whitelist" && policy.mode === "whitelist" ? (
                 <div className="banner warn" role="status">
                   <span>The whitelist is empty: no traffic uses the VPN until you add rules.</span>
@@ -227,6 +272,7 @@ export function Policy({ profiles, status }: Props) {
               )}
             </>
           )}
+          <TestTarget profileId={selected.id} />
         </>
       )}
       {note && <p className="muted small">{note}</p>}

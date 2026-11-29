@@ -261,6 +261,8 @@ func TestSecondConnectReplacesFirst(t *testing.T) {
 			t.Fatalf("status %+v history %s", e.m.Status(), e.history())
 		}
 	}
+	// The status changes just before the event is published: wait for the event too.
+	e.waitHistory(t, "Connecting,Connected,Disconnected,Connecting,Connected")
 	if h := e.history(); h != "Connecting,Connected,Disconnected,Connecting,Connected" {
 		t.Errorf("history %s", h)
 	}

@@ -71,7 +71,7 @@ export function App() {
       )}
       <Status status={status} profiles={profiles} error={error} onDismissError={() => setError(undefined)} />
       {link.up && <Profiles profiles={profiles} status={status} onChanged={refresh} />}
-      {link.up && profiles.length > 0 && <Policy profiles={profiles} status={status} />}
+      {link.up && profiles.length > 0 && <Policy profiles={profiles} status={status} onProfilesChanged={refresh} />}
     </main>
   );
 }

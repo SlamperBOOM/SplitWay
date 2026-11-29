@@ -143,7 +143,7 @@ func run(ctx context.Context) error {
 		ps, err := profiles.List()
 		return slices.ContainsFunc(ps, func(p profile.Profile) bool { return p.PolicyID == id }), err
 	}
-	ipc.RegisterProfile(router, profiles)
+	profiles.PolicyExists = func(id string) bool { _, err := policies.Get(id); return err == nil }
 
 	eng := findEngines()
 	if eng.lockErr != nil {
@@ -159,12 +159,13 @@ func run(ctx context.Context) error {
 		defer w.Close() //nolint:errcheck
 		netw = w
 	}
+	resolver := &policy.Resolver{Lookup: systemLookup}
 	mgr := session.NewManager(session.Deps{
 		Profiles:     profiles.Get,
 		Secrets:      secrets.Get,
 		Policies:     policies.Get,
 		Lists:        policies.GetList,
-		Resolver:     &policy.Resolver{Lookup: systemLookup},
+		Resolver:     resolver,
 		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
 		RuleDir:      workDir,
 		Engine:       eng.forProfile(workDir),
@@ -181,6 +182,19 @@ func run(ctx context.Context) error {
 	defer mgr.Disconnect() //nolint:errcheck
 	ipc.RegisterSession(router, mgr)
 	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
+	ipc.RegisterProfile(router, profiles, mgr.PolicyChanged)
+	explainer := &policy.Explainer{
+		PolicyOf: func(id string) (policy.Policy, error) {
+			p, err := profiles.Get(id)
+			if err != nil {
+				return policy.Policy{}, err
+			}
+			return policies.Get(p.PolicyID)
+		},
+		Lists:    policies.GetList,
+		Resolver: resolver,
+	}
+	ipc.RegisterExplain(router, explainer.Explain)
 
 	l, err := ipc.Listen(ipc.PipeName)
 	if err != nil {

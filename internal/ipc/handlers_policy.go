@@ -22,10 +22,11 @@ type PolicyService interface {
 // rejected with RULE_INVALID, so this type has no Validate of its own.
 type RuleListParams rules.List
 
-// RegisterPolicy adds policy.list, policy.get, policy.save, policy.delete, rules.list.get, and
-// rules.list.save. changed runs after every successful save, so a connected session applies the
-// edit live (FR-011).
+// RegisterPolicy adds policy.list, policy.get, policy.save, policy.delete, rules.list.get,
+// rules.list.save, rules.import, and rules.export. changed runs after every successful save, so a
+// connected session applies the edit live (FR-011).
 func RegisterPolicy(r *Router, svc PolicyService, changed func()) {
+	registerRules(r, svc, changed)
 	Register(r, "policy.list", func(context.Context, Empty) ([]policy.Policy, error) {
 		ps, err := svc.ListPolicies()
 		if ps == nil {

@@ -60,6 +60,19 @@ export interface Applied {
   durationMs: number;
 }
 
+export interface ImportResult {
+  added: number;
+  skipped: number;
+  errors: { line: number; message: string }[];
+}
+
+export interface Explanation {
+  action: "tunnel" | "bypass";
+  matchedRule?: Rule;
+  resolvedIPs?: string[];
+  sharedIPWarning?: string;
+}
+
 export interface Link {
   up: boolean;
   reason?: string;
@@ -86,6 +99,14 @@ export const api = {
   },
   saveRuleList: (l: RuleList) => call<RuleList>("SaveRuleList", l),
   pickExecutable: () => call<string>("PickExecutable"),
+  listPolicies: async () => (await call<Policy[] | null>("ListPolicies")) ?? [],
+  createPolicy: (name: string, shareFrom: string) => call<Policy>("CreatePolicy", name, shareFrom),
+  setProfilePolicy: (profileId: string, policyId: string) => call<Profile>("SetProfilePolicy", profileId, policyId),
+  importRules: (listId: string, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", listId, content, mode),
+  exportRules: (listId: string) => call<string>("ExportRules", listId),
+  explain: (profileId: string, kind: "domain" | "ip" | "app", value: string) => call<Explanation>("Explain", profileId, kind, value),
+  openTextFile: () => call<string>("OpenTextFile"),
+  saveTextFile: (content: string, filename: string) => call<boolean>("SaveTextFile", content, filename),
   missingPaths: async (paths: string[]) => (await call<string[] | null>("MissingPaths", paths)) ?? [],
 };
 

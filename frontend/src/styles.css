@@ -356,3 +356,30 @@ select {
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+
+.file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 8px 0;
+}
+.file-tools .banner {
+  flex-basis: 100%;
+}
+.line-errors {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow: auto;
+}
+.test-target {
+  margin-top: 20px;
+}
+.test-target h3 {
+  font-size: 1rem;
+  margin: 0 0 8px;
+}
+.explain p {
+  margin: 6px 0;
+}

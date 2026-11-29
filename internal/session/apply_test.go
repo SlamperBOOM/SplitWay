@@ -12,6 +12,7 @@ import (
 
 	"customvpnclient/internal/engine/singbox"
 	"customvpnclient/internal/policy"
+	"customvpnclient/internal/profile"
 	"customvpnclient/internal/rules"
 )
 
@@ -183,5 +184,43 @@ func TestEmptyWhitelistWarns(t *testing.T) {
 	case w := <-warnings:
 		t.Errorf("unexpected warning after adding a rule: %+v", w)
 	default:
+	}
+}
+
+// A profile switched to another policy (profile.update policyId) reconnects with that policy's
+// mode and list (US4); profiles keep their own policies.
+func TestProfilePolicySwitchReconnects(t *testing.T) {
+	pe := newPolicyEnv(t)
+	polID := "pol"
+	work := policy.New("work", "Work", "bl", "wl")
+	work.Mode = rules.Whitelist
+	d := &pe.m.d
+	profiles := d.Profiles
+	d.Profiles = func(id string) (profile.Profile, error) {
+		p, err := profiles(id)
+		pe.mu.Lock()
+		p.PolicyID = polID
+		pe.mu.Unlock()
+		return p, err
+	}
+	d.Policies = func(id string) (policy.Policy, error) {
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		if id == "work" {
+			return work, nil
+		}
+		return pe.pol, nil
+	}
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	pe.mu.Lock()
+	polID = "work"
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	pe.waitHistory(t, "Connected,Reconnecting,Connected")
+	if !strings.Contains(pe.dp.config, `"final": "bypass"`) {
+		t.Errorf("reconnected config is not the whitelist policy's: %s", pe.dp.config)
 	}
 }

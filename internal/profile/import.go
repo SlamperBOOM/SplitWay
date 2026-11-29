@@ -142,7 +142,10 @@ type Repo struct {
 	Secrets *store.Secrets
 	// DefaultPolicy returns the ID of the default policy (mode off), creating it on first use.
 	DefaultPolicy func() (string, error)
-	Now           func() time.Time
+	// PolicyExists reports whether a policy ID exists, checked when a profile is assigned one;
+	// nil skips the check.
+	PolicyExists func(id string) bool
+	Now          func() time.Time
 
 	mu sync.Mutex
 }
@@ -251,6 +254,9 @@ type Update struct {
 
 // Update edits a profile.
 func (r *Repo) Update(id string, u Update) (Profile, error) {
+	if u.PolicyID != nil && *u.PolicyID != "" && r.PolicyExists != nil && !r.PolicyExists(*u.PolicyID) {
+		return Profile{}, invalid("policy %s does not exist", *u.PolicyID)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ps, err := r.load()

@@ -180,18 +180,19 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 ### Tests for User Story 4 (write first, must fail)
 
 - [X] T080 [P] [US4] Write text-format tests in `internal/rules/textformat_test.go` over `tests/testdata/rules/*.txt`: every valid kind, each invalid case with expected line number and message (`invalid CIDR prefix`, `relative path not allowed`, `wildcard must start with "*."`, `hostname too long`), `# comment` capture, duplicate skipping, export then import round trip, 5,000 lines in under 5 s (SC-005)
-- [ ] T081 [P] [US4] Write explain tests in `internal/policy/explain_test.go`: domain result lists resolved IPs and `sharedIPWarning`, winning rule reported, application target supported (FR-013)
-- [ ] T082 [P] [US4] Write tests for two profiles with different policies and a rule list shared by both profiles in `internal/policy/assign_test.go`
-- [ ] T083 [P] [US4] Write IPC contract tests for `rules.import`, `rules.export`, `rules.explain` in `tests/contract/ipc_rules_test.go`
+- [X] T081 [P] [US4] Write explain tests in `internal/policy/explain_test.go`: domain result lists resolved IPs and `sharedIPWarning`, winning rule reported, application target supported (FR-013)
+- [X] T082 [P] [US4] Write tests for two profiles with different policies and a rule list shared by both profiles in `internal/policy/assign_test.go`
+- [X] T083 [P] [US4] Write IPC contract tests for `rules.import`, `rules.export`, `rules.explain` in `tests/contract/ipc_rules_test.go`
 
 ### Implementation for User Story 4
 
 - [X] T084 [US4] Implement text import and export in `internal/rules/textformat.go` per contracts/rules-text-format.md (append and replace modes, results `{added, skipped, errors:[{line,message}]}`)
-- [ ] T085 [US4] Implement `rules.import` and `rules.export` handlers in `internal/ipc/handlers_rules.go`
-- [ ] T086 [US4] Implement explain in `internal/policy/explain.go` and the `rules.explain` handler (shared-IP detection by comparing resolved addresses against other rules' domains and a reverse lookup count)
-- [ ] T087 [US4] Implement policy assignment and list reuse: `profile.update policyId`, a profile switch connects with its own mode and list in `internal/session/manager.go`
-- [ ] T088 [US4] GUI: import/export dialog with error list, "Test a target" panel, policy picker per profile in `frontend/src/views/Rules.tsx` and `frontend/src/views/Profiles.tsx`
-- [ ] T089 [US4] Run quickstart V6 and V7; fix defects; record results
+- [X] T085 [US4] Implement `rules.import` and `rules.export` handlers in `internal/ipc/handlers_rules.go`
+- [X] T086 [US4] Implement explain in `internal/policy/explain.go` and the `rules.explain` handler (shared-IP detection by comparing resolved addresses against other rules' domains and a reverse lookup count)
+- [X] T087 [US4] Implement policy assignment and list reuse: `profile.update policyId`, a profile switch connects with its own mode and list in `internal/session/manager.go`
+- [X] T088 [US4] GUI: import/export dialog with error list, "Test a target" panel, policy picker per profile in `frontend/src/views/Rules.tsx` and `frontend/src/views/Profiles.tsx`
+  - 2026-11-29: the policy picker sits in the split-tunneling view (`Policy.tsx`) next to the rules it governs, not in `Profiles.tsx`; it can create a policy with new lists or one sharing the current lists. The explain shared-IP check compares the target's addresses with the other known domains' addresses only; no reverse lookups.
+- [X] T089 [US4] Run quickstart V6 and V7; fix defects; record results
 
 **Checkpoint**: rule management scales to long lists and several profiles.
 
