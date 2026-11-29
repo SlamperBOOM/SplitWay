@@ -21,6 +21,7 @@ import (
 const (
 	CodePolicyApplyFailed = "POLICY_APPLY_FAILED"
 	CodeVerifyFailed      = "VERIFY_FAILED"
+	CodeWhitelistEmpty    = "WHITELIST_EMPTY"
 )
 
 // Engine is one protocol's exit plus the executable the kill switch must let through.
@@ -280,6 +281,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 			return
 		}
 		m.transition(Ready, nil)
+		m.warnEmptyWhitelist(lv.pol, lv.list)
 		if !m.serve(ctx, r, lv, teardown) {
 			return
 		}
@@ -362,10 +364,19 @@ func (m *Manager) applyEdit(ctx context.Context, lv *live) bool {
 		return false
 	}
 	lv.list, lv.pol = list, pol
+	m.warnEmptyWhitelist(pol, list)
 	ms := time.Since(start).Milliseconds()
 	m.d.Log.Info("policy applied", "profile", lv.profileID, "rules", len(list), "ms", ms)
 	m.d.Publish("policy.applied", AppliedEvent{ProfileID: lv.profileID, RuleCount: len(list), DurationMs: ms})
 	return false
+}
+
+// warnEmptyWhitelist reports a whitelist without rules: connected, but nothing uses the VPN
+// (User Story 3, scenario 2).
+func (m *Manager) warnEmptyWhitelist(pol policy.Policy, list []rules.Rule) {
+	if pol.Mode == rules.Whitelist && len(list) == 0 {
+		m.warn(CodeWhitelistEmpty, "The whitelist is empty: no traffic uses the VPN until you add rules.")
+	}
 }
 
 func (m *Manager) warn(code, msg string) {

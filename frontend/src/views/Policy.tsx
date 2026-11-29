@@ -15,10 +15,10 @@ const kinds: { kind: RuleKind; label: string; placeholder: string }[] = [
 ];
 const kindLabel = (k: RuleKind) => kinds.find((x) => x.kind === k)?.label ?? k;
 
-const modes: { mode: Mode; label: string; hint: string; disabled?: boolean }[] = [
+const modes: { mode: Mode; label: string; hint: string }[] = [
   { mode: "off", label: "Off", hint: "Everything goes through the VPN." },
   { mode: "blacklist", label: "Blacklist", hint: "Listed targets bypass the VPN; everything else uses it." },
-  { mode: "whitelist", label: "Whitelist", hint: "Not available yet.", disabled: true },
+  { mode: "whitelist", label: "Whitelist", hint: "Only listed targets use the VPN; everything else goes direct." },
 ];
 
 type Which = "blacklist" | "whitelist";
@@ -34,6 +34,7 @@ export function Policy({ profiles, status }: Props) {
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
+  const [warning, setWarning] = useState<string>();
 
   // Follow the connected profile; otherwise the first one.
   const selected = profiles.find((p) => p.id === profileId) ?? profiles.find((p) => p.id === status.profileId) ?? profiles[0];
@@ -70,7 +71,7 @@ export function Policy({ profiles, status }: Props) {
   useEffect(() => {
     const offs = [
       on<Applied>("policy.applied", (a) => setNote(`Applied to the connection in ${a.durationMs} ms (${a.ruleCount} rules).`)),
-      on<{ code: string; message: string }>("warning", (w) => setError(w.message)),
+      on<{ code: string; message: string }>("warning", (w) => setWarning(w.message)),
     ];
     return () => offs.forEach((off) => off());
   }, []);
@@ -81,6 +82,7 @@ export function Policy({ profiles, status }: Props) {
       setNote(connected ? "Reconnecting to apply the change…" : undefined);
       try {
         setPolicy(await api.savePolicy(p));
+        setWarning(undefined);
       } catch (e) {
         setError(message(e));
       }
@@ -94,6 +96,7 @@ export function Policy({ profiles, status }: Props) {
     setNote(undefined);
     try {
       setList(await api.saveRuleList({ ...list, rules }));
+      setWarning(undefined);
       return true;
     } catch (e) {
       setError(message(e));
@@ -128,7 +131,7 @@ export function Policy({ profiles, status }: Props) {
             <legend className="sr-only">Mode</legend>
             {modes.map((m) => (
               <label key={m.mode} className={policy.mode === m.mode ? "mode on" : "mode"} title={m.hint}>
-                <input type="radio" name="mode" value={m.mode} checked={policy.mode === m.mode} disabled={m.disabled} onChange={() => void savePolicy({ ...policy, mode: m.mode })} />
+                <input type="radio" name="mode" value={m.mode} checked={policy.mode === m.mode} onChange={() => void savePolicy({ ...policy, mode: m.mode })} />
                 <span>{m.label}</span>
                 <small className="muted">{m.hint}</small>
               </label>
@@ -150,7 +153,11 @@ export function Policy({ profiles, status }: Props) {
 
           {list && (
             <>
-              {list.rules.length === 0 ? (
+              {list.rules.length === 0 && which === "whitelist" && policy.mode === "whitelist" ? (
+                <div className="banner warn" role="status">
+                  <span>The whitelist is empty: no traffic uses the VPN until you add rules.</span>
+                </div>
+              ) : list.rules.length === 0 ? (
                 <p className="muted">No rules in this list.</p>
               ) : (
                 <ul className="rules">
@@ -223,6 +230,14 @@ export function Policy({ profiles, status }: Props) {
         </>
       )}
       {note && <p className="muted small">{note}</p>}
+      {warning && (
+        <div className="banner warn" role="status">
+          <span>{warning}</span>
+          <button className="link" onClick={() => setWarning(undefined)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {error && (
         <div className="banner error" role="alert">
           <span>{error}</span>

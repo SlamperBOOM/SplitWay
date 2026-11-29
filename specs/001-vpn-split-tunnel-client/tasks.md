@@ -156,16 +156,16 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 
 ### Tests for User Story 3 (write first, must fail)
 
-- [ ] T073 [P] [US3] Write golden whitelist-compile tests in `internal/engine/singbox/route_whitelist_test.go`: listed apps/IPs/CIDRs/domains to the exit, default route direct, server IPs bypass, local network per option
-- [ ] T074 [P] [US3] Write tests in `internal/policy/policy_test.go`: switching mode never deletes either list (FR-010); empty whitelist yields warning `WHITELIST_EMPTY` and no tunneling
-- [ ] T075 [P] [US3] Extend the shared evaluator corpus `tests/testdata/rules/corpus.json` with whitelist cases, run through `rules.Match` (expected action) and the compiler (golden JSON per case); live agreement of the compiled config with the evaluator is asserted in the VM harness (T071, T079), see plan.md Complexity Tracking
+- [X] T073 [P] [US3] Write golden whitelist-compile tests in `internal/engine/singbox/route_whitelist_test.go`: listed apps/IPs/CIDRs/domains to the exit, default route direct, server IPs bypass, local network per option
+- [X] T074 [P] [US3] Write tests in `internal/policy/policy_test.go`: switching mode never deletes either list (FR-010); empty whitelist yields warning `WHITELIST_EMPTY` and no tunneling Done 2026-11-29: the mode-switch and empty-plan tests are in `policy_test.go`; the `WHITELIST_EMPTY` event is asserted in `internal/session/apply_test.go`, where the session emits it.
+- [X] T075 [P] [US3] Extend the shared evaluator corpus `tests/testdata/rules/corpus.json` with whitelist cases, run through `rules.Match` (expected action) and the compiler (golden JSON per case); live agreement of the compiled config with the evaluator is asserted in the VM harness (T071, T079), see plan.md Complexity Tracking
 
 ### Implementation for User Story 3
 
-- [ ] T076 [US3] Implement whitelist routing in `internal/engine/singbox/route.go` and plan generation in `internal/policy/plan.go`
-- [ ] T077 [US3] Emit `warning` events with code `WHITELIST_EMPTY` from `internal/session/manager.go` on connect with an empty whitelist
-- [ ] T078 [US3] GUI: mode switch preserves each mode's list and shows the empty-whitelist warning in `frontend/src/views/Policy.tsx`
-- [ ] T079 [US3] Add whitelist cases to `tests/leak/whitelist_test.go`, including the corpus check (observed path equals the evaluator's action for every whitelist entry of `corpus.json`); run quickstart V4; record results
+- [X] T076 [US3] Implement whitelist routing in `internal/engine/singbox/route.go` and plan generation in `internal/policy/plan.go`
+- [X] T077 [US3] Emit `warning` events with code `WHITELIST_EMPTY` from `internal/session/manager.go` on connect with an empty whitelist
+- [X] T078 [US3] GUI: mode switch preserves each mode's list and shows the empty-whitelist warning in `frontend/src/views/Policy.tsx`
+- [X] T079 [US3] Add whitelist cases to `tests/leak/whitelist_test.go`, including the corpus check (observed path equals the evaluator's action for every whitelist entry of `corpus.json`); run quickstart V4; record results Lab script `tests/lab/run-us3.ps1` and bundle `run\us3` built 2026-11-29; First VM run 2026-11-29: all whitelist checks pass; AmneziaWG reconnect after a mode switch failed (fixed: AWG Stop waits for its adapter to disappear), rerun 2026-11-29 13:52 passed with 0 failures; results in research.md R13.
 
 **Checkpoint**: both split-tunnel modes work.
 

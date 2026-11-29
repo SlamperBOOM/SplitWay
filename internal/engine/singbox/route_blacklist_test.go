@@ -199,12 +199,6 @@ func TestBlacklistEmptyListStillDeclaresRuleSet(t *testing.T) {
 	}
 }
 
-func TestWhitelistNotYetCompiled(t *testing.T) {
-	if _, err := Compile(Input{Exit: awgExit, Plan: policy.Plan{Mode: rules.Whitelist}, RuleDir: goldenRuleDir}); err == nil {
-		t.Error("whitelist compiled before US3 implements it")
-	}
-}
-
 func TestRuleSetsGolden(t *testing.T) {
 	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
 	if err != nil {

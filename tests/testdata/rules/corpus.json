@@ -345,6 +345,132 @@
         "kind": "app",
         "value": "C:\\Windows\\System32\\curl.exe"
       }
+    },
+    {
+      "name": "whitelist: listed app tunnels",
+      "mode": "whitelist",
+      "target": {
+        "app": "C:\\Games\\Game\\game.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "whitelist: app folder subtree tunnels",
+      "mode": "whitelist",
+      "target": {
+        "app": "C:\\Games\\Game\\bin\\helper.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "app",
+        "value": "C:\\Games\\Game\\game.exe"
+      }
+    },
+    {
+      "name": "whitelist: listed ip tunnels",
+      "mode": "whitelist",
+      "target": {
+        "ip": "203.0.113.7"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "ip",
+        "value": "203.0.113.7"
+      }
+    },
+    {
+      "name": "whitelist: exact domain tunnels",
+      "mode": "whitelist",
+      "target": {
+        "domain": "mybank.example"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "domain",
+        "value": "mybank.example"
+      }
+    },
+    {
+      "name": "whitelist: domain by resolved ip tunnels",
+      "mode": "whitelist",
+      "target": {
+        "ip": "198.51.100.10"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "domain",
+        "value": "mybank.example"
+      }
+    },
+    {
+      "name": "whitelist: wildcard subdomain tunnels",
+      "mode": "whitelist",
+      "target": {
+        "domain": "www.mybank.example"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "domainWildcard",
+        "value": "*.mybank.example"
+      }
+    },
+    {
+      "name": "whitelist: cidr tunnels",
+      "mode": "whitelist",
+      "target": {
+        "ip": "10.20.1.1"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "cidr",
+        "value": "10.20.0.0/16"
+      }
+    },
+    {
+      "name": "whitelist: ipv6 cidr tunnels",
+      "mode": "whitelist",
+      "target": {
+        "ip": "2001:db8::1"
+      },
+      "action": "tunnel",
+      "rule": {
+        "kind": "cidr",
+        "value": "2001:db8::/32"
+      }
+    },
+    {
+      "name": "whitelist: unlisted domain goes direct",
+      "mode": "whitelist",
+      "target": {
+        "domain": "unlisted.example"
+      },
+      "action": "bypass",
+      "rule": null
+    },
+    {
+      "name": "whitelist: unlisted ip goes direct",
+      "mode": "whitelist",
+      "target": {
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": null
+    },
+    {
+      "name": "whitelist: unlisted app goes direct",
+      "mode": "whitelist",
+      "target": {
+        "app": "C:\\Other\\x.exe",
+        "ip": "192.0.2.99"
+      },
+      "action": "bypass",
+      "rule": null
     }
   ]
 }

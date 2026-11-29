@@ -97,6 +97,7 @@ type routeRule struct {
 	Protocol  string   `json:"protocol,omitempty"`
 	IPVersion int      `json:"ip_version,omitempty"`
 	RuleSet   []string `json:"rule_set,omitempty"`
+	IPCIDR    []string `json:"ip_cidr,omitempty"`
 	Outbound  string   `json:"outbound,omitempty"`
 }
 
@@ -132,10 +133,7 @@ func Compile(in Input) ([]byte, error) {
 		return nil, errors.New("singbox: exit has no DNS server")
 	case len(x.ServerIPs) == 0:
 		return nil, errors.New("singbox: exit has no server address")
-	case in.Plan.Mode == rules.Whitelist:
-		// shortcut: whitelist routing and its DNS split arrive with US3 (T076).
-		return nil, errors.New("whitelist mode is not available yet")
-	case in.Plan.Mode == rules.Blacklist && !filepath.IsAbs(in.RuleDir):
+	case (in.Plan.Mode == rules.Blacklist || in.Plan.Mode == rules.Whitelist) && !filepath.IsAbs(in.RuleDir):
 		return nil, errors.New("singbox: rule-set directory must be absolute")
 	}
 
@@ -187,9 +185,13 @@ func Compile(in Input) ([]byte, error) {
 		},
 		Route: routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
 	}
-	if in.Plan.Mode == rules.Blacklist {
-		blacklistRoute(&c.Route, in.RuleDir)
-		splitDNS(&c, in.LocalDNS, in.RuleDir)
+	switch in.Plan.Mode {
+	case rules.Blacklist:
+		listRoute(&c.Route, in.RuleDir, "bypass")
+		splitDNS(&c, in.LocalDNS, in.RuleDir, false)
+	case rules.Whitelist:
+		whitelistRoute(&c.Route, in.RuleDir, x.DNS[0])
+		splitDNS(&c, in.LocalDNS, in.RuleDir, true)
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {

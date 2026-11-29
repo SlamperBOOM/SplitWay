@@ -121,7 +121,6 @@ Checked against the pinned sing-box 1.14.4 (`sing-box check`, `rule-set compile`
 - **Applications** compile to case-insensitive `process_path_regex` (folder subtree, or the exact path for top-level and Windows folders); `process_path` is case-sensitive. `route.find_process` is always on in blacklist mode: sing-box decides at start whether to look up processes, and a live edit may add the first app rule.
 - **Headless rule semantics**: address and name items are ORed inside one rule; process items would be ANDed with them, so apps get their own rule.
 - **DNS split** (FR-014): names in the blacklist go to `local-dns`, the physical network's resolver (the DNS servers of the adapter Windows picks for a public destination, read before the exit starts); all others to the exit's resolver. Without a local resolver everything stays on the VPN resolver. sing-box 1.14 refuses DNS rules without `route.default_domain_resolver`, set to `vpn-dns`. Per-application DNS is impossible: Windows resolves through the DNS Client service, so an app rule does not change which resolver answers that app.
-- **Whitelist** compiles to an error until US3; the GUI shows it disabled.
 
 VM run 2026-11-29 13:15 (`run-us2.ps1`, user's servers):
 
@@ -137,3 +136,15 @@ VM run 2026-11-29 13:15 (`run-us2.ps1`, user's servers):
 Defect: with an IPv6 exit the DNS strategy is no longer `ipv4_only`, so the local resolver also returned AAAA for bypassed names; curl chose IPv6, the TUN accepted the handshake, and the direct dial failed because the lab network has no IPv6. Fixed: the `local-dns` rule now uses `strategy: ipv4_only` (bypassed names get A records only). The script now compares IPv4 with IPv4 and logs the IPv6 probe separately.
 
 Rerun 2026-11-29 13:26: **0 failures** for both exits. Connect 7.6 s (AWG) and 6.0 s (OpenVPN); every listed target (domain, wildcard, CIDR, app, app in a subfolder) left with the own address, every unlisted one through the VPN; `www.cloudflare.com` now bypasses over OpenVPN too; an IPv6 probe of an unlisted domain over OpenVPN came out with the exit's IPv6 (AWG: no IPv6, request fails, nothing leaks); live edit applied in 0.5 s without reconnect (`durationMs` 2-7); no TUN, engine, or rule-set file left after disconnect; no Defender detections. US2 accepted.
+
+## R13. Whitelist data plane (US3, 2026-11-29)
+
+- Same rule-set files as blacklist; the route rule sends them to `vpn` and `final` is `bypass`. The DNS rule sends listed names to `vpn-dns` and `final` is `local-dns` (FR-014); without a local resolver all names stay on `vpn-dns`.
+- Whitelist DNS is `ipv4_only` in every case: unlisted traffic goes direct and the physical network may lack IPv6 (R12 defect); A records work through the tunnel too.
+- The verification probe queries the exit resolver. In whitelist mode `hijack-dns` would hand that query to `local-dns` and prove nothing about the tunnel, so a rule before `hijack-dns` routes the exit resolver's address raw to `vpn` (FR-017). Applications query the system resolver, never that address.
+- An empty whitelist connects normally (everything direct) and the session publishes `warning` `WHITELIST_EMPTY` on connect and after a live edit that empties the list; the GUI shows it as a notice.
+- Limit: a listed CIDR inside a private range stays direct while "keep the local network reachable" is on, because those ranges are excluded from the TUN.
+
+VM run 2026-11-29 13:48 (`run-us3.ps1`): both exits passed every whitelist check (listed domain, wildcard, CIDR, app, app subfolder through the VPN; unlisted IP, domain, app direct; live add applied in 0.5 s without reconnect; `WHITELIST_EMPTY` on the live edit and on connect, everything direct; both lists kept after a mode switch). One failure: on AmneziaWG the reconnect for the switch to blacklist ended `Disconnected`. Cause: `Stop` returned as soon as `/uninstalltunnelservice` did, while the tunnel service was still removing the `cvpn-awg` adapter; the immediate reconnect took the dying adapter for the new one. Fixed: `Stop` now waits (bounded by the stop timeout) until the adapter is gone.
+
+Rerun 2026-11-29 13:52: **0 failures** for both exits. Connect 3.8 s (AWG) and 5.7 s (OpenVPN); the mode switch to blacklist reconnected on both (AWG included) with both lists kept and the blacklist active at once; IPv6 probes of unlisted names fail as designed (A records only), nothing leaks; no TUN or engine left after disconnect; no Defender detections. US3 accepted.

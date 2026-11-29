@@ -1,21 +1,35 @@
 package singbox
 
 import (
+	"net/netip"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"customvpnclient/internal/policy"
 	"customvpnclient/internal/rules"
 )
 
-// blacklistRoute sends the targets of the route rule-set direct; everything else keeps the
-// exit (FR-006). The rule comes after hijack-dns, so DNS is always answered by sing-box.
-func blacklistRoute(r *routeCfg, dir string) {
+// listRoute sends the targets of the route rule-set to outbound: "bypass" in blacklist mode
+// (FR-006), "vpn" in whitelist mode (FR-007). The rule comes after hijack-dns, so DNS is always
+// answered by sing-box.
+func listRoute(r *routeCfg, dir, outbound string) {
 	r.RuleSet = append(r.RuleSet, localSet(dir, RouteSetTag))
-	r.Rules = append(r.Rules, routeRule{Action: "route", RuleSet: []string{RouteSetTag}, Outbound: "bypass"})
+	r.Rules = append(r.Rules, routeRule{Action: "route", RuleSet: []string{RouteSetTag}, Outbound: outbound})
 	// sing-box decides at start whether to look up processes; a live edit may add the first app
 	// rule, so lookups are always on.
 	r.FindProcess = true
+}
+
+// whitelistRoute tunnels only the rule-set's targets; everything else goes direct. The exit
+// resolver is routed raw to the exit before DNS hijacking, so the verification probe crosses the
+// tunnel instead of being answered by the local resolver (FR-017). Applications query the
+// system's resolver, never this address, so nothing else changes.
+func whitelistRoute(r *routeCfg, dir string, exitDNS netip.Addr) {
+	listRoute(r, dir, "vpn")
+	r.Final = "bypass"
+	probe := routeRule{Action: "route", IPCIDR: []string{netip.PrefixFrom(exitDNS.Unmap(), exitDNS.Unmap().BitLen()).String()}, Outbound: "vpn"}
+	r.Rules = slices.Insert(r.Rules, 1, probe) // after sniff, before hijack-dns
 }
 
 func localSet(dir, tag string) ruleSetRef {

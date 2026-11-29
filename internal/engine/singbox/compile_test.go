@@ -14,6 +14,7 @@ import (
 
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/policy"
+	"customvpnclient/internal/rules"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -150,8 +151,12 @@ func TestCompileStructure(t *testing.T) {
 					vpn = true
 				}
 			}
-			if !vpn || c.Route.Final != "vpn" || !c.Route.AutoDetectInterface {
-				t.Errorf("mode off must send everything to the exit via bind_interface: final=%q outbounds=%+v", c.Route.Final, c.Outbounds)
+			wantFinal := "vpn"
+			if in.Plan.Mode == rules.Whitelist {
+				wantFinal = "bypass"
+			}
+			if !vpn || c.Route.Final != wantFinal || !c.Route.AutoDetectInterface {
+				t.Errorf("unlisted traffic must go to %s, tunneled traffic to the exit via bind_interface: final=%q outbounds=%+v", wantFinal, c.Route.Final, c.Outbounds)
 			}
 			var hijack, reject6 bool
 			for _, r := range c.Route.Rules {
@@ -167,6 +172,9 @@ func TestCompileStructure(t *testing.T) {
 			}
 			if reject6 == in.Exit.HasIPv6 {
 				t.Errorf("IPv6 reject rule = %v with HasIPv6 = %v", reject6, in.Exit.HasIPv6)
+			}
+			if in.Plan.Mode == rules.Whitelist && len(in.LocalDNS) > 0 {
+				return // unlisted names use the local resolver (TestWhitelistDNS)
 			}
 			final := false
 			for _, s := range c.DNS.Servers {

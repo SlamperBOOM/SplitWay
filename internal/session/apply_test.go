@@ -145,3 +145,43 @@ func TestResolvedDomainRefresh(t *testing.T) {
 		t.Error("stale address kept")
 	}
 }
+
+func TestEmptyWhitelistWarns(t *testing.T) {
+	pe := newPolicyEnv(t)
+	warnings := make(chan ErrorInfo, 10)
+	publish := pe.m.d.Publish
+	pe.m.d.Publish = func(event string, data any) {
+		if event == "warning" {
+			warnings <- data.(ErrorInfo)
+		}
+		publish(event, data)
+	}
+	pe.pol.Mode = rules.Whitelist
+	pe.list.Rules = nil
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected) // connected anyway: everything goes direct
+	select {
+	case w := <-warnings:
+		if w.Code != CodeWhitelistEmpty {
+			t.Errorf("warning %+v", w)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no WHITELIST_EMPTY warning on connect")
+	}
+	if !strings.Contains(pe.dp.config, `"final": "bypass"`) {
+		t.Error("whitelist config does not send unlisted traffic direct")
+	}
+	// Adding a rule live clears the condition: no further warning.
+	pe.mu.Lock()
+	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "stream.example"}}
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	<-pe.applied
+	select {
+	case w := <-warnings:
+		t.Errorf("unexpected warning after adding a rule: %+v", w)
+	default:
+	}
+}

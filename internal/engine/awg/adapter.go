@@ -179,6 +179,14 @@ func (a *Adapter) uninstall() {
 	defer cancel()
 	_ = a.Run(ctx, a.Bin, "/uninstalltunnelservice", TunnelName)
 	_ = os.Remove(a.confPath()) // holds the private key
+	// The service removes its adapter after the command returns; a reconnect started before that
+	// takes the dying adapter for its own and loses it (lab 2026-11-29, mode switch on AWG).
+	for ctx.Err() == nil {
+		if _, _, err := a.Stats(TunnelName); err != nil {
+			return
+		}
+		time.Sleep(a.PollInterval / 4)
+	}
 }
 
 // Events returns the event stream.

@@ -1,0 +1,102 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "vpn-dns",
+        "server": "10.8.0.1",
+        "detour": "vpn"
+      },
+      {
+        "type": "udp",
+        "tag": "local-dns",
+        "server": "192.168.1.1"
+      }
+    ],
+    "rules": [
+      {
+        "rule_set": [
+          "cvpn-dns"
+        ],
+        "server": "vpn-dns"
+      }
+    ],
+    "final": "local-dns",
+    "strategy": "ipv4_only",
+    "reverse_mapping": true
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "cvpn-tun",
+      "address": [
+        "198.18.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "route_exclude_address": [
+        "203.0.113.5/32"
+      ]
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "vpn",
+      "bind_interface": "OpenVPN Data Channel Offload"
+    },
+    {
+      "type": "direct",
+      "tag": "bypass"
+    }
+  ],
+  "route": {
+    "rule_set": [
+      {
+        "type": "local",
+        "tag": "cvpn-route",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-route.json"
+      },
+      {
+        "type": "local",
+        "tag": "cvpn-dns",
+        "format": "source",
+        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-dns.json"
+      }
+    ],
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "10.8.0.1/32"
+        ],
+        "outbound": "vpn"
+      },
+      {
+        "action": "hijack-dns",
+        "protocol": "dns"
+      },
+      {
+        "action": "route",
+        "rule_set": [
+          "cvpn-route"
+        ],
+        "outbound": "vpn"
+      }
+    ],
+    "final": "bypass",
+    "auto_detect_interface": true,
+    "find_process": true,
+    "default_domain_resolver": "vpn-dns"
+  }
+}

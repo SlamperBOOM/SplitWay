@@ -38,6 +38,9 @@ func newFake(t *testing.T) (*Adapter, *fakeEngine, profile.Profile, engine.Secre
 		f.mu.Lock()
 		f.calls = append(f.calls, strings.Join(args, " "))
 		f.mu.Unlock()
+		if args[0] == "/uninstalltunnelservice" {
+			time.AfterFunc(100*time.Millisecond, func() { f.gone.Store(true) }) // removed asynchronously, like the real service
+		}
 		if args[0] == "/installtunnelservice" {
 			b, _ := os.ReadFile(args[1])
 			f.confOK.Store(strings.Contains(string(b), sec[profile.SecretPrivateKey]) && strings.Contains(string(b), "Table = off"))
@@ -144,5 +147,21 @@ func TestAdapterDetectsDrop(t *testing.T) {
 				t.Fatal("drop without a reason")
 			}
 		})
+	}
+}
+
+// Stop returns only after the adapter is gone, so an immediate reconnect never mistakes the dying
+// adapter for the new one (lab 2026-11-29).
+func TestStopWaitsForAdapterRemoval(t *testing.T) {
+	a, f, p, sec := newFake(t)
+	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_ = a.Stop(context.Background())
+	if !f.gone.Load() {
+		t.Fatal("Stop returned while the tunnel adapter still existed")
 	}
 }
