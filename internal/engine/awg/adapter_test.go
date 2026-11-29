@@ -20,6 +20,7 @@ type fakeEngine struct {
 	mu     sync.Mutex
 	calls  []string
 	rx     atomic.Uint64
+	tx     atomic.Uint64
 	gone   atomic.Bool
 	confOK atomic.Bool // config file present with the key while installing
 }
@@ -51,9 +52,10 @@ func newFake(t *testing.T) (*Adapter, *fakeEngine, profile.Profile, engine.Secre
 		if alias != TunnelName || f.gone.Load() {
 			return 0, 0, errors.New("not found")
 		}
-		return f.rx.Load(), 10, nil
+		return f.rx.Load(), 10 + f.tx.Load(), nil
 	}
 	a.PollInterval = 20 * time.Millisecond
+	a.StallAfter = 150 * time.Millisecond
 	return a, f, profile.Profile{Protocol: profile.AmneziaWG, Settings: raw}, engine.Secrets(sec)
 }
 
@@ -130,6 +132,14 @@ func TestAdapterNeverAppears(t *testing.T) {
 func TestAdapterDetectsDrop(t *testing.T) {
 	for name, cause := range map[string]func(*fakeEngine){
 		"adapter removed": func(f *fakeEngine) { f.gone.Store(true) },
+		"server silent": func(f *fakeEngine) { // sending goes on, nothing comes back
+			go func() {
+				for range 100 {
+					f.tx.Add(100)
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, f, p, sec := newFake(t)

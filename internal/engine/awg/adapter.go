@@ -35,6 +35,7 @@ type Adapter struct {
 	Run          func(ctx context.Context, bin string, args ...string) error
 	Stats        func(alias string) (rx, tx uint64, err error)
 	PollInterval time.Duration
+	StallAfter   time.Duration // sent traffic with nothing received this long means the server is gone
 
 	mu       sync.Mutex
 	conf     string
@@ -55,6 +56,7 @@ func New(bin, workDir string, lock engine.Lock) *Adapter {
 		Run:          run,
 		Stats:        windows.AdapterStats,
 		PollInterval: time.Second,
+		StallAfter:   90 * time.Second, // WireGuard gives up a handshake after 90 s (REKEY_ATTEMPT_TIME)
 		events:       make(chan engine.Event, 256),
 	}
 }
@@ -133,12 +135,15 @@ func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	}
 }
 
-// monitor reports traffic and declares the exit down when the adapter vanishes.
-// shortcut: a server that goes silent is not detected here (an idle tunnel has no traffic);
-// add handshake age from the AmneziaWG UAPI when reconnect (T097) needs it.
+// monitor reports traffic and declares the exit down when the adapter vanishes or the server
+// goes silent: the tunnel keeps sending but receives nothing for StallAfter.
+// shortcut: inner adapter counters, not handshake age (amneziawg exposes no usable UAPI, spike
+// S-1); an idle tunnel is not checked, and a one-way UDP flow for StallAfter would reconnect.
 func (a *Adapter) monitor(stop <-chan struct{}) {
 	t := time.NewTicker(a.PollInterval)
 	defer t.Stop()
+	var lastRx, txAtRx uint64
+	rxAt := time.Now()
 	for {
 		select {
 		case <-stop:
@@ -151,6 +156,13 @@ func (a *Adapter) monitor(stop <-chan struct{}) {
 			return
 		}
 		a.emit(engine.Event{Kind: engine.Traffic, BytesDown: rx, BytesUp: tx})
+		switch {
+		case rx != lastRx:
+			lastRx, txAtRx, rxAt = rx, tx, time.Now()
+		case tx > txAtRx && time.Since(rxAt) > a.StallAfter:
+			a.down("server not responding")
+			return
+		}
 	}
 }
 

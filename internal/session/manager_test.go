@@ -70,7 +70,10 @@ type env struct {
 	routes   *fake.Routes
 	dp       *dataPlane
 	adapters []*fakeadapter.Adapter
+	net      *fake.NetWatcher
 	verify   error
+	modes    map[string]string
+	pauses   []int // attempts the manager waited after
 	mu       sync.Mutex
 	states   []string
 	codes    []string
@@ -78,10 +81,12 @@ type env struct {
 
 func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 	t.Helper()
-	e := &env{filters: &fake.Filters{}, routes: &fake.Routes{}, dp: &dataPlane{}}
+	e := &env{filters: &fake.Filters{}, routes: &fake.Routes{}, dp: &dataPlane{}, net: fake.NewNetWatcher(), modes: modes}
 	e.m = NewManager(Deps{
 		Profiles: func(id string) (profile.Profile, error) {
-			mode, ok := modes[id]
+			e.mu.Lock()
+			mode, ok := e.modes[id]
+			e.mu.Unlock()
 			if !ok {
 				return profile.Profile{}, profile.ErrNotFound
 			}
@@ -119,6 +124,13 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			e.mu.Unlock()
 		},
 		ConnectTimeout: 2 * time.Second,
+		Net:            e.net,
+		Pause: func(attempt int) time.Duration {
+			e.mu.Lock()
+			e.pauses = append(e.pauses, attempt)
+			e.mu.Unlock()
+			return 50 * time.Millisecond
+		},
 	})
 	t.Cleanup(func() { _ = e.m.Disconnect() })
 	return e
@@ -132,6 +144,23 @@ func (e *env) waitState(t *testing.T, want State) {
 		}
 	}
 	t.Fatalf("state %s, want %s (history %v)", e.m.Status().State, want, e.history())
+}
+
+// setMode changes the fake engine mode the next connect attempt of profile id uses.
+func (e *env) setMode(id, mode string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.modes[id] = mode
+}
+
+// waitHistory waits until the published states end with suffix.
+func (e *env) waitHistory(t *testing.T, suffix string) {
+	t.Helper()
+	for deadline := time.Now().Add(6 * time.Second); !strings.HasSuffix(e.history(), suffix); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("history %s, want suffix %s", e.history(), suffix)
+		}
+	}
 }
 
 func (e *env) history() string {
@@ -193,22 +222,22 @@ func TestConnectDisconnect(t *testing.T) {
 func TestConnectFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, code string
-		verify           error
+		verify, apply    error
 	}{
-		{"auth failed", "fail-auth", "AUTH_FAILED", nil},
-		{"server unreachable", "hang", "SERVER_UNREACHABLE", nil},
-		{"verify failed", "start-ok", "VERIFY_FAILED", errors.New("probe: no answer")},
+		{"auth failed", "fail-auth", "AUTH_FAILED", nil, nil},
+		{"server unreachable", "hang", "SERVER_UNREACHABLE", nil, nil},
+		{"verify failed", "start-ok", "VERIFY_FAILED", errors.New("probe: no answer"), nil},
+		{"filters failed", "start-ok", "POLICY_APPLY_FAILED", nil, errors.New("wfp: access denied")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"p": tc.mode}, true)
 			e.verify = tc.verify
+			e.filters.ApplyErr = tc.apply
 			if err := e.m.Connect("p"); err != nil {
 				t.Fatal(err)
 			}
-			for deadline := time.Now().Add(6 * time.Second); !strings.HasSuffix(e.history(), "Disconnected") && time.Now().Before(deadline); {
-				time.Sleep(20 * time.Millisecond)
-			}
-			// FR-017: Connected is never reported when the exit or the verification fails.
+			e.waitHistory(t, "Disconnected")
+			// FR-017: Connected is never reported when the exit, the filters, or the probe fails.
 			if h := e.history(); h != "Connecting,Failed,Disconnected" {
 				t.Fatalf("history %s", h)
 			}
@@ -249,33 +278,6 @@ func TestKillSwitchOffInstallsNoFilters(t *testing.T) {
 	}
 }
 
-func TestUnexpectedDrop(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "exit-unexpectedly"}, true)
-	_ = e.m.Connect("p")
-	for deadline := time.Now().Add(6 * time.Second); !strings.HasSuffix(e.history(), "Connected,Reconnecting,Disconnected"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("history %s", e.history())
-		}
-	}
-	if s := e.m.Status(); s.LastError == nil || !strings.Contains(s.LastError.Message, "connection lost") {
-		t.Fatalf("lastError %+v", s.LastError)
-	}
-	e.clean(t)
-}
-
-func TestDataPlaneCrash(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
-	_ = e.m.Connect("p")
-	e.waitState(t, Connected)
-	e.dp.Stop() // sing-box died
-	for deadline := time.Now().Add(5 * time.Second); !strings.HasSuffix(e.history(), "Reconnecting,Disconnected"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("history %s", e.history())
-		}
-	}
-	e.clean(t)
-}
-
 func TestConnectUnknownProfile(t *testing.T) {
 	e := newEnv(t, map[string]string{}, true)
 	if err := e.m.Connect("nope"); !errors.Is(err, profile.ErrNotFound) {
@@ -284,4 +286,19 @@ func TestConnectUnknownProfile(t *testing.T) {
 	if e.m.Status().State != Disconnected {
 		t.Fatal("state changed for an unknown profile")
 	}
+}
+
+// Kill switch off: a dead exit is caught before sing-box starts, so no traffic goes into it.
+func TestKillSwitchOffChecksExitBeforeDataPlane(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "start-ok"}, false)
+	e.m.d.VerifyExit = func(context.Context, engine.Exit) error { return errors.New("probe: no answer") }
+	_ = e.m.Connect("p")
+	e.waitHistory(t, "Failed,Disconnected")
+	if s := e.m.Status(); s.LastError == nil || s.LastError.Code != CodeVerifyFailed {
+		t.Fatalf("lastError %+v", s.LastError)
+	}
+	if e.dp.starts != 0 {
+		t.Fatal("data plane started on an unverified exit")
+	}
+	e.clean(t)
 }

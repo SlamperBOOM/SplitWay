@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"customvpnclient/internal/engine"
+	"customvpnclient/internal/platform/windows"
 )
 
 // Probe verifies a connection before it is reported Connected (FR-017). It contacts only the
@@ -48,7 +49,31 @@ func (p Probe) Check(ctx context.Context, x engine.Exit) error {
 			return fmt.Errorf("probe: route to the VPN server %s goes through the TUN (loop)", s)
 		}
 	}
-	return p.query(ctx, dns)
+	return p.query(ctx, &net.Dialer{}, dns)
+}
+
+// Exit returns nil when the exit's resolver answers through the exit adapter itself, before any
+// data plane exists. Engines such as AmneziaWG report "up" without a handshake; this keeps a dead
+// exit from swallowing traffic during reconnect attempts with the kill switch off.
+func (p Probe) Exit(ctx context.Context, x engine.Exit) error {
+	if len(x.DNS) == 0 {
+		return fmt.Errorf("probe: exit has no DNS server")
+	}
+	bind, err := windows.BindControl(x.Interface)
+	if err != nil {
+		return fmt.Errorf("probe: %w", err)
+	}
+	d := &net.Dialer{Control: bind}
+	// A fresh AmneziaWG adapter refuses sends for a moment ("unreachable host", lab us5 V11):
+	// dial errors return at once and are retried; a silent resolver uses up the deadline itself.
+	deadline := time.Now().Add(probeAttempts * p.timeout())
+	for {
+		err := p.query(ctx, d, x.DNS[0])
+		if err == nil || time.Now().After(deadline) || ctx.Err() != nil {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func source(dst netip.Addr) (netip.Addr, error) {
@@ -73,9 +98,8 @@ func (p Probe) timeout() time.Duration {
 	return p.Timeout
 }
 
-func (p Probe) query(ctx context.Context, dns netip.Addr) error {
+func (p Probe) query(ctx context.Context, d *net.Dialer, dns netip.Addr) error {
 	timeout := p.timeout()
-	var d net.Dialer
 	c, err := d.DialContext(ctx, "udp", net.JoinHostPort(dns.String(), strconv.Itoa(p.DNSPort)))
 	if err != nil {
 		return fmt.Errorf("probe: %w", err)

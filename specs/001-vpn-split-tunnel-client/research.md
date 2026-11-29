@@ -109,7 +109,7 @@ Defects the lab found and fixed on the way:
 - sing-box adds its routes shortly after the TUN appears; the probe now waits up to 6 s for the route and resends its DNS query up to 3 times.
 - A crashed service left sing-box and openvpn.exe running; recovery now kills engine processes by exact image path.
 
-Not yet checked in the lab: kill switch off (V11), reconnect (V12), DNS leak capture (V8), IPv6 (V9), reboot after a crash (V13 full), sleep/wake.
+Not yet checked in the lab: DNS leak capture (V8), IPv6 (V9), reboot after a crash (V13 full), sleep/wake. (V11 and V12: see R14.)
 
 ## R12. Blacklist data plane (US2, 2026-11-28)
 
@@ -148,3 +148,18 @@ Rerun 2026-11-29 13:26: **0 failures** for both exits. Connect 7.6 s (AWG) and 6
 VM run 2026-11-29 13:48 (`run-us3.ps1`): both exits passed every whitelist check (listed domain, wildcard, CIDR, app, app subfolder through the VPN; unlisted IP, domain, app direct; live add applied in 0.5 s without reconnect; `WHITELIST_EMPTY` on the live edit and on connect, everything direct; both lists kept after a mode switch). One failure: on AmneziaWG the reconnect for the switch to blacklist ended `Disconnected`. Cause: `Stop` returned as soon as `/uninstalltunnelservice` did, while the tunnel service was still removing the `cvpn-awg` adapter; the immediate reconnect took the dying adapter for the new one. Fixed: `Stop` now waits (bounded by the stop timeout) until the adapter is gone.
 
 Rerun 2026-11-29 13:52: **0 failures** for both exits. Connect 3.8 s (AWG) and 5.7 s (OpenVPN); the mode switch to blacklist reconnected on both (AWG included) with both lists kept and the blacklist active at once; IPv6 probes of unlisted names fail as designed (A records only), nothing leaks; no TUN or engine left after disconnect; no Defender detections. US3 accepted.
+
+## R14. Fail-safe behavior (US5, 2026-11-29)
+
+- **Reconnect**: an unexpected drop, a network change (the adapter carrying the IPv4 default route changes, disappears, or comes back) or a wake from sleep enters `Reconnecting`. The first attempt runs at once, later ones after 1, 2, 4 ... s, at most 60 s; a network change cuts the pause short. `AUTH_FAILED` during attempts ends in `Failed`; `session.cancelReconnect` ends in `Disconnected`.
+- **Kill switch on**: the WFP filters stay between attempts and sing-box keeps running, so bypassed targets keep working while tunneled traffic fails at the missing exit (User Story 5, scenario 1). Only the engine and its exit route are restarted; sing-box is restarted only when its config changes, it died, or the probe failed.
+- **Kill switch off**: everything stops between attempts and traffic goes direct. AmneziaWG reports "up" without a handshake, so before sing-box starts the service queries the exit resolver through the exit adapter itself (`IP_UNICAST_IF`); a fresh AWG adapter refuses sends for a moment, so that probe retries dial errors.
+- **Crash safety**: the service's WFP session is no longer dynamic: filters outlive a crash (nothing leaks) and recovery at the restart the service manager performs removes them. Filters are replaced add-then-remove, so there is no moment without a kill switch (`tailscale/wf` has no transactions). Unhandled panics go to `logs\crash.log` (a service has no stderr).
+- **AmneziaWG silent server**: the adapter counters show sent traffic but nothing received for 90 s: the exit is declared down.
+- Server names are resolved with the last good answer as fallback, because the kill switch blocks the system resolver during attempts.
+
+VM runs 2026-11-29 (`run-us5.ps1`, V10-V13; server down simulated by a firewall block on the engine binary plus an engine kill). Run 1 (14:14): V12 never reconnected (the watcher compared the default route only after 2 s of quiet, and an adapter restart went down and up inside that window) and V11 on AWG blackholed traffic during an attempt (sing-box started on an exit without a handshake); both fixed as above. Run 2 (14:27): the service ended unexpectedly during the fourth AWG attempt with no trace; crash output was added, and the crash did not recur in two later runs. Run 3 (14:46): the exit probe failed on the fresh AWG adapter; retry added.
+
+Run 4 (14:53): **0 failures** for both exits. Kill switch on: Reconnecting at once, bypassed 1.0.0.1 direct, tunneled 1.1.1.1 and a request bound to the physical NIC blocked, back to Connected 3-17 s after the block was lifted. Adapter restart: Reconnecting, then Connected in 1-6 s. Killing `vpnsvc.exe`: no direct traffic until the service manager restarted it (5 s, then 30 s for the second failure), then direct internet with no TUN or engine left. Kill switch off: Reconnecting with direct routing; cancel ends Disconnected. `vpnsvc --repair` exits 0. US5 accepted.
+
+Not checked in the lab: sleep/wake, a reboot right after a crash (V13 second half), DNS leak capture (V8), packet capture on the physical NIC (the leak check is a request bound to that NIC).

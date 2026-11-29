@@ -80,6 +80,9 @@ func RunService(fn func(ctx context.Context) error) error {
 	return svc.Run(ServiceName, &handler{fn: fn})
 }
 
+// pbtAPMResumeAutomatic is the power event sent on every wake from sleep.
+const pbtAPMResumeAutomatic = 0x12
+
 type handler struct {
 	fn func(ctx context.Context) error
 }
@@ -90,7 +93,7 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- h.fn(ctx) }()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPowerEvent}
 	for {
 		select {
 		case err := <-done:
@@ -103,6 +106,10 @@ func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<
 			switch c.Cmd {
 			case svc.Interrogate:
 				status <- c.CurrentStatus
+			case svc.PowerEvent:
+				if c.EventType == pbtAPMResumeAutomatic {
+					signalResume()
+				}
 			case svc.Stop, svc.Shutdown:
 				status <- svc.Status{State: svc.StopPending}
 				cancel()

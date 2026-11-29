@@ -155,6 +155,9 @@ func (v *VPN) Connect(profileID string) error {
 // Disconnect ends the session.
 func (v *VPN) Disconnect() error { return v.call("session.disconnect", nil, nil) }
 
+// CancelReconnect stops reconnect attempts; the session ends Disconnected.
+func (v *VPN) CancelReconnect() error { return v.call("session.cancelReconnect", nil, nil) }
+
 // Status returns the current session.
 func (v *VPN) Status() (session.Status, error) {
 	var s session.Status

@@ -2,8 +2,10 @@ package windows
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"syscall"
 	"unsafe"
 
 	win "golang.org/x/sys/windows"
@@ -89,4 +91,33 @@ func sockaddrIP(s win.SocketAddress) (netip.Addr, bool) {
 	}
 	a, ok := netip.AddrFromSlice(s.IP())
 	return a.Unmap(), ok
+}
+
+// ipUnicastIf is IP_UNICAST_IF / IPV6_UNICAST_IF: send through this interface only.
+const ipUnicastIf = 31
+
+// BindControl returns a net.Dialer Control function that sends only through the adapter with
+// this alias. The adapter needs a route, which the exit route provides (spikes S-1, S-3).
+func BindControl(alias string) (func(network, address string, c syscall.RawConn) error, error) {
+	i, err := net.InterfaceByName(alias)
+	if err != nil {
+		return nil, err
+	}
+	return func(network, _ string, c syscall.RawConn) error {
+		var serr error
+		err := c.Control(func(fd uintptr) {
+			h := win.Handle(fd)
+			if network == "udp6" || network == "tcp6" {
+				serr = win.SetsockoptInt(h, win.IPPROTO_IPV6, ipUnicastIf, i.Index)
+				return
+			}
+			// IPv4 takes the index in network byte order.
+			idx := uint32(i.Index) //nolint:gosec // interface indexes are 32-bit
+			serr = win.SetsockoptInt(h, win.IPPROTO_IP, ipUnicastIf, int(idx>>24|idx>>8&0xff00|idx<<8&0xff0000|idx<<24))
+		})
+		if err != nil {
+			return err
+		}
+		return serr
+	}, nil
 }

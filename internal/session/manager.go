@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -52,9 +53,12 @@ type Deps struct {
 	Filters        windows.FilterManager
 	Routes         windows.RouteManager
 	Verify         func(ctx context.Context, x engine.Exit) error // Probe.Check
+	VerifyExit     func(ctx context.Context, x engine.Exit) error // Probe.Exit; nil: skipped
 	Publish        func(event string, data any)
-	ConnectTimeout time.Duration // default 30 s
-	Log            *slog.Logger  // state changes and errors; messages carry no secrets
+	ConnectTimeout time.Duration                   // default 30 s
+	Net            windows.NetWatcher              // network change and wake trigger a reconnect; nil: none
+	Pause          func(attempt int) time.Duration // wait after a failed reconnect attempt, default reconnectPause
+	Log            *slog.Logger                    // state changes and errors; messages carry no secrets
 }
 
 // ErrorInfo is a session error safe to show: messages never contain secrets.
@@ -108,12 +112,14 @@ type run struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	dirty  chan struct{} // buffered 1: a policy or rule list was saved
+	net    chan struct{} // buffered 1: the network changed or the PC woke up
 }
 
 // live is what one connected session was built from.
 type live struct {
 	eng       Engine
 	exited    <-chan struct{}
+	stale     bool // domains were not resolved at connect (reconnect behind the kill switch)
 	profileID string
 	key       policyKey
 	list      []rules.Rule
@@ -147,7 +153,43 @@ func NewManager(d Deps) *Manager {
 	if d.RefreshEvery == 0 {
 		d.RefreshEvery = time.Minute
 	}
-	return &Manager{d: d, st: Status{State: Disconnected}}
+	if d.Pause == nil {
+		d.Pause = reconnectPause
+	}
+	m := &Manager{d: d, st: Status{State: Disconnected}}
+	if d.Net != nil {
+		go m.forwardNet()
+	}
+	return m
+}
+
+// forwardNet passes network and wake events to a connected or reconnecting session; other
+// events are dropped, so an old event or a connect's own adapter changes never cause a reconnect.
+func (m *Manager) forwardNet() {
+	for ev := range m.d.Net.Events() {
+		if ev.Kind == windows.Suspend {
+			continue
+		}
+		m.mu.Lock()
+		r, st := m.cur, m.st.State
+		m.mu.Unlock()
+		m.d.Log.Info("network event", "kind", ev.Kind, "interface", ev.Interface, "state", st)
+		if r != nil && (st == Connected || st == Reconnecting) {
+			select {
+			case r.net <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// reconnectPause is the wait after failed reconnect attempt n (1-based): 1 s, doubling, at most
+// 60 s (FR-023).
+func reconnectPause(n int) time.Duration {
+	if n > 6 {
+		return time.Minute
+	}
+	return min(time.Second<<(n-1), time.Minute)
 }
 
 // Status returns a snapshot of the session.
@@ -167,7 +209,7 @@ func (m *Manager) Connect(profileID string) error {
 	}
 	m.stopCurrent()
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{cancel: cancel, done: make(chan struct{}), dirty: make(chan struct{}, 1)}
+	r := &run{cancel: cancel, done: make(chan struct{}), dirty: make(chan struct{}, 1), net: make(chan struct{}, 1)}
 	m.mu.Lock()
 	m.cur = r
 	m.st = Status{State: m.st.State, ProfileID: profileID}
@@ -200,6 +242,17 @@ func (m *Manager) Disconnect() error {
 	return nil
 }
 
+// CancelReconnect stops a reconnecting session (session.cancelReconnect); it ends Disconnected
+// with the kill switch filters removed. Any other state is left alone.
+func (m *Manager) CancelReconnect() error {
+	m.ops.Lock()
+	defer m.ops.Unlock()
+	if m.Status().State == Reconnecting {
+		m.stopCurrent()
+	}
+	return nil
+}
+
 func (m *Manager) stopCurrent() {
 	m.mu.Lock()
 	r := m.cur
@@ -221,8 +274,12 @@ func (m *Manager) transition(t Trigger, e *ErrorInfo) {
 	if e != nil {
 		m.st.LastError = e
 	}
-	if next == Connected {
+	switch next {
+	case Connected:
 		m.st.StartedAt = time.Now().UTC()
+		m.st.Attempt = 0
+	case Reconnecting:
+		m.st.Attempt = 1
 	}
 	ev := StateEvent{State: next, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
 	m.mu.Unlock()
@@ -234,12 +291,6 @@ func (m *Manager) transition(t Trigger, e *ErrorInfo) {
 	m.d.Publish("session.state", ev)
 }
 
-// fail reports a failed connect: Failed is published with the error, then Disconnected.
-func (m *Manager) fail(e *ErrorInfo) {
-	m.transition(Fail, e)
-	m.transition(ErrorPublished, nil)
-}
-
 func errInfo(err error, fallback string) *ErrorInfo {
 	var ee *engine.Error
 	if errors.As(err, &ee) {
@@ -248,16 +299,59 @@ func errInfo(err error, fallback string) *ErrorInfo {
 	return &ErrorInfo{Code: fallback, Message: err.Error()}
 }
 
+// stack is a list of undo steps, run newest first.
+type stack []func()
+
+func (s *stack) push(f func()) { *s = append(*s, f) }
+
+func (s *stack) run() {
+	for i := len(*s) - 1; i >= 0; i-- {
+		(*s)[i]()
+	}
+	*s = nil
+}
+
+// plane is the running sing-box data plane and the config it was started with.
+type plane struct {
+	cfg    []byte
+	exited <-chan struct{}
+	undo   stack
+}
+
+func (p *plane) dead() bool {
+	select {
+	case <-p.exited:
+		return true
+	default:
+		return false
+	}
+}
+
 func (m *Manager) run(ctx context.Context, r *run, profileID string) {
-	var undo []func()
-	teardown := func() {
-		for i := len(undo) - 1; i >= 0; i-- {
-			undo[i]()
+	var exit stack // engine and exit route
+	var pl *plane
+	stopPlane := func() {
+		if pl != nil {
+			pl.undo.run()
+			pl = nil
 		}
-		undo = nil
+	}
+	// teardown stops the data plane (unless kept), then the exit.
+	teardown := func(keepPlane bool) {
+		if !keepPlane {
+			stopPlane()
+		}
+		exit.run()
+	}
+	// end tears the session down, kill switch filters last so nothing leaks meanwhile, then reports.
+	end := func(t Trigger, e *ErrorInfo) {
+		teardown(false)
+		if err := m.d.Filters.RemoveAll(); err != nil {
+			m.d.Log.Error("removing kill switch filters failed", "err", err)
+		}
+		m.transition(t, e)
 	}
 	defer func() {
-		teardown()
 		m.mu.Lock()
 		if m.cur == r {
 			m.cur = nil
@@ -266,43 +360,89 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		close(r.done)
 	}()
 
+	// With the kill switch on, sing-box keeps running while reconnecting: bypassed traffic still
+	// works and tunneled traffic fails at the missing exit (User Story 5, scenario 1). With it off,
+	// everything stops and direct routing is restored (data-model.md).
+	keep := false
 	for {
-		lv, err := m.connect(ctx, profileID, &undo)
+		lv, err := m.connect(ctx, profileID, &exit, &pl)
 		if err != nil {
-			teardown()
 			switch {
-			case ctx.Err() != nil: // the user disconnected or connected elsewhere
-				m.transition(Disconnect, nil)
-			case m.Status().State == Reconnecting: // reconnect for a policy change failed
-				m.transition(Cancel, err)
-			default:
-				m.fail(err)
+			case ctx.Err() != nil: // the user disconnected, cancelled, or connected elsewhere
+				end(Disconnect, nil)
+				return
+			case m.Status().State != Reconnecting:
+				end(Fail, err)
+				m.transition(ErrorPublished, nil)
+				return
+			case err.Code == string(engine.AuthFailed): // retrying cannot help (FR-023)
+				end(AuthRejected, err)
+				m.transition(ErrorPublished, nil)
+				return
+			case err.Code == CodeVerifyFailed: // a kept data plane may be the cause: start it fresh
+				stopPlane()
 			}
-			return
+			teardown(keep) // the kill switch filters stay between attempts (FR-023)
+			if !m.retry(ctx, r, err) {
+				end(Disconnect, nil)
+				return
+			}
+			continue
 		}
 		m.transition(Ready, nil)
 		m.warnEmptyWhitelist(lv.pol, lv.list)
-		if !m.serve(ctx, r, lv, teardown) {
+		e, ok := m.serve(ctx, r, lv)
+		if !ok {
+			end(Disconnect, nil)
 			return
 		}
-		teardown()
-		m.transition(Drop, nil) // Reconnecting while the changed policy is applied
+		keep = lv.key.killSwitch
+		teardown(keep)
+		m.transition(Drop, e)
 	}
 }
 
-// serve runs a connected session until it ends; it returns true when a policy change needs a
-// reconnect.
-func (m *Manager) serve(ctx context.Context, r *run, lv *live, teardown func()) bool {
+// retry waits before the next reconnect attempt and publishes it; a network change cuts the
+// wait short. It returns false when the session was stopped meanwhile.
+func (m *Manager) retry(ctx context.Context, r *run, e *ErrorInfo) bool {
+	m.mu.Lock()
+	n := m.st.Attempt
+	m.mu.Unlock()
+	t := time.NewTimer(m.d.Pause(n))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-r.net:
+	}
+	m.mu.Lock()
+	m.st.Attempt++
+	m.st.LastError = e
+	ev := StateEvent{State: Reconnecting, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
+	m.mu.Unlock()
+	m.d.Log.Warn("session", "state", Reconnecting, "attempt", ev.Attempt, "code", e.Code, "message", e.Message)
+	m.d.Publish("session.state", ev)
+	return true
+}
+
+// serve runs a connected session until it ends. ok is false when the session was stopped;
+// otherwise it needs a reconnect, with e saying why (nil for a policy change).
+func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok bool) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	refresh := time.NewTicker(m.d.RefreshEvery)
 	defer refresh.Stop()
+	lost := func(msg string) *ErrorInfo {
+		return &ErrorInfo{Code: string(engine.ServerUnreachable), Message: "connection lost: " + msg}
+	}
+	if lv.stale {
+		m.refresh(ctx, lv)
+	}
 	for {
 		select {
 		case <-ctx.Done():
-			teardown()
-			m.transition(Disconnect, nil)
-			return false
+			return nil, false
 		case ev := <-lv.eng.Adapter.Events():
 			switch {
 			case ev.Kind == engine.Traffic:
@@ -310,27 +450,32 @@ func (m *Manager) serve(ctx context.Context, r *run, lv *live, teardown func()) 
 				m.st.BytesUp, m.st.BytesDown = ev.BytesUp, ev.BytesDown
 				m.mu.Unlock()
 			case ev.Kind == engine.StateChanged && !ev.Up:
-				m.lost(teardown, "connection lost: "+ev.Reason)
-				return false
+				return lost(ev.Reason), true
 			}
 		case <-lv.exited:
-			m.lost(teardown, "connection lost: data plane stopped")
-			return false
+			return lost("data plane stopped"), true
+		case <-r.net:
+			return lost("network changed"), true
 		case <-tick.C:
 			s := m.Status()
 			m.d.Publish("session.traffic", TrafficEvent{BytesUp: s.BytesUp, BytesDown: s.BytesDown})
 		case <-r.dirty:
 			if m.applyEdit(ctx, lv) {
-				return true
+				return nil, true
 			}
 		case <-refresh.C:
-			// Domain answers expire (FR-013a); unchanged answers rewrite nothing.
-			if m.d.Resolver != nil && lv.pol.Mode != rules.Off && m.resolve(ctx, lv.list) {
-				plan := policy.BuildPlan(lv.pol, lv.list, m.d.Resolver.Snapshot())
-				if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
-					m.warn(CodePolicyApplyFailed, "updating resolved domain addresses failed: "+err.Error())
-				}
-			}
+			m.refresh(ctx, lv)
+		}
+	}
+}
+
+// refresh re-resolves the domain rules; domain answers expire (FR-013a) and unchanged answers
+// rewrite nothing.
+func (m *Manager) refresh(ctx context.Context, lv *live) {
+	if m.d.Resolver != nil && lv.pol.Mode != rules.Off && m.resolve(ctx, lv.list) {
+		plan := policy.BuildPlan(lv.pol, lv.list, m.d.Resolver.Snapshot())
+		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+			m.warn(CodePolicyApplyFailed, "updating resolved domain addresses failed: "+err.Error())
 		}
 	}
 }
@@ -416,18 +561,10 @@ func (m *Manager) plan(ctx context.Context, pol policy.Policy, list []rules.Rule
 	return policy.BuildPlan(pol, list, res)
 }
 
-// lost handles an unexpected drop.
-// shortcut: no reconnect yet (US1); the drop goes Reconnecting -> Disconnected with lastError.
-// US5 (T097) replaces the immediate cancel with the reconnect loop.
-func (m *Manager) lost(teardown func(), msg string) {
-	teardown()
-	m.transition(Drop, nil)
-	m.transition(Cancel, &ErrorInfo{Code: string(engine.ServerUnreachable), Message: msg})
-}
-
 // connect brings up exit, route, data plane, filters, then verifies. Every step pushes its
-// undo, so a failure at any point leaves nothing behind.
-func (m *Manager) connect(parent context.Context, profileID string, undo *[]func()) (*live, *ErrorInfo) {
+// undo, so a failure at any point leaves nothing behind. A running data plane (*pl) is kept when
+// the new config is the same; otherwise it is replaced.
+func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane) (*live, *ErrorInfo) {
 	ctx, cancel := context.WithTimeout(parent, m.d.ConnectTimeout)
 	defer cancel()
 	fail := func(err error, code string) (*live, *ErrorInfo) {
@@ -452,8 +589,15 @@ func (m *Manager) connect(parent context.Context, profileID string, undo *[]func
 	if err != nil {
 		return fail(err, CodePolicyApplyFailed)
 	}
-	// Before the exit starts, the system resolver still is the local network's (FR-014).
-	plan := m.plan(ctx, pol, list)
+	// Before the exit starts, the system resolver still is the local network's (FR-014). While
+	// reconnecting the kill switch may block it: use the last answers and resolve once connected.
+	stale := m.Status().State == Reconnecting
+	var plan policy.Plan
+	if stale && m.d.Resolver != nil {
+		plan = policy.BuildPlan(pol, list, m.d.Resolver.Snapshot())
+	} else {
+		plan = m.plan(ctx, pol, list)
+	}
 	var localDNS []netip.Addr
 	if m.d.LocalDNS != nil {
 		localDNS = m.d.LocalDNS()
@@ -465,7 +609,7 @@ func (m *Manager) connect(parent context.Context, profileID string, undo *[]func
 	if _, err := eng.Adapter.Prepare(ctx, p, secrets); err != nil {
 		return fail(err, string(engine.EngineStartFailed))
 	}
-	*undo = append(*undo, func() { _ = eng.Adapter.Stop(context.Background()) })
+	exit.push(func() { _ = eng.Adapter.Stop(context.Background()) })
 	x, err := eng.Adapter.Start(ctx)
 	if err != nil {
 		return fail(err, string(engine.EngineStartFailed))
@@ -474,36 +618,60 @@ func (m *Manager) connect(parent context.Context, profileID string, undo *[]func
 	if err := m.d.Routes.AddExitRoute(x.Interface, x.HasIPv6); err != nil {
 		return fail(err, CodePolicyApplyFailed)
 	}
-	*undo = append(*undo, func() { _ = m.d.Routes.RemoveExitRoute(x.Interface) })
+	exit.push(func() { _ = m.d.Routes.RemoveExitRoute(x.Interface) })
+	// Without a kill switch nothing blocks the service's own probe: check the exit before the
+	// data plane sends traffic into it. With the kill switch on, filters would block the probe and
+	// traffic is blocked meanwhile anyway.
+	if !p.KillSwitch && m.d.VerifyExit != nil {
+		if err := m.d.VerifyExit(ctx, x); err != nil {
+			return fail(err, CodeVerifyFailed)
+		}
+	}
 
 	cfg, err := singbox.Compile(singbox.Input{Exit: x, Plan: plan, LocalDNS: localDNS, RuleDir: m.d.RuleDir})
 	if err != nil {
 		return fail(err, CodePolicyApplyFailed)
 	}
-	*undo = append(*undo, func() { singbox.RemoveRuleSets(m.d.RuleDir) })
-	if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
-		return fail(err, CodePolicyApplyFailed)
+	if cur := *pl; cur != nil && bytes.Equal(cur.cfg, cfg) && !cur.dead() {
+		// Kept: rule edits made meanwhile reach it through the rule-set files.
+		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+			return fail(err, CodePolicyApplyFailed)
+		}
+	} else {
+		if cur != nil {
+			cur.undo.run()
+		}
+		np := &plane{cfg: cfg}
+		*pl = np
+		np.undo.push(func() { singbox.RemoveRuleSets(m.d.RuleDir) })
+		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+			return fail(err, CodePolicyApplyFailed)
+		}
+		exited, err := m.d.DataPlane.Start(ctx, cfg)
+		if err != nil {
+			return fail(err, string(engine.EngineStartFailed))
+		}
+		np.exited = exited
+		np.undo.push(m.d.DataPlane.Stop)
 	}
-	exited, err := m.d.DataPlane.Start(ctx, cfg)
-	if err != nil {
-		return fail(err, string(engine.EngineStartFailed))
-	}
-	*undo = append(*undo, m.d.DataPlane.Stop)
 
+	// The filters are not undone here: they stay between reconnect attempts and the session's
+	// end removes them (FR-023).
 	if p.KillSwitch {
 		fs, err := wfp.Plan(wfp.Input{SidecarApps: []string{m.d.DataPlaneBin, eng.Sidecar}, TunInterface: singbox.TunName,
 			AllowLocalNetwork: pol.AllowLocalNetwork, ExitHasIPv6: x.HasIPv6})
 		if err == nil {
 			err = m.d.Filters.Apply(fs)
 		}
-		*undo = append(*undo, func() { _ = m.d.Filters.RemoveAll() })
 		if err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
+	} else if err := m.d.Filters.RemoveAll(); err != nil { // switched off by a policy change
+		return fail(err, CodePolicyApplyFailed)
 	}
 
 	if err := m.d.Verify(ctx, x); err != nil {
 		return fail(err, CodeVerifyFailed)
 	}
-	return &live{eng: eng, exited: exited, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol}, nil
+	return &live{eng: eng, exited: (*pl).exited, stale: stale, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol}, nil
 }

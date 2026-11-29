@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/engine/awg"
@@ -39,18 +43,52 @@ func findEngines() engines {
 // forProfile is the only place outside the adapter packages that maps a protocol to its engine
 // (Constitution II).
 func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engine, error) {
+	servers := &serverLookup{last: map[string][]netip.Addr{}}
 	return func(p profile.Profile) (session.Engine, error) {
 		if e.lockErr != nil {
 			return session.Engine{}, fmt.Errorf("engines.lock: %w", e.lockErr)
 		}
 		switch p.Protocol {
 		case profile.OpenVPN:
-			return session.Engine{Adapter: openvpn.New(e.openVPN, workDir, e.lock), Sidecar: e.openVPN}, nil
+			a := openvpn.New(e.openVPN, workDir, e.lock)
+			a.Resolve = servers.lookup
+			return session.Engine{Adapter: a, Sidecar: e.openVPN}, nil
 		case profile.AmneziaWG:
-			return session.Engine{Adapter: awg.New(e.amnezia, workDir, e.lock), Sidecar: e.amnezia}, nil
+			a := awg.New(e.amnezia, workDir, e.lock)
+			a.Resolve = servers.lookup
+			return session.Engine{Adapter: a, Sidecar: e.amnezia}, nil
 		}
 		return session.Engine{}, fmt.Errorf("protocol %q is not supported in this version", p.Protocol)
 	}
+}
+
+// serverLookup resolves VPN server names. While reconnecting, the kill switch blocks the system
+// resolver (it is not a sidecar), so the last good answer is used when a fresh lookup fails.
+type serverLookup struct {
+	mu   sync.Mutex
+	last map[string][]netip.Addr
+}
+
+func (s *serverLookup) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	s.mu.Lock()
+	cached := s.last[host]
+	s.mu.Unlock()
+	if cached != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+	}
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil {
+		if cached != nil {
+			return cached, nil
+		}
+		return nil, err
+	}
+	s.mu.Lock()
+	s.last[host] = ips
+	s.mu.Unlock()
+	return ips, nil
 }
 
 // staleExits removes what a crashed session can leave: running engine processes, the AmneziaWG

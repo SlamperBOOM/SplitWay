@@ -206,20 +206,21 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 ### Tests for User Story 5 (write first, must fail)
 
 - [X] T090 [P] [US5] Write pure WFP planner tests in `internal/platform/windows/wfp/plan_test.go`: on the physical interface permit only sidecar executables (application ID), loopback, DHCP, local network when `allowLocalNetwork`; block everything else; block IPv6 for non-sidecar processes when `Exit.HasIPv6` is false (FR-015, FR-016)
-- [ ] T091 [P] [US5] Write session tests in `internal/session/reconnect_test.go`: unexpected drop enters `Reconnecting` with growing pauses, kill switch on keeps filters during attempts and off removes them (FR-023), `session.cancelReconnect` ends in `Disconnected`, network change triggers reconnect, pauses grow from 1 s and never exceed 60 s, a rejected-credentials error ends in `Failed` without further retries (FR-023)
-- [ ] T092 [P] [US5] Write recovery tests in `internal/session/recovery_test.go`: crash with filters installed, restart removes them and restores network state (FR-018, SC-006)
-- [ ] T093 [P] [US5] Write test that `Connected` is never reported when filter installation or the probe fails (FR-017) in `internal/session/manager_test.go`
+- [X] T091 [P] [US5] Write session tests in `internal/session/reconnect_test.go`: unexpected drop enters `Reconnecting` with growing pauses, kill switch on keeps filters during attempts and off removes them (FR-023), `session.cancelReconnect` ends in `Disconnected`, network change triggers reconnect, pauses grow from 1 s and never exceed 60 s, a rejected-credentials error ends in `Failed` without further retries (FR-023)
+- [X] T092 [P] [US5] Write recovery tests in `internal/session/recovery_test.go`: crash with filters installed, restart removes them and restores network state (FR-018, SC-006)
+- [X] T093 [P] [US5] Write test that `Connected` is never reported when filter installation or the probe fails (FR-017) in `internal/session/manager_test.go`
 
 ### Implementation for User Story 5
 
 - [X] T094 [US5] Implement the pure WFP planner in `internal/platform/windows/wfp/plan.go`
-- [ ] T095 [US5] Implement filter apply and remove through a Go WFP binding in `internal/platform/windows/wfp/apply.go` with its own provider and sublayer so cleanup removes only this app's filters
-- [ ] T096 [US5] Implement the network-change and power-event watcher in `internal/platform/windows/netwatch.go` (adapter switch, sleep and wake)
-- [ ] T097 [US5] Implement reconnect in `internal/session/reconnect.go` (pauses grow from 1 s, capped at 60 s; `AUTH_FAILED` during reconnect enters `Failed` and stops) and cancel; wire kill-switch on/off behavior per profile (default on) and the `session.cancelReconnect` handler
-- [ ] T098 [US5] Complete `vpnsvc --repair` in `cmd/vpnsvc/main.go` using recovery from T028 and the real WFP/adapter managers
-- [ ] T099 [US5] GUI: Reconnecting state, cancel button, per-profile kill-switch toggle, local-network toggle, and warnings in `frontend/src/views/Status.tsx` and `frontend/src/views/Settings.tsx`
-- [ ] T100 [US5] Leak harness cases in `tests/leak/failsafe_test.go` (V10 kill switch on, V11 off, V12 reconnect, V13 crash recovery, V9 IPv6) with packet capture on the physical interface
-- [ ] T101 [US5] Run quickstart V8-V13 on a VM; fix defects; record results
+- [X] T095 [US5] Implement filter apply and remove through a Go WFP binding in `internal/platform/windows/wfp/apply.go` with its own provider and sublayer so cleanup removes only this app's filters
+- [X] T096 [US5] Implement the network-change and power-event watcher in `internal/platform/windows/netwatch.go` (adapter switch, sleep and wake)
+- [X] T097 [US5] Implement reconnect in `internal/session/reconnect.go` (pauses grow from 1 s, capped at 60 s; `AUTH_FAILED` during reconnect enters `Failed` and stops) and cancel; wire kill-switch on/off behavior per profile (default on) and the `session.cancelReconnect` handler
+- [X] T098 [US5] Complete `vpnsvc --repair` in `cmd/vpnsvc/main.go` using recovery from T028 and the real WFP/adapter managers
+- [X] T099 [US5] GUI: Reconnecting state, cancel button, per-profile kill-switch toggle, local-network toggle, and warnings in `frontend/src/views/Status.tsx` and `frontend/src/views/Settings.tsx`
+- [X] T100 [US5] Leak harness cases in `tests/leak/failsafe_test.go` (V10 kill switch on, V11 off, V12 reconnect, V13 crash recovery, V9 IPv6) with packet capture on the physical interface
+  - 2026-11-29: written as the VM script `tests/lab/run-us5.ps1` (same pipe-client pattern as run-us1..3) instead of a Go test; the leak check is a request bound to the physical NIC plus "never the own address" for tunneled targets, not a packet capture. V9 IPv6 is covered by run-us2/us3. Run 4 on 2026-11-29 passed with 0 failures (research.md R14).
+- [X] T101 [US5] Run quickstart V8-V13 on a VM; fix defects; record results
 
 **Checkpoint**: failure modes are safe; all five stories pass.
 

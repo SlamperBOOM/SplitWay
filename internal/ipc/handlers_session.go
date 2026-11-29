@@ -12,6 +12,7 @@ import (
 type SessionService interface {
 	Connect(profileID string) error
 	Disconnect() error
+	CancelReconnect() error
 	Status() session.Status
 }
 
@@ -28,7 +29,8 @@ func (p *ConnectParams) Validate() error {
 	return nil
 }
 
-// RegisterSession adds session.connect, session.disconnect, and session.status. Progress and
+// RegisterSession adds session.connect, session.disconnect, session.cancelReconnect, and
+// session.status. Progress and
 // traffic arrive as session.state and session.traffic events published by the manager.
 func RegisterSession(r *Router, svc SessionService) {
 	Register(r, "session.connect", func(_ context.Context, p ConnectParams) (Empty, error) {
@@ -40,6 +42,9 @@ func RegisterSession(r *Router, svc SessionService) {
 	})
 	Register(r, "session.disconnect", func(context.Context, Empty) (Empty, error) {
 		return Empty{}, svc.Disconnect()
+	})
+	Register(r, "session.cancelReconnect", func(context.Context, Empty) (Empty, error) {
+		return Empty{}, svc.CancelReconnect()
 	})
 	Register(r, "session.status", func(context.Context, Empty) (session.Status, error) {
 		return svc.Status(), nil

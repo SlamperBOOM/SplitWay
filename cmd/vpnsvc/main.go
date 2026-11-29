@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 
 	"customvpnclient/internal/engine/awg"
@@ -105,6 +106,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer logFile.Close()
+	// A service has no stderr: without this a panic in any goroutine leaves no trace (lab us5).
+	if f, err := os.OpenFile(filepath.Join(dataDir, "logs", "crash.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // fixed path under the service data dir
+		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		_ = f.Close() // SetCrashOutput keeps its own duplicate
+	}
 	log := logging.New(logFile, "info")
 	slog.SetDefault(log)
 	log.Info("service starting", "version", version)
@@ -114,9 +120,9 @@ func run(ctx context.Context) error {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return err
 	}
-	// shortcut: a dynamic WFP session drops the kill-switch filters if the service dies; sing-box
-	// keeps the TUN up meanwhile. Persistent filters plus recovery are T095.
-	filters, err := wfp.Open(true)
+	// Non-dynamic: kill switch filters outlive a crash (no leak); recovery below removes them on
+	// the restart the service manager performs (FR-018).
+	filters, err := wfp.Open(false)
 	if err != nil {
 		return fmt.Errorf("WFP: %w", err)
 	}
@@ -144,21 +150,32 @@ func run(ctx context.Context) error {
 		log.Error("engines.lock unavailable; connecting will fail", "err", eng.lockErr)
 	}
 	server := ipc.NewServer(router)
+	probe := session.Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}
+	ours := []string{singbox.TunName, awg.TunnelName, openvpn.DCOAdapter}
+	var netw windows.NetWatcher
+	if w, err := windows.WatchNetwork(ours...); err != nil {
+		log.Error("network watcher unavailable; network changes will not reconnect", "err", err)
+	} else {
+		defer w.Close() //nolint:errcheck
+		netw = w
+	}
 	mgr := session.NewManager(session.Deps{
 		Profiles:     profiles.Get,
 		Secrets:      secrets.Get,
 		Policies:     policies.Get,
 		Lists:        policies.GetList,
 		Resolver:     &policy.Resolver{Lookup: systemLookup},
-		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(singbox.TunName, awg.TunnelName, openvpn.DCOAdapter) },
+		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
 		RuleDir:      workDir,
 		Engine:       eng.forProfile(workDir),
 		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
 		DataPlaneBin: eng.singBox,
 		Filters:      filters,
 		Routes:       windows.NewExitRoutes(),
-		Verify:       session.Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}.Check,
+		Verify:       probe.Check,
+		VerifyExit:   probe.Exit,
 		Publish:      server.Publish,
+		Net:          netw,
 		Log:          log,
 	})
 	defer mgr.Disconnect() //nolint:errcheck

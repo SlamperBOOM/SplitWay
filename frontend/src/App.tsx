@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, message, on, type Link, type Profile, type Status as SessionStatus } from "./api";
+import { api, message, on, type ErrorInfo, type Link, type Profile, type Status as SessionStatus } from "./api";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
 import { Status } from "./views/Status";
@@ -29,9 +29,10 @@ export function App() {
     void api.link().then(setLink);
     const offs = [
       on<Link>("service.link", setLink),
-      on<SessionStatus & { error?: { message: string } }>("session.state", (e) => {
-        setStatus((s) => ({ ...s, state: e.state, profileId: e.profileId, attempt: e.attempt }));
-        if (e.error) setError(e.error.message);
+      on<SessionStatus & { error?: ErrorInfo }>("session.state", (e) => {
+        setStatus((s) => ({ ...s, state: e.state, profileId: e.profileId, attempt: e.attempt, lastError: e.error ?? s.lastError }));
+        // Reconnect attempt errors are shown in the Reconnecting banner, not as a failure.
+        if (e.error && e.state !== "Reconnecting") setError(e.error.message);
         if (e.state === "Connected") setError(undefined);
       }),
       on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => setStatus((s) => ({ ...s, ...t }))),

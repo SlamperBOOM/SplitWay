@@ -24,7 +24,9 @@ type Manager struct {
 var _ windows.FilterManager = (*Manager)(nil)
 
 // Open starts a WFP session. With dynamic, every object it adds disappears when the session
-// closes or this process dies (used by spikes and as a crash-safe mode).
+// closes or this process dies (spikes). The service opens a non-dynamic session: its filters
+// outlive a crash so nothing leaks until recovery at the next start removes them (FR-018). They
+// are not flagged persistent, so a reboot clears them too.
 func Open(dynamic bool) (*Manager, error) {
 	s, err := wf.New(&wf.Options{Name: "CustomVPNClient", Description: "Kill switch", Dynamic: dynamic})
 	if err != nil {
@@ -70,11 +72,12 @@ func hasProvider(ps []*wf.Provider) bool {
 	return false
 }
 
-// Apply replaces this app's filters with fs.
-// shortcut: remove-then-add is not one transaction, so there is a brief gap with no filters;
-// wrap in a WFP transaction before the kill switch ships (T095 hardening).
+// Apply replaces this app's filters with fs. The new filters are added before the old ones are
+// deleted, so there is never a moment without a kill switch; during the overlap both sets
+// block everything not permitted (github.com/tailscale/wf exposes no transactions).
 func (m *Manager) Apply(fs []windows.Filter) error {
-	if err := m.RemoveAll(); err != nil {
+	old, err := m.ours()
+	if err != nil {
 		return err
 	}
 	for _, f := range fs {
@@ -102,7 +105,32 @@ func (m *Manager) Apply(fs []windows.Filter) error {
 			}
 		}
 	}
-	return nil
+	return m.delete(old)
+}
+
+// ours returns the IDs of this app's rules.
+func (m *Manager) ours() ([]wf.RuleID, error) {
+	rs, err := m.s.Rules()
+	if err != nil {
+		return nil, err
+	}
+	var ids []wf.RuleID
+	for _, r := range rs {
+		if r.Provider == providerID {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids, nil
+}
+
+func (m *Manager) delete(ids []wf.RuleID) error {
+	var errs []error
+	for _, id := range ids {
+		if err := m.s.DeleteRule(id); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func conditions(f windows.Filter) ([]*wf.Match, error) {
@@ -141,33 +169,17 @@ func conditions(f windows.Filter) ([]*wf.Match, error) {
 
 // RemoveAll deletes every rule of this app's provider.
 func (m *Manager) RemoveAll() error {
-	rs, err := m.s.Rules()
+	ids, err := m.ours()
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, r := range rs {
-		if r.Provider == providerID {
-			if err := m.s.DeleteRule(r.ID); err != nil {
-				errs = append(errs, err)
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return m.delete(ids)
 }
 
 // Installed reports whether any rule of this app's provider exists.
 func (m *Manager) Installed() (bool, error) {
-	rs, err := m.s.Rules()
-	if err != nil {
-		return false, err
-	}
-	for _, r := range rs {
-		if r.Provider == providerID {
-			return true, nil
-		}
-	}
-	return false, nil
+	ids, err := m.ours()
+	return len(ids) > 0, err
 }
 
 // Close ends the session (a dynamic session removes its objects).

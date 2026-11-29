@@ -158,6 +158,7 @@ func TestIPCProfileBadRequests(t *testing.T) {
 type stubSession struct {
 	connected string
 	disc      int
+	cancels   int
 }
 
 func (s *stubSession) Connect(id string) error {
@@ -167,7 +168,8 @@ func (s *stubSession) Connect(id string) error {
 	s.connected = id
 	return nil
 }
-func (s *stubSession) Disconnect() error { s.disc++; return nil }
+func (s *stubSession) Disconnect() error      { s.disc++; return nil }
+func (s *stubSession) CancelReconnect() error { s.cancels++; return nil }
 func (s *stubSession) Status() session.Status {
 	return session.Status{State: session.Connected, ProfileID: s.connected, BytesDown: 42}
 }
@@ -204,6 +206,10 @@ func TestIPCSessionMethodsAndEvents(t *testing.T) {
 	if err := c.Call(ctx, "session.disconnect", nil, nil); err != nil || stub.disc != 1 {
 		t.Fatalf("disconnect: %v", err)
 	}
+	if err := c.Call(ctx, "session.cancelReconnect", nil, nil); err != nil || stub.cancels != 1 {
+		t.Fatalf("cancelReconnect: %v", err)
+	}
+	wantCode(t, c.Call(ctx, "session.cancelReconnect", map[string]any{"now": true}, nil), ipc.CodeBadRequest)
 
 	// Events published by the manager reach every client, in order.
 	srv.Publish("session.state", session.StateEvent{State: session.Connecting, ProfileID: "known"})

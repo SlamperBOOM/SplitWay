@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, formatBytes, message, type Profile, type Status as SessionStatus } from "../api";
+import { api, formatBytes, message, on, type ErrorInfo, type Profile, type Status as SessionStatus } from "../api";
 
 const labels: Record<SessionStatus["state"], string> = {
   Disconnected: "Disconnected",
@@ -23,13 +23,18 @@ export function Status({ status, profiles, error, onDismissError }: Props) {
   const active = status.state !== "Disconnected" && status.state !== "Failed";
   const shown = actionError ?? error;
 
+  const [warning, setWarning] = useState<string>();
+
   useEffect(() => setBusy(false), [status.state]);
+  useEffect(() => on<ErrorInfo>("warning", (w) => setWarning(w.message)), []);
+
+  const reconnecting = status.state === "Reconnecting";
 
   const disconnect = async () => {
     setBusy(true);
     setActionError(undefined);
     try {
-      await api.disconnect();
+      await (reconnecting ? api.cancelReconnect() : api.disconnect());
     } catch (e) {
       setActionError(message(e));
       setBusy(false);
@@ -46,10 +51,21 @@ export function Status({ status, profiles, error, onDismissError }: Props) {
         </div>
         {active && (
           <button className="secondary" onClick={disconnect} disabled={busy}>
-            Disconnect
+            {reconnecting ? "Stop reconnecting" : "Disconnect"}
           </button>
         )}
       </div>
+      {reconnecting && (
+        <div className="banner warn" role="status">
+          <span>
+            Attempt {status.attempt}
+            {status.lastError ? `: ${status.lastError.message}` : ""}.{" "}
+            {profile?.killSwitch
+              ? "Kill switch is on: internet access stays blocked until the VPN is back."
+              : "Kill switch is off: traffic goes around the VPN until it is back."}
+          </span>
+        </div>
+      )}
       {status.state === "Connected" && (
         <dl className="traffic">
           <div>
@@ -61,6 +77,14 @@ export function Status({ status, profiles, error, onDismissError }: Props) {
             <dd>{formatBytes(status.bytesUp)}</dd>
           </div>
         </dl>
+      )}
+      {warning && (
+        <div className="banner warn" role="status">
+          <span>{warning}</span>
+          <button className="link" onClick={() => setWarning(undefined)}>
+            Dismiss
+          </button>
+        </div>
       )}
       {shown && (
         <div className="banner error" role="alert">

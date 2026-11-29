@@ -75,6 +75,7 @@ export const api = {
   deleteProfile: (id: string) => call<void>("DeleteProfile", id),
   connect: (id: string) => call<void>("Connect", id),
   disconnect: () => call<void>("Disconnect"),
+  cancelReconnect: () => call<void>("CancelReconnect"),
   status: () => call<Status>("Status"),
   startService: () => call<void>("StartService"),
   getPolicy: (id: string) => call<Policy>("GetPolicy", id),
