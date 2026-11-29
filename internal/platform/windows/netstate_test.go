@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExitRoutesCommands(t *testing.T) {
@@ -50,5 +51,23 @@ func TestExitRoutesErrors(t *testing.T) {
 	failing := ExitRoutes{Run: func(...string) error { return errors.New("boom") }, Index: func(string) (int, error) { return 3, nil }}
 	if err := failing.AddExitRoute("x", false); err == nil {
 		t.Error("netsh failure hidden")
+	}
+}
+
+// An adapter that reaches the IP stack a moment after the exit reports it gets its route.
+func TestExitRoutesWaitForAdapter(t *testing.T) {
+	calls := 0
+	late := ExitRoutes{
+		Run: func(...string) error { return nil },
+		Index: func(string) (int, error) {
+			if calls++; calls < 3 {
+				return 0, errors.New("no such network interface")
+			}
+			return 9, nil
+		},
+		Wait: 5 * time.Second,
+	}
+	if err := late.AddExitRoute("cvpn-awg", false); err != nil || calls != 3 {
+		t.Fatalf("err %v after %d lookups", err, calls)
 	}
 }

@@ -28,3 +28,6 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Installer build output
+installer/out/

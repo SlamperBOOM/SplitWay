@@ -1,0 +1,56 @@
+<!--
+  CustomVPNClient MSI (WiX 5). Built by installer/build.ps1, which verifies every engine file
+  against engines/engines.lock first. Installs the service and GUI into Program Files, the
+  pinned sing-box with its lock file, registers the service through `vpnsvc install` (one source
+  for its recovery settings), starts it, and adds a Start menu shortcut. OpenVPN and AmneziaWG
+  come from their own pinned MSIs, chained before this one by Bundle.wxs.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
+           UpgradeCode="6F0C2B1E-8D3A-4C57-9A41-2E7B5D9C1F38" Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer CustomVPNClient is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="CustomVPNClient">
+        <Directory Id="EnginesDir" Name="engines">
+          <Directory Id="SingBoxDir" Name="sing-box" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="App" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="vpnsvc.exe" Source="$(var.BinDir)\vpnsvc.exe" KeyPath="yes" />
+        <!-- Started after InstallService has registered it; stopped before its files go. -->
+        <ServiceControl Id="StartStopService" Name="CustomVPNClient" Start="install" Stop="uninstall" Wait="yes" />
+      </Component>
+      <Component>
+        <File Id="vpnui.exe" Source="$(var.BinDir)\vpnui.exe" KeyPath="yes">
+          <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="CustomVPNClient" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+        </File>
+      </Component>
+      <Component Directory="EnginesDir">
+        <File Source="$(var.EnginesDir)\engines.lock" KeyPath="yes" />
+      </Component>
+      <Component Directory="SingBoxDir">
+        <File Source="$(var.EnginesDir)\bin\sing-box\sing-box.exe" KeyPath="yes" />
+      </Component>
+      <Component Directory="SingBoxDir">
+        <File Source="$(var.EnginesDir)\bin\sing-box\libcronet.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="App" />
+    </Feature>
+
+    <CustomAction Id="InstallService" FileRef="vpnsvc.exe" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
+    <!-- Also removes the "start with Windows" logon entry the service may have written. -->
+    <CustomAction Id="UninstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="InstallService" After="InstallFiles" Condition="NOT Installed" />
+      <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

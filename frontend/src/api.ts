@@ -73,6 +73,11 @@ export interface Explanation {
   sharedIPWarning?: string;
 }
 
+export interface Settings {
+  startWithWindows: boolean;
+  connectOnStart: boolean;
+}
+
 export interface Link {
   up: boolean;
   reason?: string;
@@ -107,6 +112,9 @@ export const api = {
   explain: (profileId: string, kind: "domain" | "ip" | "app", value: string) => call<Explanation>("Explain", profileId, kind, value),
   openTextFile: () => call<string>("OpenTextFile"),
   saveTextFile: (content: string, filename: string) => call<boolean>("SaveTextFile", content, filename),
+  getSettings: () => call<Settings>("GetSettings"),
+  setSettings: (change: Partial<Settings>) => call<Settings>("SetSettings", change),
+  exportLogs: () => call<string>("ExportLogs"),
   missingPaths: async (paths: string[]) => (await call<string[] | null>("MissingPaths", paths)) ?? [],
 };
 

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 
 	win "golang.org/x/sys/windows"
 )
@@ -18,6 +19,9 @@ const ExitRouteMetric = 9000
 type ExitRoutes struct {
 	Run   func(args ...string) error // netsh with these arguments
 	Index func(alias string) (int, error)
+	// Wait bounds how long AddExitRoute waits for the adapter to reach the IP stack: an exit can
+	// report its adapter (by LUID) before Index finds it (lab 2026-11-29, AWG after an upgrade).
+	Wait time.Duration
 }
 
 // NewExitRoutes returns the real implementation.
@@ -28,7 +32,7 @@ func NewExitRoutes() ExitRoutes {
 			return 0, err
 		}
 		return i.Index, nil
-	}}
+	}, Wait: 5 * time.Second}
 }
 
 var _ RouteManager = ExitRoutes{}
@@ -37,6 +41,9 @@ var _ RouteManager = ExitRoutes{}
 // addressed by index: aliases such as "OpenVPN Data Channel Offload" contain spaces.
 func (r ExitRoutes) AddExitRoute(alias string, ipv6 bool) error {
 	idx, err := r.Index(alias)
+	for deadline := time.Now().Add(r.Wait); err != nil && time.Now().Before(deadline); idx, err = r.Index(alias) {
+		time.Sleep(100 * time.Millisecond)
+	}
 	if err != nil {
 		return fmt.Errorf("exit route: %w", err)
 	}

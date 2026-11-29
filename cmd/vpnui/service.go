@@ -15,9 +15,11 @@ import (
 	"customvpnclient/internal/profile"
 	"customvpnclient/internal/rules"
 	"customvpnclient/internal/session"
+	"customvpnclient/internal/store"
 )
 
-const clientVersion = "0.1.0-dev"
+// clientVersion is stamped by installer/build.ps1 (-X main.clientVersion).
+var clientVersion = "0.1.0-dev"
 
 // Link describes the GUI's connection to the privileged service.
 type Link struct {
@@ -289,4 +291,22 @@ func (v *VPN) SaveTextFile(content, filename string) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(path, []byte(content), 0o600)
+}
+
+// GetSettings returns the global settings.
+func (v *VPN) GetSettings() (store.Settings, error) {
+	var s store.Settings
+	return s, v.call("settings.get", nil, &s)
+}
+
+// SetSettings changes the fields present in change.
+func (v *VPN) SetSettings(change ipc.SettingsParams) (store.Settings, error) {
+	var s store.Settings
+	return s, v.call("settings.set", change, &s)
+}
+
+// ExportLogs returns the redacted service logs.
+func (v *VPN) ExportLogs() (string, error) {
+	var r ipc.LogsExportResult
+	return r.Content, v.call("logs.export", nil, &r)
 }

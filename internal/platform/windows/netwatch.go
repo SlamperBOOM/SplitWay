@@ -152,3 +152,7 @@ func bestDefault(rs []defaultRoute, exclude []string) string {
 	}
 	return best
 }
+
+// HasDefaultRoute reports whether an adapter other than the excluded ones has an IPv4 default
+// route, that is, whether the network is up.
+func HasDefaultRoute(exclude ...string) bool { return defaultInterface(exclude) != "" }

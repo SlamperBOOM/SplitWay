@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
+	"time"
 
 	"customvpnclient/internal/engine/awg"
 	"customvpnclient/internal/engine/openvpn"
@@ -25,7 +26,8 @@ import (
 	"customvpnclient/internal/store"
 )
 
-const version = "0.1.0-dev"
+// version is stamped by installer/build.ps1 (-X main.version).
+var version = "0.1.0-dev"
 
 const usage = `usage: vpnsvc <command>
   install     register the Windows service (administrator)
@@ -53,6 +55,9 @@ func dispatch(cmd string) error {
 		}
 		return windows.InstallService(exe)
 	case "uninstall":
+		if err := guiAutostart().Set(false); err != nil {
+			fmt.Fprintln(os.Stderr, "vpnsvc: removing the logon entry:", err)
+		}
 		return windows.UninstallService()
 	case "--repair", "repair":
 		if !windows.IsAdmin() {
@@ -180,7 +185,11 @@ func run(ctx context.Context) error {
 		Log:          log,
 	})
 	defer mgr.Disconnect() //nolint:errcheck
-	ipc.RegisterSession(router, mgr)
+	settings := &store.SettingsRepo{Store: st}
+	ipc.RegisterSession(router, rememberLast{Manager: mgr, settings: settings, log: log})
+	ipc.RegisterSettings(router, settings, guiAutostart().Set)
+	logDir := filepath.Join(dataDir, "logs")
+	ipc.RegisterLogs(router, func() (string, error) { return logging.Export(logDir, 3<<20) }) // JSON escaping can double it; the IPC limit is 8 MiB
 	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
 	ipc.RegisterProfile(router, profiles, mgr.PolicyChanged)
 	explainer := &policy.Explainer{
@@ -196,6 +205,25 @@ func run(ctx context.Context) error {
 	}
 	ipc.RegisterExplain(router, explainer.Explain)
 
+	go func() {
+		// At boot the service starts before the network: wait up to a minute for a default route.
+		for i := 0; i < 60 && ctx.Err() == nil && !windows.HasDefaultRoute(ours...); i++ {
+			time.Sleep(time.Second)
+		}
+		if ctx.Err() != nil || mgr.Status().State != session.Disconnected { // the user was faster
+			return
+		}
+		id, err := connectOnStart(settings, mgr.Connect)
+		if err != nil {
+			log.Warn("connect on start failed", "err", err)
+			return
+		}
+		if id != "" {
+			log.Info("connect on start: connecting the last profile")
+			startRetry{status: mgr.Status, connect: mgr.Connect, tries: 3, pause: 15 * time.Second, poll: time.Second, log: log}.run(ctx, id)
+		}
+	}()
+
 	l, err := ipc.Listen(ipc.PipeName)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", ipc.PipeName, err)
@@ -204,6 +232,12 @@ func run(ctx context.Context) error {
 	err = server.Serve(ctx, l)
 	log.Info("service stopped")
 	return err
+}
+
+// guiAutostart is the logon entry for vpnui.exe, which ships next to vpnsvc.exe.
+func guiAutostart() windows.Autostart {
+	exe, _ := os.Executable()
+	return windows.GUIAutostart(filepath.Join(filepath.Dir(exe), "vpnui.exe"))
 }
 
 // systemLookup resolves through the Windows resolver. While connected that query enters the TUN

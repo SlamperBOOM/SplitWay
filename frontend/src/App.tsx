@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, message, on, type ErrorInfo, type Link, type Profile, type Status as SessionStatus } from "./api";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
+import { Settings } from "./views/Settings";
 import { Status } from "./views/Status";
 import "./styles.css";
 
@@ -72,6 +73,7 @@ export function App() {
       <Status status={status} profiles={profiles} error={error} onDismissError={() => setError(undefined)} />
       {link.up && <Profiles profiles={profiles} status={status} onChanged={refresh} />}
       {link.up && profiles.length > 0 && <Policy profiles={profiles} status={status} onProfilesChanged={refresh} />}
+      {link.up && <Settings />}
     </main>
   );
 }
