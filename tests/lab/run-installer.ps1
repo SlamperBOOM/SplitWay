@@ -5,6 +5,9 @@
 #   ... reboot the VM and sign in, then:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\installer\run-installer.ps1 -AfterReboot
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\installer\run-installer.ps1 -Uninstall
+# run-t106.ps1 uses two more modes: -InstallOnly (install checks and one connect, no V14 and no
+# settings) and -Final (after all other runs: connect, V14 over everything they logged, both
+# settings on; the session stays connected for the crash-and-reboot step).
 # Default: removes a lab-script install, runs CustomVPNClientSetup.exe /passive, checks
 # service, recovery actions, files, shortcut; imports the lab profiles if the store has none;
 # connects one; V14 greps the data directory and logs.export for the lab configs' keys and
@@ -15,7 +18,7 @@
 # -Uninstall: the bundle's /uninstall; service, files, shortcut, and logon entry must be gone,
 # the engines stay (Permanent packages).
 # Writes <lab>\results\installer-<time>.txt. Secret values are never written to it.
-param([switch]$AfterReboot, [switch]$Uninstall)
+param([switch]$AfterReboot, [switch]$Uninstall, [switch]$InstallOnly, [switch]$Final)
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
@@ -124,7 +127,7 @@ function V14([string]$exported) {
 }
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
-Log "installer run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version), mode $(if ($AfterReboot) { 'after reboot' } elseif ($Uninstall) { 'uninstall' } else { 'install' })"
+Log "installer run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version), mode $(if ($AfterReboot) { 'after reboot' } elseif ($Uninstall) { 'uninstall' } elseif ($Final) { 'final' } elseif ($InstallOnly) { 'install only' } else { 'install' })"
 try {
     if ($Uninstall) {
         $p = Product
@@ -166,6 +169,25 @@ try {
         $r = Rpc 'settings.set' @{ startWithWindows = $false; connectOnStart = $false }
         Check 'settings off again' (-not $r.error -and -not $r.result.startWithWindows -and -not $r.result.connectOnStart) "$($r.error.code) $($r.error.message)"
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
+        # V13 second half: run-t106 killed the service and the GUI mid-session right before this reboot.
+        $trace = (& curl.exe -s --max-time 8 'https://1.1.1.1/cdn-cgi/trace' 2>&1 | Select-String '^ip=').Line
+        Check 'V13 internet works after the reboot' ([bool]$trace) "$trace"
+        return
+    }
+
+    if ($Final) {
+        Open-Pipe
+        $p = @((Rpc 'profile.list').result | Where-Object { $_ }) | Select-Object -First 1
+        if (-not $p) { throw 'no profile' }
+        $null = Rpc 'session.connect' @{ profileId = $p.id }
+        $s = WaitSession @('Connected', 'Disconnected') 40
+        Check 'connect before the reboot' ($s.state -eq 'Connected') "$(Brief $p): $($s.state)$(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" })"
+        $exp = Rpc 'logs.export'
+        Check 'logs.export' (-not $exp.error -and $exp.result.content -match '=== vpnsvc.log ===') "$($exp.error.code) $($exp.result.content.Length) chars"
+        V14 ([string]$exp.result.content)
+        $r = Rpc 'settings.set' @{ startWithWindows = $true; connectOnStart = $true }
+        Check 'settings on' (-not $r.error -and $r.result.startWithWindows -and $r.result.connectOnStart -and $r.result.lastProfileId -eq $p.id) "$($r.error.code) $($r.error.message) last $($r.result.lastProfileId)"
+        Check 'logon entry' ((RunValue) -eq "`"$dest\vpnui.exe`" --tray") "$(RunValue)"
         return
     }
 
@@ -221,6 +243,12 @@ try {
     Check 'connect after install' ($s.state -eq 'Connected') ("{0} in {1:N1} s{2}" -f $s.state, ((Get-Date) - $t0).TotalSeconds, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
     $null = Rpc 'session.disconnect'
     $null = WaitSession @('Disconnected') 15
+    if ($InstallOnly) {
+        # Connect on start would reconnect after every service restart the later runs cause.
+        $r = Rpc 'settings.set' @{ startWithWindows = $false; connectOnStart = $false }
+        Check 'settings off for the test runs' (-not $r.error) "$($r.error.code) $($r.error.message)"
+        return
+    }
 
     $exp = Rpc 'logs.export'
     Check 'logs.export' (-not $exp.error -and $exp.result.content -match '=== vpnsvc.log ===') "$($exp.error.code) $($exp.result.content.Length) chars"

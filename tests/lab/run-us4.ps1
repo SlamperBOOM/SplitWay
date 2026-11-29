@@ -13,6 +13,8 @@ $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
 $dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
+# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us4-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 $work = 'C:\cvpn-us4'
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
@@ -30,6 +32,7 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
     Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
 }
 function StopService {
+    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
     if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
         Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
@@ -92,11 +95,13 @@ try {
     Copy-Item "$env:SystemRoot\System32\curl.exe" "$work\app\appcurl.exe" -Force
 
     # --- service (engines are installed by the earlier runs)
-    StopService
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
-    Copy-Item "$bundle\engines" $dest -Recurse -Force
-    Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+    if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+        StopService
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+        Copy-Item "$bundle\engines" $dest -Recurse -Force
+        Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+    }
     Start-Service CustomVPNClient
     Start-Sleep 2
     Open-Pipe

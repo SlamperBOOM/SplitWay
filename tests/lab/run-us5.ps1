@@ -17,6 +17,8 @@ $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
 $dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
+# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us5-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
@@ -41,6 +43,7 @@ function Leftovers {
     "engine processes $p, TUN $tun"
 }
 function StopService {
+    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
     if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
         Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
@@ -132,11 +135,13 @@ try {
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$local`"", '/qn', '/norestart' -Wait -PassThru
         Log "installed $($msi.Name): exit $($p.ExitCode)"
     }
-    StopService
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
-    Copy-Item "$bundle\engines" $dest -Recurse -Force
-    Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+    if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+        StopService
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+        Copy-Item "$bundle\engines" $dest -Recurse -Force
+        Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+    }
     Start-Service CustomVPNClient
     Start-Sleep 2
     Open-Pipe
@@ -237,7 +242,7 @@ try {
     StopService
     $out = & "$dest\vpnsvc.exe" --repair 2>&1
     Check 'vpnsvc --repair' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE $out"
-    & "$dest\vpnsvc.exe" install 2>&1 | Out-Null
+    if (-not $setupInstalled) { & "$dest\vpnsvc.exe" install 2>&1 | Out-Null }
     Start-Service CustomVPNClient
     Start-Sleep 2
     Open-Pipe

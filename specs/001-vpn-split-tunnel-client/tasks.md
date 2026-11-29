@@ -233,8 +233,8 @@ Single Go module: `cmd/` (vpnsvc service, vpnui GUI), `internal/`, `frontend/`, 
 - [X] T103 [P] Implement `logs.export` (redacted) in `internal/ipc/handlers_logs.go` and a GUI button; add a test that greps profile storage and exported logs after a full integration run for key and password patterns (FR-019, FR-020, SC-008)
 - [X] T104 [P] Write user docs `docs/user-guide.md` including the documented limitation that domain rules work by resolved IPs and other sites sharing an address may follow the same rule (spec Assumptions), the kill-switch behavior, and the local network option, plus the limits that domain rules do not cover encrypted DNS inside an application or hard-coded IP addresses, and that open connections are not reset when a rule changes
 - [X] T105 Build the installer in `installer/` that installs verified engine binaries and the service, and adds the GUI shortcut; verify hashes against `engines.lock` at build
-- [ ] T106 Run the full quickstart V1-V15, measure SC-001, SC-004, SC-005, SC-007, and record results in `specs/001-vpn-split-tunnel-client/quickstart.md` notes
-- [ ] T107 Run `tools/check.ps1`, `go test -race ./...`, and the leak suite; fix remaining findings; confirm no constitution principle is violated
+- [X] T106 Run the full quickstart V1-V15, measure SC-001, SC-004, SC-005, SC-007, and record results in `specs/001-vpn-split-tunnel-client/quickstart.md` notes Lab orchestrator `tests/lab/run-t106.ps1` (bundle `run\t106`) written 2026-11-29: runs every lab script against the installed build, adds V8 (pktmon DNS capture) and V9 in `run-dns.ps1`, ends with a crash and reboot for V13 and V15; V12 sleep/wake and SC-001 stay manual. VM run 2026-11-29 22:23/22:51: 0 failures; V12 sleep/wake and SC-001 checked by hand; results in quickstart.md "T106 results".
+- [ ] T107 Run `tools/check.ps1`, `go test -race ./...`, and the leak suite (the `tests/lab` scripts, see quickstart.md; the `tests/leak/*_test.go` files named in T071, T079, T100 became those scripts); fix remaining findings; confirm no constitution principle is violated
 
 ---
 

@@ -12,9 +12,16 @@ $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
 $dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
+# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us1-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 
+$script:fails = 0
+function Check([string]$what, [bool]$ok, [string]$detail) {
+    if (-not $ok) { $script:fails++ }
+    Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
+}
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Trace([string]$extra) {
     $a = @('-s', '--max-time', '8')
@@ -31,6 +38,7 @@ function Leftovers {
     "engine processes $p, TUN $tun, awg tunnel service $awg, default routes: $(DefaultRoutes)"
 }
 function StopService {
+    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
     if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
         Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
@@ -84,6 +92,7 @@ function EngineLogs([string]$protocol) {
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US1 run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
+if ($Uninstall -and $setupInstalled) { Log 'installed by CustomVPNClientSetup.exe: remove it in Apps or with run-installer.ps1 -Uninstall'; exit 1 }
 if ($Uninstall) { StopService; Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue; Log "uninstalled. $(Leftovers)"; exit 0 }
 
 try {
@@ -101,11 +110,13 @@ foreach ($pair in @(@('OpenVPN-*.msi', "$env:ProgramFiles\OpenVPN\bin\openvpn.ex
 }
 
 # --- service: copy bundle locally, (re)install, start
-StopService
-New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
-Copy-Item "$bundle\engines" $dest -Recurse -Force
-Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+    StopService
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+    Copy-Item "$bundle\engines" $dest -Recurse -Force
+    Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+}
 Start-Service CustomVPNClient
 Start-Sleep 2
 Log "service: $((Get-Service CustomVPNClient).Status)"
@@ -117,7 +128,8 @@ Log "hello: service $($h.result.serviceVersion) protocol $($h.result.protocol)"
 $before = @((Rpc 'profile.list').result).Count
 $bad = "client`ndev tun`nremote vpn.example.com 1194`nup C:\evil.bat`n<ca>`nx`n</ca>`n"
 $r = Rpc 'profile.import' @{ content = $bad; sourceName = 'evil.ovpn' }
-Log "V2 bad import: $($r.error.code) '$($r.error.message)'; profiles before $before after $(@((Rpc 'profile.list').result).Count)"
+$after = @((Rpc 'profile.list').result).Count
+Check 'V2 bad import rejected, nothing stored' ([bool]$r.error -and $after -eq $before) "$($r.error.code) '$($r.error.message)'; profiles before $before after $after"
 $ids = @{}
 # A rerun reuses the profiles imported last time instead of creating "name (2)" copies.
 foreach ($p in @((Rpc 'profile.list').result)) { if ($p) { $ids[$p.name] = $p; Log "existing profile: $(Brief $p)" } }
@@ -144,18 +156,23 @@ foreach ($name in $ids.Keys) {
     $s = WaitSession @('Connected', 'Disconnected') 40
     $secs = ((Get-Date) - $t0).TotalSeconds
     Log ("state {0} after {1:N1} s (SC-007 target <= 10 s){2}" -f $s.state, $secs, $(if ($s.lastError) { "; lastError $($s.lastError.code): $($s.lastError.message)" }))
+    Check "V1 connect $($p.protocol)" ($s.state -eq 'Connected') $s.state
+    Check "SC-007 connected within 10 s ($($p.protocol))" ($s.state -eq 'Connected' -and $secs -le 10) ("{0:N1} s" -f $secs)
     if ($s.state -ne 'Connected') { EngineLogs $p.protocol }
     if ($s.state -eq 'Connected') {
         $via = Trace
-        Log "exit address: $via (own $own)"
-        Log "DNS through the tunnel: $(try { (Resolve-DnsName example.com -Type A -DnsOnly -ErrorAction Stop | Where-Object Type -eq 'A' | Select-Object -First 1).IPAddress } catch { "FAILED $_" })"
-        Log "leak attempt bound to $physIP (kill switch $($p.killSwitch), expect FAILED): $(Trace "--interface $physIP")"
+        Check 'V1 exit address is not the own address' ($via -ne $own -and $via -notlike 'FAILED*') "$via (own $own)"
+        $dns = try { (Resolve-DnsName example.com -Type A -DnsOnly -ErrorAction Stop | Where-Object Type -eq 'A' | Select-Object -First 1).IPAddress } catch { "FAILED $_" }
+        Check 'V1 DNS works while connected' ($dns -and $dns -notlike 'FAILED*') "$dns"
+        $leak = Trace "--interface $physIP"
+        if ($p.killSwitch) { Check "leak attempt bound to $physIP blocked" ($leak -like 'FAILED*') $leak } else { Log "leak attempt bound to $physIP (kill switch off): $leak" }
         Log "while connected: $(Leftovers)"
         Start-Sleep 2
         Log "traffic: $(((Rpc 'session.status').result | ForEach-Object { "down $($_.bytesDown) up $($_.bytesUp)" }))"
         $r = Rpc 'session.disconnect'
         $s = WaitSession @('Disconnected') 15
-        Log "after disconnect: state $($s.state); address $(Trace); $(Leftovers)"
+        $addr = Trace; $left = Leftovers
+        Check 'V1 after disconnect: own address, nothing left' ($s.state -eq 'Disconnected' -and $addr -eq $own -and $left -match 'engine processes 0, TUN False, awg tunnel service False') "state $($s.state); address $addr; $left"
     }
 }
 
@@ -171,10 +188,13 @@ if ($first) {
     Log "killed vpnsvc (pid $svcPid); right after: $(Leftovers); address $(Trace)"
     for ($i = 0; $i -lt 30 -and (Get-Service CustomVPNClient).Status -ne 'Running'; $i++) { Start-Sleep 1 }
     Start-Sleep 3
-    Log "service restarted: $((Get-Service CustomVPNClient).Status) after ~${i} s; $(Leftovers); address $(Trace)"
+    $addr = Trace
+    Check 'V13 service restarted after a crash' ((Get-Service CustomVPNClient).Status -eq 'Running') "after ~${i} s; $(Leftovers)"
+    Check 'V13 direct internet after recovery' ($addr -eq $own) "address $addr"
 }
 
 } catch {
+    $script:fails++
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); vpnsvc.exe present: $(Test-Path "$dest\vpnsvc.exe"); $(Leftovers)"
@@ -190,6 +210,6 @@ if ($first) {
         $d = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-5) })
         Log "Defender detections: $($d.Count) $(($d | ForEach-Object { "$((Get-MpThreat -ThreatID $_.ThreatID).ThreatName) on $($_.Resources -join ';')" }) -join ' | ')"
     } catch { Log "Defender query failed: $_" }
-    Log "US1 done. GUI: $dest\vpnui.exe. Results: $res"
+    Log "US1 done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null
 }

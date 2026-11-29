@@ -45,4 +45,37 @@ Run in order and record results in `research.md`: S-1 AmneziaWG 3.1 handshake, S
 
 ## Leak test harness
 
-`tests/leak/` drives V3, V4, V8-V10 automatically in the VM: a packet capture on the physical interface plus the probe server asserts expected paths. Run with `go test -tags leak ./tests/leak/...` as administrator.
+The leak checks are PowerShell lab scripts in `tests/lab/`, not Go test binaries (Defender quarantines small unsigned Go executables in the VM); `tests/leak/` holds only the package doc. `run-t106.ps1` runs them all against the build installed by `CustomVPNClientSetup.exe`:
+
+| Script | Scenarios |
+|--------|-----------|
+| `run-installer.ps1` | install, upgrade, uninstall, V14, V15, V13 after a reboot |
+| `run-us1.ps1` | V1 (SC-007), V2, crash recovery |
+| `run-us2.ps1` | V3, V5 (SC-004) |
+| `run-us3.ps1` | V4 |
+| `run-us4.ps1` | V6 (SC-005), V7 |
+| `run-us5.ps1` | V10, V11, V12 network change, V13 crash |
+| `run-dns.ps1` | V8 (pktmon capture of DNS on the physical NIC), V9 |
+
+V12 sleep/wake and SC-001 (a timed first connect in the window) stay manual.
+
+## T106 results (2026-11-29, VM CVPN-Lab, build 0.1.3 installed by CustomVPNClientSetup.exe)
+
+`run-t106.ps1`, both parts: **0 failures**. A first attempt the same evening is void: a VPN on the host to the same server made the VM's own address equal the exit address and the server dropped duplicate sessions; the script now refuses to start in that case.
+
+| Scenario | Result |
+|----------|--------|
+| V1 | OpenVPN and AmneziaWG connect, exit through the VPN, DNS works, a request bound to the physical NIC is blocked, nothing left after disconnect |
+| V2 | Script-bearing `.ovpn` rejected (`PROFILE_INVALID`), nothing stored |
+| V3, V5 | Listed domain, wildcard, CIDR, app, app subfolder direct; unlisted via VPN; live rule applied in 0.5-0.6 s without reconnect |
+| V4 | Listed targets via VPN, unlisted direct, empty whitelist warns, mode switch keeps both lists |
+| V6, V7 | 5,000 lines in 0.10 s with line-numbered errors; explain for domain, IP, app |
+| V8 | pktmon on the physical NIC: a fresh unlisted name never appeared, a fresh listed name went to the local resolver (both exits) |
+| V9 | The VM has no IPv6 of its own, so a leak cannot show; OpenVPN carries IPv6 through the exit, AmneziaWG refuses it |
+| V10, V11 | Kill switch on: tunneled traffic never direct while reconnecting, bypassed traffic works, physical-NIC requests blocked; off: direct routing restored, cancel ends Disconnected |
+| V12 | Adapter restart reconnects (both exits); sleep/wake checked by hand |
+| V13 | Service killed while connected: no direct traffic, SCM restart, recovery restores direct internet; `vpnsvc --repair` exits 0; killed service and GUI followed by a reboot: internet works |
+| V14 | Three lab secrets searched in 15 data files and a 182,874-character log export after all runs: no hits |
+| V15 | GUI started in the tray at logon; the last profile connected 24.5 s after connect on start began |
+
+Measurements: SC-004 0.5-0.6 s (target 5 s); SC-005 0.10 s for 5,000 lines (target 5 s); SC-007 OpenVPN 6.1 s, AmneziaWG 5.4 s (target 10 s); at boot the first connect took 24.5 s here and 74.7 s in an earlier run that needed the retry. SC-001 (import and connect in the window under 2 minutes) and V12 sleep/wake (VM saved and resumed while connected, back to Connected): checked by hand by the user, both work; no time was recorded for SC-001.
