@@ -198,8 +198,17 @@ try {
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
         Log "booted $boot"
         if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'the CustomVPNClient service is not installed; run the install step first' }
-        $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'")
-        Check 'V15 GUI started at logon' ($ui.Count -gt 0) "logon entry: $(RunValue)"
+        # Explorer runs the Run key 1-2.5 min after logon (Shell-Core 9707); 002 runs 8-10 checked
+        # before that. Wait for Explorer to start the entry, up to 5 min.
+        $t0 = Get-Date
+        do {
+            $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'")
+            $ran = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Shell-Core/Operational'; Id = 9708; StartTime = $boot } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vpnui' })
+            if ($ui.Count -gt 0 -or $ran.Count -gt 0) { break }
+            Start-Sleep 5
+        } while (((Get-Date) - $t0).TotalSeconds -lt 300)
+        if ($ran.Count -gt 0 -and $ui.Count -eq 0) { Start-Sleep 2; $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'") }
+        Check 'V15 GUI started at logon' ($ui.Count -gt 0) ("logon entry: {0}; waited {1:N0} s; Explorer started it: {2}" -f (RunValue), ((Get-Date) - $t0).TotalSeconds, $(if ($ran) { "{0:HH:mm:ss}" -f $ran[0].TimeCreated } else { 'no' }))
         Check 'V15 GUI started in the tray' (@($ui | Where-Object { $_.CommandLine -match '--tray' }).Count -gt 0) "$($ui.CommandLine -join '; ')"
         if ($ui.Count -eq 0) { # 002 clean VM run: not started, no clue why
             $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $boot } -ErrorAction SilentlyContinue |

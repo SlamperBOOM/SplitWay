@@ -68,5 +68,5 @@ Ten T106 runs (0.2.0-0.2.11), first on the 0.1.3 VM (upgrade path, official prog
 - Install: the upgrade's old uninstall raced the new adapter (no uninstall on major upgrade); `tapctl list` is the reliable presence check (three columns); a rollback action unregisters the service on a failed fresh install; the driver record now leaves only with the package.
 - `openvpn.conf` with the private key no longer stays on disk while connected (V14).
 
-Open: V15 "GUI started at logon" fails since run 8 (GUI code unchanged since 001); see quickstart Results.
+V15 "GUI started at logon" failing since run 8 was a test timing defect, not a product one: Explorer starts the Run key 1-2.5 min after logon and the check ran earlier; see quickstart Results.
 
