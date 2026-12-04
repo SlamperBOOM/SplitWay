@@ -11,27 +11,39 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	win "golang.org/x/sys/windows"
+
 	"customvpnclient/internal/engine"
+	"customvpnclient/internal/platform/windows"
 	"customvpnclient/internal/profile"
 )
 
 // Adapter runs openvpn.exe as an Interface exit (contracts/engine-adapter.md).
 type Adapter struct {
 	Bin     string // pinned openvpn.exe
+	Tapctl  string // pinned tapctl.exe from the same OpenVPN build
+	Version string // pinned OpenVPN build, for the log (FR-012)
 	WorkDir string // service-owned, SYSTEM/Administrators-only directory for config, log, password
 
 	// Overridable for tests.
-	Verify    func(path string) error
-	Resolve   func(ctx context.Context, host string) ([]netip.Addr, error)
-	StartProc func(bin string, args ...string) (*engine.Process, error)
-	PickPort  func() (int, error)
-	Log       *slog.Logger // management lines during start (they carry no secrets)
+	Verify        func(path string) error
+	EnsureAdapter func(ctx context.Context) error // creates DCOAdapter if missing
+	Resolve       func(ctx context.Context, host string) ([]netip.Addr, error)
+	StartProc     func(bin string, args ...string) (*engine.Process, error)
+	PickPort      func() (int, error)
+	Log           *slog.Logger // management lines during start (they carry no secrets)
+
+	adapterExists func(alias string) bool
+	runTapctl     func(ctx context.Context, bin string, args ...string) error
 
 	mu       sync.Mutex
 	settings profile.OpenVPNSettings
@@ -44,10 +56,10 @@ type Adapter struct {
 	events   chan engine.Event
 }
 
-// New returns an adapter for the pinned binary, verified against lock before each launch.
-func New(bin, workDir string, lock engine.Lock) *Adapter {
-	return &Adapter{
-		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary,
+// New returns an adapter for the pinned binaries, verified against lock before each launch.
+func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
+	a := &Adapter{
+		Bin: bin, Tapctl: tapctl, WorkDir: workDir, Verify: lock.VerifyBinary,
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
@@ -55,7 +67,41 @@ func New(bin, workDir string, lock engine.Lock) *Adapter {
 		PickPort:  freePort,
 		Log:       slog.Default(),
 		events:    make(chan engine.Event, 256),
+		runTapctl: runHidden,
 	}
+	// tapctl lists only present adapters; an alias lookup can still resolve a removed one.
+	a.adapterExists = func(alias string) bool {
+		names, err := windows.DcoAdapters(a.Tapctl)
+		return err == nil && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, alias) })
+	}
+	a.EnsureAdapter = a.ensureAdapter
+	for _, e := range lock.Engines {
+		if e.Name == "openvpn" {
+			a.Version = e.Version
+		}
+	}
+	return a
+}
+
+// ensureAdapter creates the client's ovpn-dco adapter unless it exists (vpnsvc install creates
+// it; this heals a user-deleted adapter). The driver itself is installed only by vpnsvc install.
+func (a *Adapter) ensureAdapter(ctx context.Context) error {
+	if err := a.Verify(a.Tapctl); err != nil {
+		return err
+	}
+	if a.adapterExists(DCOAdapter) {
+		return nil
+	}
+	return a.runTapctl(ctx, a.Tapctl, "create", "--hwid", "ovpn-dco", "--name", DCOAdapter)
+}
+
+func runHidden(ctx context.Context, bin string, args ...string) error {
+	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- pinned, hash-verified binary
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: win.CREATE_NO_WINDOW}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", filepath.Base(bin), err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func (a *Adapter) files() (cfg, pw, log string) {
@@ -124,6 +170,9 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 	if err := a.Verify(a.Bin); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
+	if err := a.EnsureAdapter(ctx); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "adapter "+DCOAdapter+": "+err.Error())
+	}
 	port, err := a.PickPort()
 	if err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
@@ -135,6 +184,9 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 	if a.conn, err = dialMgmt(ctx, port, a.proc); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "management interface: "+err.Error())
 	}
+	// The management port opens after the config is parsed, and openvpn.exe never re-reads it (no
+	// SIGHUP is ever sent), so the copy holding the private key goes now (V14, FR-019).
+	_ = os.Remove(cfgPath)
 	lines := readLines(a.conn)
 	connected := func() (engine.Exit, error) {
 		x := a.exit
@@ -147,6 +199,7 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 			x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 		}
 		a.exit = x
+		a.Log.Info("openvpn engine connected", "engine", "openvpn "+a.Version) // FR-012
 		a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
 		go a.pump(lines)
 		return x, nil

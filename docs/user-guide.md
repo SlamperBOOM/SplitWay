@@ -10,11 +10,21 @@ so, offers **Start service**, and hides **Connect**.
 
 ## Install and remove
 
-Run `CustomVPNClientSetup.exe` and confirm the administrator prompt. It installs OpenVPN and
-AmneziaWG (skipped if already installed), then the service and the window, and adds
-CustomVPNClient to the Start menu. To remove it, use **Settings → Apps → CustomVPNClient**.
-OpenVPN and AmneziaWG stay installed and have their own Apps entries; your profiles and rules
-stay in `%ProgramData%\CustomVPNClient`.
+Run `CustomVPNClientSetup.exe` and confirm the administrator prompt. It installs the service
+and the window with everything they need for both protocols, and adds CustomVPNClient to the
+Start menu. No separate OpenVPN or AmneziaWG program is installed: the client carries its own
+copies, plus the OpenVPN network driver (ovpn-dco) and its own network adapter `cvpn-ovpn`. An
+OpenVPN or AmneziaWG program you installed yourself is left alone and not used.
+
+To remove it, use **Settings → Apps → CustomVPNClient**. This removes the client, its adapter,
+and the ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles
+and rules stay in `%ProgramData%\CustomVPNClient`.
+
+Version 0.1 installed OpenVPN and AmneziaWG as separate programs. Updating keeps them installed
+(you may use them for other things); remove them in Apps if you don't.
+
+Licences of the included components, and where to get the source of the GPL ones, are in the
+`licenses` folder of the install folder (`README.txt`, `SOURCE-OFFER.txt`).
 
 ## Profiles
 

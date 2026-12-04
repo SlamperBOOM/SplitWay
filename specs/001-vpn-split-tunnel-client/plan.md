@@ -38,8 +38,8 @@ Status "known" = stated from upstream pages seen during research; "verify" = mus
 |------------|------|---------|-------------|--------|
 | Wails v3 (pinned v3.1.0) | GUI, tray | MIT | v3.1.0 stable, active nightlies | known |
 | sing-box 1.14.4 (upstream) | Data plane (TUN, rules, `bind_interface` exits) | GPL-3.0-or-later with name-use clause; run as separate process only | upstream active (1.14.x line); Amnezia fork not used (T012) | known |
-| OpenVPN 2.7.9-I001 | OpenVPN exit (ovpn-dco) | GPL-2.0 (separate process) | active: 2.7.9 built 2026-11-05 (`openvpn --version` in the lab VM); avoid 2.7.5 (route regression) | known (T007b) |
-| amneziawg-windows 3.1.0 | AmneziaWG 3.1 exit (tunnel service, `Table = off`) | MIT | recent updates; passed S-1 | known |
+| OpenVPN 2.7.9-I001 | OpenVPN exit (ovpn-dco); since feature 002 shipped privately (files from the MSI), see 002 plan | GPL-2.0 (separate process) | active: 2.7.9 built 2026-11-05 (`openvpn --version` in the lab VM); avoid 2.7.5 (route regression) | known (T007b) |
+| amneziawg-windows 3.1.0 | AmneziaWG 3.1 exit (tunnel service, `Table = off`); replaced by in-process amneziawg-go in feature 002 | MIT | recent updates; passed S-1 | known |
 | go-winio v0.6.4 | Named pipe server and ACLs | MIT (LICENSE checked 2026-11-08) | Microsoft-maintained, v0.6.4 current | known |
 | Go WFP binding (candidate: `github.com/tailscale/wf`) | Kill-switch filters | BSD-3-Clause (LICENSE checked 2026-11-08) | last commit 2024-02-14 (pseudo-version only, no tags); stable but inactive. Accepted for v1 because the WFP API it wraps is frozen; fallback is direct `fwpuclnt.dll` calls through `golang.org/x/sys/windows` | known, revisit at T095 |
 | `golang.org/x/sys/windows` | Win32 calls, DPAPI, service | BSD-3-Clause | Go project | known |

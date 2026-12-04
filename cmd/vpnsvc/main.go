@@ -30,8 +30,8 @@ import (
 var version = "0.1.0-dev"
 
 const usage = `usage: vpnsvc <command>
-  install     register the Windows service (administrator)
-  uninstall   stop and remove the service (administrator)
+  install     register the service, the ovpn-dco driver and adapter (administrator)
+  uninstall   remove the service, adapter and (if unshared) driver (administrator)
   run         run the service (used by the service manager; in a console for debugging)
   --repair    remove stale filters and adapters and restore network state (administrator)`
 
@@ -49,16 +49,9 @@ func main() {
 func dispatch(cmd string) error {
 	switch cmd {
 	case "install":
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		return windows.InstallService(exe)
+		return install()
 	case "uninstall":
-		if err := guiAutostart().Set(false); err != nil {
-			fmt.Fprintln(os.Stderr, "vpnsvc: removing the logon entry:", err)
-		}
-		return windows.UninstallService()
+		return uninstall()
 	case "--repair", "repair":
 		if !windows.IsAdmin() {
 			return fmt.Errorf("--repair needs administrator rights")
@@ -89,7 +82,7 @@ func dispatch(cmd string) error {
 func recovery(st *store.Store, log *slog.Logger, filters windows.FilterManager, workDir string) session.Recovery {
 	return session.Recovery{
 		Filters:  filters,
-		Adapters: staleExits{routes: windows.NewExitRoutes(), workDir: workDir, e: findEngines()},
+		Adapters: newStaleExits(windows.NewExitRoutes(), findEngines()),
 		DNS:      windows.NoopDNS{}, // system DNS is never changed (strict_route, research R1)
 		Store:    st,
 		Log:      log,

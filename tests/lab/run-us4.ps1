@@ -98,7 +98,7 @@ try {
     if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
         Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }
@@ -212,7 +212,7 @@ try {
     $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40 | Where-Object { $_ -notmatch 'openvpn management' }) -join "`n")" }
     $crash = Join-Path $env:ProgramData 'CustomVPNClient\logs\crash.log'
-    if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "CRASH LOG:`n$((Get-Content $crash -Tail 120) -join "`n")" }
+    if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "CRASH LOG:`n$((& { $l = @(Get-Content $crash); $i = 0; for ($k = $l.Count - 1; $k -ge 0; $k--) { if ($l[$k] -match '^(panic|fatal error|Exception)') { $i = $k; break } }; $l[$i..([Math]::Min($i + 60, $l.Count - 1))] }) -join "`n")" }
     Log "US4 done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null
 }

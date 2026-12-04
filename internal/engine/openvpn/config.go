@@ -9,8 +9,13 @@ import (
 	"customvpnclient/internal/profile"
 )
 
-// DCOAdapter is the adapter alias OpenVPN 2.7 creates for the ovpn-dco driver (spike S-3).
-const DCOAdapter = "OpenVPN Data Channel Offload"
+// DCOAdapter is the client's own ovpn-dco adapter, created with tapctl.exe and named so it
+// never collides with an adapter of a separately installed OpenVPN (002 research R3, FR-005).
+const DCOAdapter = "cvpn-ovpn"
+
+// LegacyDCOAdapter is the adapter of the official OpenVPN that 0.1.x used; recovery removes only
+// the client's own exit route from it (002 research R5).
+const LegacyDCOAdapter = "OpenVPN Data Channel Offload"
 
 // Args is the openvpn.exe command line. It never carries secrets (contract rule 5): keys are
 // in the ACL-protected config file, credentials and the management password in files or the
@@ -20,7 +25,7 @@ func Args(configPath string, mgmtPort int, mgmtPasswordFile, logPath string) []s
 	return []string{
 		"--config", configPath,
 		"--route-nopull", "--pull-filter", "ignore", "redirect-gateway",
-		"--windows-driver", "ovpn-dco",
+		"--windows-driver", "ovpn-dco", "--dev-node", DCOAdapter,
 		"--management", "127.0.0.1", strconv.Itoa(mgmtPort), mgmtPasswordFile,
 		"--management-hold", "--management-query-passwords",
 		"--verb", "3", "--log", logPath,

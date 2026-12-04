@@ -106,19 +106,10 @@ try {
         Copy-Item $curl $p -Force
     }
 
-    # --- engines (pinned MSIs, local copy: msiexec refuses \\tsclient) and service
-    foreach ($pair in @(@('OpenVPN-*.msi', "$env:ProgramFiles\OpenVPN\bin\openvpn.exe"), @('amneziawg-*.msi', "$env:ProgramFiles\AmneziaWG\amneziawg.exe"))) {
-        if (Test-Path $pair[1]) { continue }
-        $msi = Get-ChildItem "$lab\engines" -Filter $pair[0] | Select-Object -First 1
-        $local = Join-Path $env:TEMP $msi.Name
-        Copy-Item $msi.FullName $local -Force
-        $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$local`"", '/qn', '/norestart' -Wait -PassThru
-        Log "installed $($msi.Name): exit $($p.ExitCode)"
-    }
     if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
         Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }

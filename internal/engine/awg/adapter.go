@@ -3,156 +3,157 @@ package awg
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/netip"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
-
-	win "golang.org/x/sys/windows"
 
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/platform/windows"
 	"customvpnclient/internal/profile"
 )
 
-// TunnelName is the tunnel service name and adapter alias amneziawg-windows creates from
-// <TunnelName>.conf.
+// TunnelName is the alias of the Wintun adapter the in-process device creates.
 const TunnelName = "cvpn-awg"
 
-// Adapter runs an AmneziaWG tunnel through amneziawg-windows as an Interface exit (spike S-1).
+// Adapter runs AmneziaWG inside the service on amneziawg-go as an Interface exit (feature 002,
+// research R1). The socket to the server belongs to the service process, so the WFP permit
+// names vpnsvc.exe (cmd/vpnsvc/wiring.go).
 type Adapter struct {
-	Bin     string // pinned amneziawg.exe
-	WorkDir string // service-owned, SYSTEM/Administrators-only
+	Wintun string // pinned wintun.dll next to vpnsvc.exe
+	// WorkDir is kept for the engine contract; this adapter writes no files.
+	WorkDir string
 
 	// Overridable for tests.
 	Verify       func(path string) error
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
-	Run          func(ctx context.Context, bin string, args ...string) error
-	Stats        func(alias string) (rx, tx uint64, err error)
+	NewTunnel    func() tunnel
+	Gone         func(alias string) bool // the adapter alias no longer exists
+	AdapterUp    func(alias string) bool // the adapter exists and is operational
 	PollInterval time.Duration
 	StallAfter   time.Duration // sent traffic with nothing received this long means the server is gone
 
 	mu       sync.Mutex
-	conf     string
+	uapi     string
+	mtu      int
+	addrs    []netip.Prefix
 	exit     engine.Exit
-	running  bool
+	tun      tunnel
 	stopMon  chan struct{}
+	monDone  chan struct{}
 	stopping atomic.Bool
 	events   chan engine.Event
 }
 
-// New returns an adapter for the pinned binary.
-func New(bin, workDir string, lock engine.Lock) *Adapter {
+// New returns an adapter using the pinned wintun.dll.
+func New(wintun string, lock engine.Lock) *Adapter {
 	return &Adapter{
-		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary,
+		Wintun: wintun, Verify: lock.VerifyBinary,
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		Run:          run,
-		Stats:        windows.AdapterStats,
+		NewTunnel: func() tunnel { return &awgTunnel{} },
+		Gone: func(alias string) bool {
+			_, _, err := windows.AdapterStats(alias)
+			return err != nil
+		},
+		AdapterUp:    windows.AdapterUp,
 		PollInterval: time.Second,
 		StallAfter:   90 * time.Second, // WireGuard gives up a handshake after 90 s (REKEY_ATTEMPT_TIME)
 		events:       make(chan engine.Event, 256),
 	}
 }
 
-func (a *Adapter) confPath() string { return filepath.Join(a.WorkDir, TunnelName+".conf") }
-
-// Prepare validates the stored profile, builds the config, and resolves the endpoint.
+// Prepare validates the stored profile, resolves the endpoint and builds the device config.
 func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine.Secrets) (engine.Exit, error) {
 	var s profile.AWGSettings
 	if err := json.Unmarshal(p.Settings, &s); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "amneziawg: bad stored settings")
 	}
-	conf, err := BuildConf(s, secrets)
-	if err != nil {
-		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
-	}
-	if err := a.Verify(a.Bin); err != nil {
+	if err := a.Verify(a.Wintun); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
 	ips, err := a.Resolve(ctx, s.Peer.Endpoint.Host)
 	if err != nil || len(ips) == 0 {
 		return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "cannot resolve "+s.Peer.Endpoint.Host)
 	}
-	x := engine.Exit{Interface: TunnelName, ServerIPs: ips, DNS: s.DNS}
-	for _, p := range s.Address {
-		x.HasIPv6 = x.HasIPv6 || p.Addr().Is6()
+	ep := ips[0].Unmap()
+	for _, ip := range ips { // IPv4 first: a dual-stack name must not pin the tunnel to IPv6
+		if ip.Unmap().Is4() {
+			ep = ip.Unmap()
+			break
+		}
 	}
+	uapi, err := BuildUAPI(s, secrets, netip.AddrPortFrom(ep, s.Peer.Endpoint.Port))
+	if err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
+	}
+	x := engine.Exit{Interface: TunnelName, ServerIPs: ips, DNS: s.DNS, HasIPv6: hasIPv6(s)}
 	if len(x.DNS) == 0 {
 		// shortcut: profile has no resolver; use a public one through the tunnel. Replace with
 		// a per-profile DNS override setting if users hit this.
 		x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 	}
 	a.mu.Lock()
-	a.conf, a.exit = conf, x
+	a.uapi, a.mtu, a.addrs, a.exit = uapi, s.MTU, s.Address, x
 	a.mu.Unlock()
 	return x, nil
 }
 
-// Start installs the tunnel service and returns once its adapter exists. Whether the server
-// answers is proven by the session's probe (a DNS query through the tunnel): handshake and
-// keepalive packets never show on the tunnel adapter's counters, and awg.exe cannot report
-// handshakes (lab run 2026-11-27, spike S-1). WireGuard has no explicit auth failure either.
+// Start creates the device and returns once its adapter is up. Whether the server answers is
+// proven by the session's probe (a DNS query through the tunnel); WireGuard has no explicit
+// auth failure.
 func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.running {
+	if a.tun != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "already started")
 	}
 	a.stopping.Store(false)
-	if err := a.Verify(a.Bin); err != nil {
+	if err := a.Verify(a.Wintun); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
-	if err := os.WriteFile(a.confPath(), []byte(a.conf), 0o600); err != nil {
-		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "write config: "+err.Error())
+	t := a.NewTunnel()
+	if err := t.Up(ctx, TunnelName, a.mtu, a.uapi, a.addrs); err != nil {
+		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "amneziawg: "+err.Error())
 	}
-	if err := a.Run(ctx, a.Bin, "/installtunnelservice", a.confPath()); err != nil {
-		a.uninstall()
-		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "install tunnel: "+err.Error())
-	}
-	t := time.NewTicker(a.PollInterval / 4)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			a.uninstall()
-			return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "tunnel adapter did not appear before deadline")
-		case <-t.C:
-			if _, _, err := a.Stats(TunnelName); err == nil {
-				a.running = true
-				a.stopMon = make(chan struct{})
-				a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
-				go a.monitor(a.stopMon)
-				return a.exit, nil
-			}
-		}
-	}
+	slog.Info("amneziawg engine started", "engine", "amneziawg-go "+moduleVersion()) // FR-012
+	a.tun = t
+	a.stopMon, a.monDone = make(chan struct{}), make(chan struct{})
+	a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
+	go a.monitor(t, a.stopMon, a.monDone)
+	return a.exit, nil
 }
 
-// monitor reports traffic and declares the exit down when the adapter vanishes or the server
-// goes silent: the tunnel keeps sending but receives nothing for StallAfter.
-// shortcut: inner adapter counters, not handshake age (amneziawg exposes no usable UAPI, spike
-// S-1); an idle tunnel is not checked, and a one-way UDP flow for StallAfter would reconnect.
-func (a *Adapter) monitor(stop <-chan struct{}) {
-	t := time.NewTicker(a.PollInterval)
-	defer t.Stop()
+// monitor reports traffic and declares the exit down when the device fails or the server goes
+// silent: the tunnel keeps sending but receives nothing for StallAfter. The device counters
+// include handshakes and keepalives, so an idle tunnel with PersistentKeepalive stays alive.
+func (a *Adapter) monitor(t tunnel, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	tick := time.NewTicker(a.PollInterval)
+	defer tick.Stop()
 	var lastRx, txAtRx uint64
-	rxAt := time.Now()
+	rxAt, wasUp := time.Now(), false
 	for {
 		select {
 		case <-stop:
 			return
-		case <-t.C:
+		case <-tick.C:
 		}
-		rx, tx, err := a.Stats(TunnelName)
+		rx, tx, err := t.Stats()
 		if err != nil {
-			a.down("tunnel adapter disappeared")
+			a.down("tunnel device stopped")
+			return
+		}
+		// A disabled or removed adapter leaves the device running but cut off. Only after it was
+		// seen up once: right after creation Windows may still report it as not ready.
+		if up := a.AdapterUp(TunnelName); up {
+			wasUp = true
+		} else if wasUp {
+			a.down("tunnel adapter down")
 			return
 		}
 		a.emit(engine.Event{Kind: engine.Traffic, BytesDown: rx, BytesUp: tx})
@@ -172,33 +173,29 @@ func (a *Adapter) down(reason string) {
 	}
 }
 
-// Stop removes the tunnel service and its config; idempotent.
+// Stop closes the device and waits for its adapter to vanish; idempotent.
 func (a *Adapter) Stop(context.Context) error {
 	a.stopping.Store(true)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.stopMon != nil {
 		close(a.stopMon)
+		<-a.monDone // the monitor must not read a closed device
 		a.stopMon = nil
 	}
-	a.running = false
-	a.uninstall()
-	return nil
-}
-
-func (a *Adapter) uninstall() {
+	if a.tun == nil {
+		return nil
+	}
+	_ = a.tun.Close()
+	a.tun = nil
+	// A reconnect started before Windows drops the alias would take the dying adapter for its
+	// own (lab 2026-11-29, 001); Wintun removes it on close, so this is normally immediate.
 	ctx, cancel := context.WithTimeout(context.Background(), engine.StopTimeout)
 	defer cancel()
-	_ = a.Run(ctx, a.Bin, "/uninstalltunnelservice", TunnelName)
-	_ = os.Remove(a.confPath()) // holds the private key
-	// The service removes its adapter after the command returns; a reconnect started before that
-	// takes the dying adapter for its own and loses it (lab 2026-11-29, mode switch on AWG).
-	for ctx.Err() == nil {
-		if _, _, err := a.Stats(TunnelName); err != nil {
-			return
-		}
+	for ctx.Err() == nil && !a.Gone(TunnelName) {
 		time.Sleep(a.PollInterval / 4)
 	}
+	return nil
 }
 
 // Events returns the event stream.
@@ -211,8 +208,13 @@ func (a *Adapter) emit(e engine.Event) {
 	}
 }
 
-func run(ctx context.Context, bin string, args ...string) error {
-	cmd := exec.CommandContext(ctx, bin, args...) // #nosec G204 -- pinned, hash-verified binary
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: win.CREATE_NO_WINDOW}
-	return cmd.Run()
+func moduleVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, d := range bi.Deps {
+			if d.Path == "github.com/amnezia-vpn/amneziawg-go/v3" {
+				return d.Version
+			}
+		}
+	}
+	return "unknown"
 }

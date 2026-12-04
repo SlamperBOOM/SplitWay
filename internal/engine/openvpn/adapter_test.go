@@ -84,12 +84,19 @@ func readCmd(r *bufio.Reader) string {
 
 func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Profile, engine.Secrets) {
 	t.Helper()
-	a := New("openvpn.exe", t.TempDir(), engine.Lock{})
+	a := New("openvpn.exe", "tapctl.exe", t.TempDir(), engine.Lock{})
 	a.Verify = func(string) error { return nil }
+	a.EnsureAdapter = func(context.Context) error { return nil }
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
 	}
-	a.StartProc = func(string, ...string) (*engine.Process, error) { return engine.StartProcess(fakeBin, "start-ok") }
+	a.StartProc = func(string, ...string) (*engine.Process, error) {
+		// openvpn.exe reads its config, keys included, at launch.
+		if cfg, _ := os.ReadFile(filepath.Join(a.WorkDir, "openvpn.conf")); !strings.Contains(string(cfg), "BEGIN") {
+			t.Error("openvpn.exe launched without its config")
+		}
+		return engine.StartProcess(fakeBin, "start-ok")
+	}
 	a.PickPort = func() (int, error) { return port, nil }
 	s := settings()
 	sec := engine.Secrets{profile.SecretKey: "-----BEGIN PRIVATE KEY-----\nKEYDATA\n-----END PRIVATE KEY-----"}
@@ -120,8 +127,10 @@ func TestAdapterConnectTrafficStop(t *testing.T) {
 			cmds = append(cmds, m.cmd())
 			m.ok()
 		}
-		cfg, _ := os.ReadFile(filepath.Join(a.WorkDir, "openvpn.conf"))
-		cmds = append(cmds, "cfg-has-key="+boolStr(strings.Contains(string(cfg), "KEYDATA")))
+		// Once the management interface answers, openvpn.exe has parsed the config: the copy with
+		// the private key must be gone (V14, 002 lab run 2026-12-02).
+		_, err := os.Stat(filepath.Join(a.WorkDir, "openvpn.conf"))
+		cmds = append(cmds, "cfg-removed="+boolStr(errors.Is(err, os.ErrNotExist)))
 		_ = os.WriteFile(filepath.Join(a.WorkDir, "openvpn.log"), []byte("x PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 10.8.0.1,ifconfig-ipv6 fd42::2/112 fd42::1,ifconfig 10.8.0.2 255.255.255.0'\n"), 0o600)
 		m.w(">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.5,1194,,,\r\n>BYTECOUNT:100,200\r\n")
 		cmds = append(cmds, readCmd(m.r)) // signal SIGTERM on Stop
@@ -158,7 +167,7 @@ func TestAdapterConnectTrafficStop(t *testing.T) {
 	}
 	cmds := <-got
 	pw, _ := os.ReadFile(filepath.Join(a.WorkDir, "openvpn.mgmt"))
-	want := []string{"", "state on", "bytecount 1", "hold release", `username "Auth" "al\"ice"`, `password "Auth" "p\\ss"`, "cfg-has-key=true", "signal SIGTERM"}
+	want := []string{"", "state on", "bytecount 1", "hold release", `username "Auth" "al\"ice"`, `password "Auth" "p\\ss"`, "cfg-removed=true", "signal SIGTERM"}
 	for i, w := range want {
 		if i == 0 {
 			continue // the random management password, checked below
@@ -267,4 +276,51 @@ func boolStr(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// The client's own DCO adapter is created before openvpn.exe starts; if that fails, nothing runs.
+func TestAdapterEnsuresOwnAdapter(t *testing.T) {
+	a, p, sec := newTestAdapter(t, 1, false)
+	started := false
+	a.StartProc = func(string, ...string) (*engine.Process, error) {
+		started = true
+		return nil, errors.New("must not start")
+	}
+	a.EnsureAdapter = func(context.Context) error { return errors.New("tapctl: access denied") }
+	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed || !strings.Contains(err.Error(), "cvpn-ovpn") {
+		t.Fatalf("err = %v, want ENGINE_START_FAILED naming the adapter", err)
+	}
+	if started {
+		t.Fatal("openvpn.exe started without its adapter")
+	}
+}
+
+func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
+	a := New("openvpn.exe", "tapctl.exe", t.TempDir(), engine.Lock{})
+	a.Verify = func(p string) error {
+		if p == "tapctl.exe" {
+			return engine.ErrIntegrity
+		}
+		return nil
+	}
+	a.adapterExists = func(string) bool { return false }
+	ran := false
+	a.runTapctl = func(context.Context, string, ...string) error { ran = true; return nil }
+	if err := a.ensureAdapter(context.Background()); !errors.Is(err, engine.ErrIntegrity) || ran {
+		t.Fatalf("ensureAdapter with a tampered tapctl.exe: err %v, ran %v", err, ran)
+	}
+	a.Verify = func(string) error { return nil }
+	var args []string
+	a.runTapctl = func(_ context.Context, _ string, x ...string) error { args = x; return nil }
+	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name cvpn-ovpn" {
+		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
+	}
+	args = nil
+	a.adapterExists = func(string) bool { return true }
+	if err := a.ensureAdapter(context.Background()); err != nil || args != nil {
+		t.Fatalf("existing adapter recreated: err %v, args %v", err, args)
+	}
 }

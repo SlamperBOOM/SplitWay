@@ -66,3 +66,39 @@ func TestLoadLock(t *testing.T) {
 		t.Fatal("unknown field accepted")
 	}
 }
+
+func TestLoadLockV2(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "engines.lock")
+	cases := []struct {
+		name, body string
+		ok         bool
+	}{
+		{"zip with paths", `{"engines":[{"name":"d","version":"1","url":"u","sha256":"ab","license":"MIT","extract":"zip","binaries":{"win11/ovpn-dco.inf":"cd"}}]}`, true},
+		{"msi with source", `{"engines":[{"name":"o","version":"1","url":"u","sha256":"ab","license":"GPL-2.0","extract":"msi","binaries":{"openvpn.exe":"cd"},"source":[{"url":"s","sha256":"ef"}]}]}`, true},
+		{"binaries without extract", `{"engines":[{"name":"o","version":"1","url":"u","sha256":"ab","license":"MIT","binaries":{"a.exe":"cd"}}]}`, false},
+		{"unknown extract", `{"engines":[{"name":"o","version":"1","url":"u","sha256":"ab","license":"MIT","extract":"rar","binaries":{"a.exe":"cd"}}]}`, false},
+		{"duplicate base names", `{"engines":[{"name":"o","version":"1","url":"u","sha256":"ab","license":"MIT","extract":"zip","binaries":{"x/a.dll":"cd","y/a.dll":"ef"}}]}`, false},
+		{"duplicate across entries", `{"engines":[{"name":"o","version":"1","url":"u","sha256":"ab","license":"MIT","extract":"zip","binaries":{"a.dll":"cd"}},{"name":"p","version":"1","url":"v","sha256":"ab","license":"MIT","extract":"zip","binaries":{"z/A.dll":"ef"}}]}`, false},
+	}
+	for _, c := range cases {
+		writeFile(t, p, c.body)
+		l, err := LoadLock(p)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: err = %v, want ok=%v", c.name, err, c.ok)
+		}
+		if c.ok && c.name == "msi with source" && (len(l.Engines[0].Source) != 1 || l.Engines[0].Source[0].SHA256 != "ef" || l.Engines[0].Extract != "msi") {
+			t.Errorf("%s: decoded %+v", c.name, l.Engines[0])
+		}
+	}
+}
+
+func TestVerifyBinaryByBaseName(t *testing.T) {
+	dir := t.TempDir()
+	inf := filepath.Join(dir, "ovpn-dco.inf")
+	hash := writeFile(t, inf, "driver inf")
+	lock := Lock{Engines: []LockEntry{{Name: "ovpn-dco", Extract: "zip", Binaries: map[string]string{"win11/ovpn-dco.inf": hash}}}}
+	if err := lock.VerifyBinary(inf); err != nil {
+		t.Fatalf("archive path key not matched by base name: %v", err)
+	}
+}

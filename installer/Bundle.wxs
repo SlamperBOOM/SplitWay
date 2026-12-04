@@ -1,11 +1,10 @@
 <!--
   CustomVPNClientSetup.exe (WiX 5 Burn bundle). Built by installer/build.ps1 after every engine
-  file is verified against engines/engines.lock; Burn checks each embedded package against the
+  file is verified against engines/engines.lock; Burn checks the embedded package against the
   hash it recorded at build time before running it.
-  Chain: the pinned OpenVPN and AmneziaWG MSIs, then CustomVPNClient.msi. An engine that is
-  already installed is detected and skipped. The engines are Permanent: uninstalling the bundle
-  leaves them, since the user may have installed them before or use them on their own; they keep
-  their own Apps entries and can be removed there.
+  Chain: only CustomVPNClient.msi, which carries every engine privately (feature 002). The bundle
+  stays (same UpgradeCode) so installing it replaces the 0.1.x bundle entry in Apps. The OpenVPN
+  and AmneziaWG packages that 0.1.x chained were Permanent; they stay installed and unused.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
   <Bundle Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
@@ -14,8 +13,6 @@
       <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" SuppressOptionsUI="yes" ShowVersion="yes" />
     </BootstrapperApplication>
     <Chain>
-      <MsiPackage Id="OpenVPN" SourceFile="$(var.OpenVpnMsi)" Permanent="yes" Visible="yes" />
-      <MsiPackage Id="AmneziaWG" SourceFile="$(var.AwgMsi)" Permanent="yes" Visible="yes" />
       <MsiPackage Id="CustomVPNClient" SourceFile="$(var.ClientMsi)" />
     </Chain>
   </Bundle>

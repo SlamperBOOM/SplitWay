@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,44 +17,57 @@ import (
 	"customvpnclient/internal/profile"
 )
 
-type fakeEngine struct {
-	mu     sync.Mutex
-	calls  []string
-	rx     atomic.Uint64
-	tx     atomic.Uint64
-	gone   atomic.Bool
-	confOK atomic.Bool // config file present with the key while installing
+type fakeTunnel struct {
+	mu      sync.Mutex
+	upErr   error
+	uapi    string
+	addrs   []netip.Prefix
+	ups     int
+	closes  int
+	rx, tx  atomic.Uint64
+	statErr atomic.Bool
+	// adapterDown: the OS reports the adapter not operational
+	adapterDown atomic.Bool
 }
 
-func newFake(t *testing.T) (*Adapter, *fakeEngine, profile.Profile, engine.Secrets) {
+func (f *fakeTunnel) Up(_ context.Context, name string, _ int, uapi string, addrs []netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ups++
+	if name != TunnelName {
+		return errors.New("wrong adapter name " + name)
+	}
+	f.uapi, f.addrs = uapi, addrs
+	return f.upErr
+}
+
+func (f *fakeTunnel) Stats() (uint64, uint64, error) {
+	if f.statErr.Load() {
+		return 0, 0, errors.New("device closed")
+	}
+	return f.rx.Load(), f.tx.Load(), nil
+}
+
+func (f *fakeTunnel) Close() error {
+	f.mu.Lock()
+	f.closes++
+	f.mu.Unlock()
+	return nil
+}
+
+func newFake(t *testing.T) (*Adapter, *fakeTunnel, profile.Profile, engine.Secrets) {
 	t.Helper()
 	s, sec := sample(t)
 	raw, _ := json.Marshal(s)
-	f := &fakeEngine{}
-	a := New("amneziawg.exe", t.TempDir(), engine.Lock{})
+	f := &fakeTunnel{}
+	a := New(filepath.Join(t.TempDir(), "wintun.dll"), engine.Lock{})
 	a.Verify = func(string) error { return nil }
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("198.51.100.77")}, nil
 	}
-	a.Run = func(_ context.Context, _ string, args ...string) error {
-		f.mu.Lock()
-		f.calls = append(f.calls, strings.Join(args, " "))
-		f.mu.Unlock()
-		if args[0] == "/uninstalltunnelservice" {
-			time.AfterFunc(100*time.Millisecond, func() { f.gone.Store(true) }) // removed asynchronously, like the real service
-		}
-		if args[0] == "/installtunnelservice" {
-			b, _ := os.ReadFile(args[1])
-			f.confOK.Store(strings.Contains(string(b), sec[profile.SecretPrivateKey]) && strings.Contains(string(b), "Table = off"))
-		}
-		return nil
-	}
-	a.Stats = func(alias string) (uint64, uint64, error) {
-		if alias != TunnelName || f.gone.Load() {
-			return 0, 0, errors.New("not found")
-		}
-		return f.rx.Load(), 10 + f.tx.Load(), nil
-	}
+	a.NewTunnel = func() tunnel { return f }
+	a.Gone = func(string) bool { return true }
+	a.AdapterUp = func(string) bool { return !f.adapterDown.Load() }
 	a.PollInterval = 20 * time.Millisecond
 	a.StallAfter = 150 * time.Millisecond
 	return a, f, profile.Profile{Protocol: profile.AmneziaWG, Settings: raw}, engine.Secrets(sec)
@@ -85,12 +99,17 @@ func TestAdapterUpTrafficStop(t *testing.T) {
 	if x.Interface != TunnelName || x.HasIPv6 || x.DNS[0].String() != "1.1.1.1" || x.ServerIPs[0].String() != "198.51.100.77" {
 		t.Fatalf("exit %+v", x)
 	}
-	// rx stays 0: an idle tunnel is up; the session's probe checks that the server answers
 	if _, err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !f.confOK.Load() {
-		t.Fatal("tunnel installed without a complete config")
+	f.mu.Lock()
+	uapi, addrs := f.uapi, f.addrs
+	f.mu.Unlock()
+	if !strings.Contains(uapi, "endpoint=198.51.100.77:41287\n") || !strings.Contains(uapi, "random_trailers=true") {
+		t.Fatalf("device got an incomplete config:\n%s", uapi)
+	}
+	if len(addrs) != 1 || addrs[0].String() != "10.8.1.5/32" {
+		t.Fatalf("addresses %v", addrs)
 	}
 	waitEvent(t, a, func(e engine.Event) bool { return e.Kind == engine.StateChanged && e.Up })
 	f.rx.Store(5000)
@@ -101,38 +120,49 @@ func TestAdapterUpTrafficStop(t *testing.T) {
 	if err := a.Stop(ctx); err != nil {
 		t.Fatal("second Stop:", err)
 	}
-	if _, err := os.Stat(a.confPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("config with the private key left after Stop")
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.calls[0] != "/installtunnelservice "+a.confPath() || f.calls[len(f.calls)-1] != "/uninstalltunnelservice "+TunnelName {
-		t.Fatalf("calls %v", f.calls)
+	if f.closes != 1 {
+		t.Fatalf("device closed %d times, want 1", f.closes)
+	}
+	// Keys go to the device in memory only (plan, Constitution VI).
+	if ents, _ := os.ReadDir(a.WorkDir); len(ents) != 0 {
+		t.Fatalf("files written to the work dir: %v", ents)
 	}
 }
 
-func TestAdapterNeverAppears(t *testing.T) {
+func TestAdapterStartFails(t *testing.T) {
 	a, f, p, sec := newFake(t)
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
-	f.gone.Store(true) // the tunnel service never creates its adapter
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	if _, err := a.Start(ctx); engine.CodeOf(err) != engine.EngineStartFailed {
+	f.upErr = errors.New("create adapter cvpn-awg: access denied")
+	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed {
 		t.Fatalf("err = %v, want ENGINE_START_FAILED", err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if last := f.calls[len(f.calls)-1]; last != "/uninstalltunnelservice "+TunnelName {
-		t.Fatalf("tunnel left installed after failed start: %v", f.calls)
+	// Up closes what it opened itself; the adapter must not keep a half-open device either.
+	if err := a.Stop(context.Background()); err != nil || f.closes != 0 {
+		t.Fatalf("Stop after failed start: err %v, closes %d", err, f.closes)
+	}
+}
+
+func TestAdapterWintunIntegrity(t *testing.T) {
+	a, f, p, sec := newFake(t)
+	a.Verify = func(string) error { return engine.ErrIntegrity }
+	if _, err := a.Prepare(context.Background(), p, sec); engine.CodeOf(err) != engine.EngineStartFailed {
+		t.Fatalf("Prepare with a tampered wintun.dll: %v", err)
+	}
+	if f.ups != 0 {
+		t.Fatal("device started with an unverified wintun.dll")
 	}
 }
 
 func TestAdapterDetectsDrop(t *testing.T) {
-	for name, cause := range map[string]func(*fakeEngine){
-		"adapter removed": func(f *fakeEngine) { f.gone.Store(true) },
-		"server silent": func(f *fakeEngine) { // sending goes on, nothing comes back
+	for name, cause := range map[string]func(*fakeTunnel){
+		"device gone": func(f *fakeTunnel) { f.statErr.Store(true) },
+		// Disabling the Wintun adapter leaves the device running and silent (002 lab 2026-12-02).
+		"adapter disabled": func(f *fakeTunnel) { f.adapterDown.Store(true) },
+		"server silent": func(f *fakeTunnel) { // sending goes on (handshake retries), nothing comes back
 			go func() {
 				for range 100 {
 					f.tx.Add(100)
@@ -150,7 +180,8 @@ func TestAdapterDetectsDrop(t *testing.T) {
 			if _, err := a.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			defer a.Stop(ctx) //nolint:errcheck
+			defer a.Stop(ctx)                                                              //nolint:errcheck
+			waitEvent(t, a, func(e engine.Event) bool { return e.Kind == engine.Traffic }) // one healthy poll first
 			cause(f)
 			e := waitEvent(t, a, func(e engine.Event) bool { return e.Kind == engine.StateChanged && !e.Up })
 			if e.Reason == "" {
@@ -163,15 +194,38 @@ func TestAdapterDetectsDrop(t *testing.T) {
 // Stop returns only after the adapter is gone, so an immediate reconnect never mistakes the dying
 // adapter for the new one (lab 2026-11-29).
 func TestStopWaitsForAdapterRemoval(t *testing.T) {
-	a, f, p, sec := newFake(t)
+	a, _, p, sec := newFake(t)
+	var gone atomic.Bool
+	a.Gone = func(string) bool { return gone.Load() }
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	time.AfterFunc(100*time.Millisecond, func() { gone.Store(true) })
 	_ = a.Stop(context.Background())
-	if !f.gone.Load() {
+	if !gone.Load() {
 		t.Fatal("Stop returned while the tunnel adapter still existed")
+	}
+}
+
+// A dual-stack server name must not pin the tunnel to IPv6 on an IPv4-only network.
+func TestPrepareEndpointPrefersIPv4(t *testing.T) {
+	a, f, p, sec := newFake(t)
+	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("2001:db8::77"), netip.MustParseAddr("198.51.100.77")}, nil
+	}
+	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(context.Background()) //nolint:errcheck
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !strings.Contains(f.uapi, "endpoint=198.51.100.77:41287\n") {
+		t.Fatalf("endpoint is not the IPv4 address:\n%s", f.uapi)
 	}
 }

@@ -18,23 +18,27 @@ import (
 	"customvpnclient/internal/session"
 )
 
-// engines locates the pinned binaries. sing-box ships next to vpnsvc.exe; OpenVPN and
-// AmneziaWG are installed from their pinned MSIs into Program Files. Every launch re-hashes
-// the binary against engines.lock (contract rule 6).
+// engines locates the pinned files, all inside the install folder (feature 002): sing-box and
+// OpenVPN under engines\, the ovpn-dco driver package under engines\ovpn-dco, wintun.dll next to
+// vpnsvc.exe. Every use re-hashes the file against engines.lock (contract rule 6).
 type engines struct {
-	lock                      engine.Lock
-	lockErr                   error
-	singBox, openVPN, amnezia string
+	lock                                     engine.Lock
+	lockErr                                  error
+	self                                     string // vpnsvc.exe: owns the in-process AmneziaWG socket (WFP permit)
+	singBox, openVPN, tapctl, dcoInf, wintun string
 }
 
 func findEngines() engines {
 	exe, _ := os.Executable()
-	dir := filepath.Join(filepath.Dir(exe), "engines")
-	pf := os.Getenv("ProgramFiles")
+	root := filepath.Dir(exe)
+	dir := filepath.Join(root, "engines")
 	e := engines{
+		self:    exe,
 		singBox: filepath.Join(dir, "sing-box", "sing-box.exe"),
-		openVPN: filepath.Join(pf, "OpenVPN", "bin", "openvpn.exe"),
-		amnezia: filepath.Join(pf, "AmneziaWG", "amneziawg.exe"),
+		openVPN: filepath.Join(dir, "openvpn", "openvpn.exe"),
+		tapctl:  filepath.Join(dir, "openvpn", "tapctl.exe"),
+		dcoInf:  filepath.Join(dir, "ovpn-dco", "ovpn-dco.inf"),
+		wintun:  filepath.Join(root, "wintun.dll"),
 	}
 	e.lock, e.lockErr = engine.LoadLock(filepath.Join(dir, "engines.lock"))
 	return e
@@ -50,13 +54,14 @@ func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engin
 		}
 		switch p.Protocol {
 		case profile.OpenVPN:
-			a := openvpn.New(e.openVPN, workDir, e.lock)
+			a := openvpn.New(e.openVPN, e.tapctl, workDir, e.lock)
 			a.Resolve = servers.lookup
 			return session.Engine{Adapter: a, Sidecar: e.openVPN}, nil
 		case profile.AmneziaWG:
-			a := awg.New(e.amnezia, workDir, e.lock)
+			a := awg.New(e.wintun, e.lock)
+			a.WorkDir = workDir
 			a.Resolve = servers.lookup
-			return session.Engine{Adapter: a, Sidecar: e.amnezia}, nil
+			return session.Engine{Adapter: a, Sidecar: e.self}, nil
 		}
 		return session.Engine{}, fmt.Errorf("protocol %q is not supported in this version", p.Protocol)
 	}
@@ -91,30 +96,42 @@ func (s *serverLookup) lookup(ctx context.Context, host string) ([]netip.Addr, e
 	return ips, nil
 }
 
-// staleExits removes what a crashed session can leave: running engine processes, the AmneziaWG
-// tunnel service, and the metric-9000 routes on both exit adapters (the OpenVPN DCO adapter
-// persists, spike S-4).
+// legacyAWGService is the per-tunnel service amneziawg.exe created for 0.1.x connections.
+const legacyAWGService = "AmneziaWGTunnel$" + awg.TunnelName
+
+// staleExits removes what a crashed session or the previous version can leave (002
+// contracts/vpnsvc-install.md): engine processes started from the client's own paths only, the
+// metric-9000 exit routes on the client's adapters and on the 0.1.x OpenVPN adapter, and the
+// 0.1.x AmneziaWG tunnel service. The in-process AmneziaWG adapter vanishes with the process.
 type staleExits struct {
-	routes  windows.RouteManager
-	workDir string
-	e       engines
+	routes        windows.RouteManager
+	e             engines
+	kill          func(exe string) (int, error)
+	deleteService func(name string) (bool, error)
+}
+
+func newStaleExits(routes windows.RouteManager, e engines) staleExits {
+	return staleExits{routes: routes, e: e, kill: windows.KillByPath, deleteService: windows.DeleteServiceIfExists}
 }
 
 func (s staleExits) RemoveStale() ([]string, error) {
 	var removed []string
 	// A crashed service leaves its children running: sing-box would keep the TUN up unmanaged.
+	// Never a process from another path: it could be the user's own OpenVPN (FR-003).
 	for _, exe := range []string{s.e.singBox, s.e.openVPN} {
-		if n, _ := windows.KillByPath(exe); n > 0 {
+		if n, _ := s.kill(exe); n > 0 {
 			removed = append(removed, filepath.Base(exe))
 		}
 	}
-	_ = s.routes.RemoveExitRoute(openvpn.DCOAdapter)
-	_ = s.routes.RemoveExitRoute(awg.TunnelName)
-	removed = append(removed, openvpn.DCOAdapter+" route", awg.TunnelName+" route")
-	if _, err := os.Stat(s.e.amnezia); err == nil {
-		// Stop on a fresh adapter only uninstalls the tunnel service and deletes its config.
-		_ = awg.New(s.e.amnezia, s.workDir, s.e.lock).Stop(context.Background())
-		removed = append(removed, awg.TunnelName)
+	for _, alias := range []string{openvpn.DCOAdapter, awg.TunnelName, openvpn.LegacyDCOAdapter} {
+		_ = s.routes.RemoveExitRoute(alias)
+		removed = append(removed, alias+" route")
+	}
+	if ok, err := s.deleteService(legacyAWGService); ok {
+		if err != nil {
+			return removed, fmt.Errorf("remove %s: %w", legacyAWGService, err)
+		}
+		removed = append(removed, legacyAWGService)
 	}
 	return removed, nil
 }

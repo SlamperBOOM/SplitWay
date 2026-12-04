@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ func TestReconnectKillSwitchOff(t *testing.T) {
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
 	e.setMode("p", "down")
-	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 2; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 3; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("attempts do not advance: %+v", e.m.Status())
 		}
@@ -181,7 +182,7 @@ func TestReconnectVerifyFailureRestartsDataPlane(t *testing.T) {
 	e.verify = errors.New("probe: no answer")
 	e.mu.Unlock()
 	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
-	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 2; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 3; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("attempts do not advance: %+v", e.m.Status())
 		}
@@ -192,5 +193,52 @@ func TestReconnectVerifyFailureRestartsDataPlane(t *testing.T) {
 	e.waitState(t, Connected)
 	if e.dp.starts < 2 {
 		t.Fatalf("data plane never restarted after a failed probe: starts %d", e.dp.starts)
+	}
+}
+
+// While sing-box's TUN is up the system reports no physical resolver; a reconnect must not read
+// that as a config change and restart the data plane (002 lab run 4: bypass broke on AWG).
+func TestReconnectKeepsDataPlaneWhenLocalDNSHidden(t *testing.T) {
+	pe := newPolicyEnv(t)
+	var calls int
+	pe.m.d.LocalDNS = func() []netip.Addr {
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		calls++
+		if calls == 1 {
+			return []netip.Addr{netip.MustParseAddr("192.168.1.1")}
+		}
+		return nil
+	}
+	_ = pe.m.Connect("p1")
+	pe.waitState(t, Connected)
+	pe.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
+	pe.waitHistory(t, "Connected,Reconnecting,Connected")
+	if pe.dp.starts != 1 || !strings.Contains(pe.dp.config, "192.168.1.1") {
+		t.Fatalf("data plane restarted or lost the local resolver: starts %d", pe.dp.starts)
+	}
+}
+
+// One failed probe while the server is away must not restart the data plane: bypassed traffic
+// depends on it (User Story 5, scenario 1).
+func TestReconnectSingleVerifyFailureKeepsDataPlane(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
+	_ = e.m.Connect("p")
+	e.waitState(t, Connected)
+	e.mu.Lock()
+	e.verify = errors.New("probe: no answer")
+	e.mu.Unlock()
+	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
+	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no attempt: %+v", e.m.Status())
+		}
+	}
+	e.mu.Lock()
+	e.verify = nil
+	e.mu.Unlock()
+	e.waitState(t, Connected)
+	if e.dp.starts != 1 {
+		t.Fatalf("data plane restarted after one failed probe: starts %d", e.dp.starts)
 	}
 }

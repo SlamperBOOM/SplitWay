@@ -6,10 +6,17 @@
       "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-windows-amd64.zip",
       "sha256": "99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df",
       "license": "GPL-3.0-or-later (with name-use clause); separate process only",
+      "extract": "zip",
       "binaries": {
         "sing-box.exe": "8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9",
         "libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928"
       },
+      "source": [
+        {
+          "url": "https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.4.tar.gz",
+          "sha256": "0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18"
+        }
+      ],
       "note": "Hashes from the artifact the user downloaded 2026-11-11; fetched and verified by tools/fetchengines 2026-11-11. Build tags include with_wireguard and with_openvpn; no AmneziaWG"
     },
     {
@@ -17,22 +24,53 @@
       "version": "2.7.9-I001",
       "url": "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.9-I001-amd64.msi",
       "sha256": "47abc38a15c217b848fe099332a8523500fcbf2ebf8a1eaa7d5648c6e75079aa",
-      "license": "GPL-2.0; separate process only",
-      "note": "MSI installs to %ProgramFiles%\\OpenVPN; binaries hashed from an administrative extract (msiexec /a) 2026-11-12, checked by the service before each launch. Fetched and verified by tools/fetchengines 2026-11-11",
+      "license": "GPL-2.0 (openvpn.exe, tapctl.exe; separate processes only), Apache-2.0 (OpenSSL), BSD-3-Clause (pkcs11-helper), Microsoft Visual C++ redistributable (vcruntime140.dll)",
+      "extract": "msi",
       "binaries": {
-        "openvpn.exe": "0b9b5ad60279b912ae826da5e13a57750fdc918d9ec28b73f031aaffef8dd485"
-      }
+        "openvpn.exe": "0b9b5ad60279b912ae826da5e13a57750fdc918d9ec28b73f031aaffef8dd485",
+        "libcrypto-3-x64.dll": "53d5c80a68d4c57e0a7d2673a3193cb18c480c1a7c01804cc8a84b63a32ad699",
+        "libssl-3-x64.dll": "3c8902e9c694bfb851fad0e1258aafc16e1b2cd1b6ceac2ad922301fbb9a8489",
+        "libpkcs11-helper-1.dll": "fdd5d8247b1a9162038ba3bd8c8aa7c0e561d4ab60c4f190ecfefd175d0018b3",
+        "vcruntime140.dll": "c51c64dfb7c445ecf0001f69c27e13299ddcfba0780efa72b866a7487b7491c7",
+        "tapctl.exe": "69f2e154a75ae48a981054eacddbf01657336df85b6eea779705505bf9da6b92"
+      },
+      "source": [
+        {
+          "url": "https://swupdate.openvpn.org/community/releases/openvpn-2.7.9.tar.gz",
+          "sha256": "c42a6ed892ddfe2d6e3317a5040f19bec5827564affb2fe3f2b3904a94daacb1"
+        },
+        {
+          "url": "https://github.com/OpenVPN/openvpn-build/archive/refs/tags/OpenVPN-2.7.9-I001.tar.gz",
+          "sha256": "c9d21c4005d4e3e06c0f247aacd3ccb7be989f191f5d9f88dd65acef5c46c542"
+        }
+      ],
+      "note": "Feature 002: six files taken from an administrative extract (msiexec /a) of the pinned MSI and installed privately under engines\\openvpn; the MSI itself is not installed. Hashes taken 2026-11-30. Source archives hashed 2026-11-30 for the GPL written offer"
     },
     {
-      "name": "amneziawg",
-      "version": "3.1.0",
-      "url": "https://github.com/amnezia-vpn/amneziawg-windows-client/releases/download/3.1.0/amneziawg-amd64-3.1.0.msi",
-      "sha256": "a1b48ea8699cd347832a3691d832004574ef8ad65bcf887611ac8acb99b7de8b",
+      "name": "ovpn-dco",
+      "version": "2.8.15",
+      "url": "https://github.com/OpenVPN/ovpn-dco-win/releases/download/2.8.15/ovpn-dco-win-2.8.15-amd64.zip",
+      "sha256": "a12f690000b6d9232fa929f2e8a9a3a1f07aa99f29b821aac9d36e08528d5701",
       "license": "MIT",
-      "note": "AmneziaWG 3.1 exit chosen by T012 after spike S-1 passed. MSI installs to %ProgramFiles%\\AmneziaWG; binary hashed from an administrative extract 2026-11-12. Fetched and verified by tools/fetchengines 2026-11-11",
+      "extract": "zip",
       "binaries": {
-        "amneziawg.exe": "ba446f6e1a4093e43a65d6ff45f4b8c7b6485dc419327eedaa1a218549740e3a"
-      }
+        "win11/ovpn-dco.inf": "866994a81f5b953154f090159722ab3ca0061180751c804ca0e0a65d413ac022",
+        "win11/ovpn-dco.sys": "fa51f612e982b7f9849af936636d2058398be06ab598668646d26311ef6a108b",
+        "win11/ovpn-dco.cat": "0b9a174e90ad2cd365669b4ee129c61ef6126717e38cb7f6626d91154b069fbb"
+      },
+      "note": "OpenVPN data channel offload driver (win11 build, DriverVer 2.8.15.0), installed by vpnsvc install with pnputil. Hashed 2026-11-30"
+    },
+    {
+      "name": "wintun",
+      "version": "0.14.1",
+      "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+      "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
+      "license": "Wintun Prebuilt Binaries License (unmodified DLL)",
+      "extract": "zip",
+      "binaries": {
+        "wintun/bin/amd64/wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+      },
+      "note": "Virtual adapter for the in-process AmneziaWG exit; ships next to vpnsvc.exe. Hashed 2026-11-30"
     }
   ]
 }

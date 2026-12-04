@@ -1,9 +1,10 @@
 <!--
   CustomVPNClient MSI (WiX 5). Built by installer/build.ps1, which verifies every engine file
-  against engines/engines.lock first. Installs the service and GUI into Program Files, the
-  pinned sing-box with its lock file, registers the service through `vpnsvc install` (one source
-  for its recovery settings), starts it, and adds a Start menu shortcut. OpenVPN and AmneziaWG
-  come from their own pinned MSIs, chained before this one by Bundle.wxs.
+  against engines/engines.lock first. Installs the service and GUI into Program Files with every
+  engine privately (feature 002): sing-box, the OpenVPN files, the ovpn-dco driver package,
+  wintun.dll, the lock file and the licences. `vpnsvc install` registers the service (one source
+  for its recovery settings), adds the driver package and creates the cvpn-ovpn adapter; the
+  service is started and a Start menu shortcut added. No other program is installed.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
@@ -15,7 +16,10 @@
       <Directory Id="INSTALLFOLDER" Name="CustomVPNClient">
         <Directory Id="EnginesDir" Name="engines">
           <Directory Id="SingBoxDir" Name="sing-box" />
+          <Directory Id="OpenVpnDir" Name="openvpn" />
+          <Directory Id="DcoDir" Name="ovpn-dco" />
         </Directory>
+        <Directory Id="LicensesDir" Name="licenses" />
       </Directory>
     </StandardDirectory>
 
@@ -39,18 +43,58 @@
       <Component Directory="SingBoxDir">
         <File Source="$(var.EnginesDir)\bin\sing-box\libcronet.dll" KeyPath="yes" />
       </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\openvpn.exe" KeyPath="yes" />
+      </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\libcrypto-3-x64.dll" KeyPath="yes" />
+      </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\libssl-3-x64.dll" KeyPath="yes" />
+      </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\libpkcs11-helper-1.dll" KeyPath="yes" />
+      </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\vcruntime140.dll" KeyPath="yes" />
+      </Component>
+      <Component Directory="OpenVpnDir">
+        <File Source="$(var.EnginesDir)\bin\openvpn\tapctl.exe" KeyPath="yes" />
+      </Component>
+      <Component Directory="DcoDir">
+        <File Source="$(var.EnginesDir)\bin\ovpn-dco\ovpn-dco.inf" KeyPath="yes" />
+      </Component>
+      <Component Directory="DcoDir">
+        <File Source="$(var.EnginesDir)\bin\ovpn-dco\ovpn-dco.sys" KeyPath="yes" />
+      </Component>
+      <Component Directory="DcoDir">
+        <File Source="$(var.EnginesDir)\bin\ovpn-dco\ovpn-dco.cat" KeyPath="yes" />
+      </Component>
+      <Component>
+        <!-- Loaded by vpnsvc.exe from its own folder for the in-process AmneziaWG exit. -->
+        <File Source="$(var.EnginesDir)\bin\wintun\wintun.dll" KeyPath="yes" />
+      </Component>
+      <Files Directory="LicensesDir" Include="$(var.LicensesDir)\*.txt" />
     </ComponentGroup>
 
     <Feature Id="Main">
       <ComponentGroupRef Id="App" />
     </Feature>
 
+    <!-- Undoes InstallService if the install fails after it: a rolled-back setup left a registered
+         service without files (002 lab run 8). Rollback runs before the files are removed. -->
+    <CustomAction Id="RollbackInstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="rollback" Impersonate="no" Return="ignore" />
     <CustomAction Id="InstallService" FileRef="vpnsvc.exe" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
     <!-- Also removes the "start with Windows" logon entry the service may have written. -->
     <CustomAction Id="UninstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="InstallService" After="InstallFiles" Condition="NOT Installed" />
-      <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot;" />
+      <!-- Fresh installs only: on an upgrade the service predates this package and a rollback
+           restores the old version, which still needs it. -->
+      <Custom Action="RollbackInstallService" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="InstallService" After="RollbackInstallService" Condition="NOT Installed" />
+      <!-- Not while a newer version replaces this one: its `vpnsvc install` keeps the service, adapter,
+           driver and logon entry; removing them here raced the new adapter creation (002 lab run 2). -->
+      <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
     </InstallExecuteSequence>
   </Package>
 </Wix>

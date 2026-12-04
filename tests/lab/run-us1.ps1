@@ -34,8 +34,8 @@ function DefaultRoutes { (Get-NetRoute -DestinationPrefix '0.0.0.0/0', '0.0.0.0/
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
     $tun = [bool](Get-NetAdapter -Name cvpn-tun -ErrorAction SilentlyContinue)
-    $awg = [bool](Get-Service 'AmneziaWGTunnel$cvpn-awg' -ErrorAction SilentlyContinue)
-    "engine processes $p, TUN $tun, awg tunnel service $awg, default routes: $(DefaultRoutes)"
+    $awg = [bool](Get-NetAdapter -Name cvpn-awg -ErrorAction SilentlyContinue)
+    "engine processes $p, TUN $tun, awg adapter $awg, default routes: $(DefaultRoutes)"
 }
 function StopService {
     if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
@@ -79,13 +79,14 @@ function WaitSession([string[]]$states, [int]$seconds) {
 }
 function Brief($p) { "$($p.name) [$($p.protocol)] killSwitch=$($p.killSwitch)" }
 # Engine-side logs after a failed connect: openvpn's own --log (verb 3, no keys) and the
-# AmneziaWG ring log (amneziawg.exe /dumplog prints it to stdout).
+# AmneziaWG lines of the service log (the engine runs inside vpnsvc since feature 002).
 function EngineLogs([string]$protocol) {
     if ($protocol -eq 'openvpn') {
         $f = Join-Path $env:ProgramData 'CustomVPNClient\run\openvpn.log'
         if (Test-Path $f) { Log "openvpn.log tail:`n$((Get-Content $f -Tail 25) -join "`n")" } else { Log 'no openvpn.log' }
     } else {
-        $out = & "$env:ProgramFiles\AmneziaWG\amneziawg.exe" /dumplog 2>&1 | Where-Object { "$_" -match 'cvpn-awg|handshake|Handshake|error|Error' } | Select-Object -Last 25
+        $f = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+        $out = if (Test-Path $f) { Get-Content $f -Tail 400 | Where-Object { "$_" -match 'amneziawg|cvpn-awg' } | Select-Object -Last 25 } else { @('no vpnsvc.log') }
         Log "amneziawg log tail:`n$($out -join "`n")"
     }
 }
@@ -99,21 +100,12 @@ try {
 $own = Trace
 Log "baseline: $own; $(Leftovers)"
 
-# --- engines: pinned MSIs from <lab>\engines (local copy: msiexec refuses \\tsclient)
-foreach ($pair in @(@('OpenVPN-*.msi', "$env:ProgramFiles\OpenVPN\bin\openvpn.exe"), @('amneziawg-*.msi', "$env:ProgramFiles\AmneziaWG\amneziawg.exe"))) {
-    if (Test-Path $pair[1]) { continue }
-    $msi = Get-ChildItem "$lab\engines" -Filter $pair[0] | Select-Object -First 1
-    $local = Join-Path $env:TEMP $msi.Name
-    Copy-Item $msi.FullName $local -Force
-    $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$local`"", '/qn', '/norestart' -Wait -PassThru
-    Log "installed $($msi.Name): exit $($p.ExitCode)"
-}
 
 # --- service: copy bundle locally, (re)install, start
 if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
     StopService
     New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe" $dest -Force
+    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
     Copy-Item "$bundle\engines" $dest -Recurse -Force
     Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
 }
@@ -172,7 +164,7 @@ foreach ($name in $ids.Keys) {
         $r = Rpc 'session.disconnect'
         $s = WaitSession @('Disconnected') 15
         $addr = Trace; $left = Leftovers
-        Check 'V1 after disconnect: own address, nothing left' ($s.state -eq 'Disconnected' -and $addr -eq $own -and $left -match 'engine processes 0, TUN False, awg tunnel service False') "state $($s.state); address $addr; $left"
+        Check 'V1 after disconnect: own address, nothing left' ($s.state -eq 'Disconnected' -and $addr -eq $own -and $left -match 'engine processes 0, TUN False, awg adapter False') "state $($s.state); address $addr; $left"
     }
 }
 

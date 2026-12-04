@@ -1,10 +1,10 @@
-# Builds installer\out\CustomVPNClientSetup.exe: a Burn bundle with the pinned OpenVPN and
-# AmneziaWG MSIs and CustomVPNClient.msi (service, GUI, sing-box).
+# Builds installer\out\CustomVPNClientSetup.exe: a Burn bundle around CustomVPNClient.msi
+# (service, GUI, and every engine privately: sing-box, OpenVPN files, ovpn-dco, wintun.dll).
 # Every engine file is verified against engines\engines.lock first; a mismatch stops the build.
 # Needs: Go, Node (frontend), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
 # (`wix extension add -g WixToolset.Bal.wixext/5.0.2`), and the engines fetched with
 # `go run ./tools/fetchengines`.
-param([string]$Version = "0.1.0")
+param([string]$Version = "0.2.0")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $PSScriptRoot "out"
@@ -20,17 +20,12 @@ function Assert-Hash([string]$path, [string]$want) {
 
 # --- verify engines against the lock
 $lock = Get-Content -Raw (Join-Path $engines "engines.lock") | ConvertFrom-Json
-$msis = @{}
 foreach ($e in $lock.engines) {
     $dir = Join-Path $engines "bin\$($e.name)"
     $artifact = Join-Path $dir ([IO.Path]::GetFileName(([uri]$e.url).AbsolutePath))
     Assert-Hash $artifact $e.sha256
-    if ($artifact.EndsWith(".msi")) {
-        $msis[$e.name] = $artifact
-    } else {
-        # Shipped binaries (sing-box): each extracted file must match too.
-        foreach ($b in $e.binaries.PSObject.Properties) { Assert-Hash (Join-Path $dir $b.Name) $b.Value }
-    }
+    # Every shipped file, extracted under its base name, must match too.
+    foreach ($b in $e.binaries.PSObject.Properties) { Assert-Hash (Join-Path $dir (Split-Path $b.Name -Leaf)) $b.Value }
 }
 
 # --- build the service and the GUI
@@ -51,9 +46,10 @@ try {
 $bal = Join-Path $env:USERPROFILE ".wix\extensions\WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll"
 if (-not (Test-Path $bal)) { throw "missing the WiX Bal extension (run: wix extension add -g WixToolset.Bal.wixext/5.0.2)" }
 $msi = Join-Path $bin "CustomVPNClient.msi"
-wix build -arch x64 -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -o $msi (Join-Path $PSScriptRoot "CustomVPNClient.wxs")
+wix build -arch x64 -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
+    -o $msi (Join-Path $PSScriptRoot "CustomVPNClient.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
-wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" -d "OpenVpnMsi=$($msis['openvpn'])" -d "AwgMsi=$($msis['amneziawg'])" `
+wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" `
     -o (Join-Path $out "CustomVPNClientSetup.exe") (Join-Path $PSScriptRoot "Bundle.wxs")
 if ($LASTEXITCODE) { throw "wix build (bundle) failed" }
 Remove-Item (Join-Path $out "*.wixpdb") -ErrorAction SilentlyContinue

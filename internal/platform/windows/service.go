@@ -14,6 +14,9 @@ import (
 // ServiceName is the Windows service name.
 const ServiceName = "CustomVPNClient"
 
+// ErrServiceExists is returned by InstallService when the service is already registered.
+var ErrServiceExists = errors.New("service already exists")
+
 // InstallService registers exePath as an auto-start LocalSystem service that restarts on failure.
 func InstallService(exePath string) error {
 	m, err := mgr.Connect()
@@ -23,7 +26,7 @@ func InstallService(exePath string) error {
 	defer m.Disconnect() //nolint:errcheck
 	if s, err := m.OpenService(ServiceName); err == nil {
 		_ = s.Close()
-		return fmt.Errorf("service %s already exists", ServiceName)
+		return fmt.Errorf("%s: %w", ServiceName, ErrServiceExists)
 	}
 	s, err := m.CreateService(ServiceName, exePath, mgr.Config{
 		DisplayName:  "CustomVPNClient Service",
@@ -124,3 +127,27 @@ type NoopDNS struct{}
 
 func (NoopDNS) Snapshot() (DNSSnapshot, error) { return DNSSnapshot{}, nil }
 func (NoopDNS) Restore(DNSSnapshot) error      { return nil }
+
+// DeleteServiceIfExists stops (waiting up to 5 s) and deletes a service if it is registered.
+// Used once for the 0.1.x AmneziaWG tunnel service (002 research R5).
+func DeleteServiceIfExists(name string) (bool, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return false, err
+	}
+	defer m.Disconnect() //nolint:errcheck
+	s, err := m.OpenService(name)
+	if err != nil {
+		return false, nil
+	}
+	defer s.Close()
+	if st, err := s.Control(svc.Stop); err == nil {
+		for deadline := time.Now().Add(5 * time.Second); st.State != svc.Stopped && time.Now().Before(deadline); {
+			time.Sleep(200 * time.Millisecond)
+			if st, err = s.Query(); err != nil {
+				break
+			}
+		}
+	}
+	return true, s.Delete()
+}

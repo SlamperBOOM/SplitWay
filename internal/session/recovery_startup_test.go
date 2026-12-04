@@ -20,7 +20,7 @@ func TestStartupRecovery(t *testing.T) {
 	}
 
 	filters := &fake.Filters{Current: []windows.Filter{{Name: "stale block", Action: windows.Block}}}
-	adapters := &fake.Adapters{Stale: []string{"CustomVPN TUN", "OpenVPN Data Channel Offload"}}
+	adapters := &fake.Adapters{Stale: []string{"CustomVPN TUN", "cvpn-ovpn"}}
 	dns := &fake.DNS{State: windows.DNSSnapshot{Interfaces: []windows.InterfaceDNS{{Name: "Ethernet", Servers: []netip.Addr{netip.MustParseAddr("172.19.0.2")}}}}}
 
 	r := Recovery{Filters: filters, Adapters: adapters, DNS: dns, Store: st}

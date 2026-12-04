@@ -22,8 +22,8 @@ type Lock struct {
 	Engines []LockEntry `json:"engines"`
 }
 
-// LockEntry pins one downloadable artifact. SHA256 is the hash of the file at URL;
-// Binaries maps executable base names inside an archive to their own hashes.
+// LockEntry pins one downloadable artifact (contracts/engines-lock.md, 002). SHA256 is the hash
+// of the file at URL; Binaries maps member paths (zip) or base names (msi) to their own hashes.
 type LockEntry struct {
 	Name        string            `json:"name"`
 	Version     string            `json:"version"`
@@ -31,8 +31,16 @@ type LockEntry struct {
 	SHA256      string            `json:"sha256"`
 	License     string            `json:"license"`
 	Provisional bool              `json:"provisional,omitempty"`
+	Extract     string            `json:"extract,omitempty"` // "zip" or "msi"; required with Binaries
 	Binaries    map[string]string `json:"binaries,omitempty"`
+	Source      []SourcePin       `json:"source,omitempty"` // upstream sources of GPL binaries
 	Note        string            `json:"note,omitempty"`
+}
+
+// SourcePin names an upstream source archive matching shipped binaries (GPL written offer).
+type SourcePin struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
 }
 
 // LoadLock reads and strictly decodes engines.lock.
@@ -47,7 +55,25 @@ func LoadLock(p string) (Lock, error) {
 	if err := dec.Decode(&l); err != nil {
 		return l, fmt.Errorf("engines.lock: %w", err)
 	}
-	return l, nil
+	return l, l.validate()
+}
+
+// validate enforces the lock rules that JSON decoding cannot: extract mode and unique base names.
+func (l Lock) validate() error {
+	seen := map[string]string{}
+	for _, e := range l.Engines {
+		if len(e.Binaries) > 0 && e.Extract != "zip" && e.Extract != "msi" {
+			return fmt.Errorf("engines.lock: %s: extract must be \"zip\" or \"msi\" when binaries are set", e.Name)
+		}
+		for name := range e.Binaries {
+			base := strings.ToLower(path.Base(name))
+			if prev, ok := seen[base]; ok {
+				return fmt.Errorf("engines.lock: %s: file name %s also pinned by %s", e.Name, base, prev)
+			}
+			seen[base] = e.Name
+		}
+	}
+	return nil
 }
 
 // HashFile returns the lowercase hex SHA-256 of a file, or "" if it cannot be read.
@@ -74,7 +100,7 @@ func (l Lock) VerifyBinary(p string) error {
 	want := ""
 	for _, e := range l.Engines {
 		for name, h := range e.Binaries {
-			if strings.ToLower(name) == base {
+			if strings.ToLower(path.Base(name)) == base {
 				want = h
 			}
 		}

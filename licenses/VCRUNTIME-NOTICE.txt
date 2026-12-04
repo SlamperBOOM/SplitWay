@@ -1,0 +1,9 @@
+vcruntime140.dll is part of the Microsoft Visual C++ Redistributable. It ships
+unmodified, as it comes inside the official OpenVPN 2.7.9-I001 installer, so
+that openvpn.exe runs without a separate runtime installation.
+
+It is distributed under the Microsoft Visual Studio redistribution terms
+("Distributable Code"). See:
+https://learn.microsoft.com/visualstudio/releases/2022/redistribution
+
+Copyright (c) Microsoft Corporation. All rights reserved.

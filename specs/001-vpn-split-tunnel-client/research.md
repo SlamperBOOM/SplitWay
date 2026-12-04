@@ -22,6 +22,8 @@
 
 ## R3. AmneziaWG 3.1
 
+> Superseded for shipping and lifecycle by feature 002 research R1 (2026-11-30): AmneziaWG runs inside vpnsvc on amneziawg-go; amneziawg.exe and its tunnel service are no longer used.
+
 - **Findings**: AmneziaWG 3.1 is announced by Amnezia (self-hosted servers; Amnezia VPN 5.0.1.5+). It targets statistical analysis (varying packet sizes and timing) and uses dynamic headers H1-H4 plus header protection. `amneziawg-go` (MIT) is the userspace core and on Windows is used through `amneziawg-windows` (Wintun-based). Upstream sing-box has no AmneziaWG; Amnezia's sing-box fork adds an `awg` endpoint type carrying the obfuscation fields (Jc, Jmin, Jmax, S1-S4, H1-H4, I1-I5), reported for protocol 2.0. No official source found for 3.1 support in that fork.
 - **Real config (2026-11-08, user lab, Amnezia export `protocol_version` 3.1, container `amnezia-awg2`)**: `[Interface]` carries, besides Jc/Jmin/Jmax, S1-S4, H1-H4 (small integers), I1: `HeaderProtectionKey` (32-byte base64, treated as a secret), `RekeyAfterTime`, `RekeyTimeout`, `RejectAfterTime`, `KeepaliveTimeout`, `MaxHandshakeAttempts` (all ranges such as `100-120`), `RandomTrailers` and `DisableCookies` (`on`); `[Peer] PersistentKeepalive` is a range (`25-35`). Whatever exit S-1 picks must accept all of these keys; a fork that only knows the 2.0 key set cannot speak 3.1.
 - **S-1 run 2026-11-11 (VM CVPN-Lab, amneziawg-windows 3.1.0, partial)**: the MSI installs `amneziawg.exe`, `awg.exe`, `wintun.dll` into `C:\Program Files\AmneziaWG`; `/installtunnelservice` accepts the full 3.1 key set; `Table = off` is honoured (default routes unchanged with AllowedIPs 0.0.0.0/0); a sing-box `direct` outbound with `bind_interface` to a tunnel without any route fails with `connectex: A socket operation was attempted to an unreachable network`, so the fallback needs a route on the tunnel adapter (planned: 0.0.0.0/0 with a very high metric, platform layer). No handshake was seen, but the VM's own public IP equalled the VPN server address, so the lab traffic already went through that server; handshake result pending a rerun without that. Defender flagged only our unsigned helper (`Trojan:Win32/Bearfoos.A!ml`, ML heuristic) and none of the pinned engines; harnesses now avoid custom executables in the VM.
@@ -34,6 +36,8 @@
 - **Alternatives considered**: Embed `amneziawg-go` in our service as a library and run its own netstack: possible but makes us own the tunnel lifecycle and obfuscation parameter handling.
 
 ## R4. OpenVPN
+
+> Superseded for shipping by feature 002 research R3/R4 (2026-11-30): private openvpn.exe under engines\openvpn, own ovpn-dco adapter `cvpn-ovpn`, driver installed by `vpnsvc install`. The arguments below still apply, plus `--dev-node cvpn-ovpn`.
 
 - **Findings**: OpenVPN 2.7 dropped Wintun; win-dco is the default Windows driver with tap-windows6 as fallback; adapters are created on demand. A GitHub issue (#1073) reports route-add errors in 2.7.5 for pushed 0.0.0.0/1 and 128.0.0.0/1 routes.
 - **Decision**: Run `openvpn.exe` as a sidecar with `--route-nopull` and `--pull-filter ignore redirect-gateway` so it never edits system routes. Control and stats via the OpenVPN management interface bound to 127.0.0.1. sing-box sends tunneled flows to the OpenVPN adapter through `bind_interface`.

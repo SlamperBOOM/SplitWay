@@ -41,6 +41,16 @@ func AdapterStats(alias string) (rx, tx uint64, err error) {
 	return row.InOctets, row.OutOctets, nil
 }
 
+// AdapterUp reports whether the adapter exists and is operational (not disabled or unplugged).
+func AdapterUp(alias string) bool {
+	luid, err := AliasToLUID(alias)
+	if err != nil {
+		return false
+	}
+	row := win.MibIfRow2{InterfaceLuid: luid}
+	return win.GetIfEntry2Ex(win.MibIfEntryNormal, &row) == nil && row.OperStatus == win.IfOperStatusUp
+}
+
 // DefaultDNS returns the DNS servers of the adapter Windows would use for internet traffic (the
 // best route to a public address; nothing is sent), unless it is one of exclude (this app's TUN
 // and exit adapters). IPv4 servers come first; nil if none is found.

@@ -14,7 +14,9 @@
 #   run-us5                     V10/V11 kill switch on/off, V12 network change, V13 crash
 #   run-dns                     V8 DNS split (pktmon), V9 IPv6
 #   run-installer -Final        connect, V14 over everything logged so far, both settings on
-# Part 2 (-AfterReboot): run-installer -AfterReboot for V15 and V13 (internet after the reboot).
+# Part 2 (-AfterReboot): run-installer -AfterReboot for V15 and V13 (internet after the reboot),
+# then -RemoveOfficial (uninstalls the official OpenVPN and AmneziaWG, connects every profile),
+# -Uninstall (Q6), and -InstallOnly again (reinstall keeps the profiles).
 # Left to a person, listed at the end: V12 sleep/wake and SC-001 (first connect within 2 minutes).
 # Writes <lab>\results\t106-<time>.txt with one line per run and every FAIL, ABORTED, and
 # measurement line from the runs.
@@ -29,6 +31,20 @@ New-Item -ItemType Directory -Force $results | Out-Null
 $script:total = 0
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
+# Service crash dumps written during this run, from each panic line, and the install log (002:
+# per-script diagnostics printed only tails, which never showed the panic).
+function Diagnostics {
+    $logs = Join-Path $env:ProgramData 'CustomVPNClient\logs'
+    $crash = Join-Path $logs 'crash.log'
+    if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) {
+        $l = @(Get-Content $crash)
+        $heads = @(for ($k = 0; $k -lt $l.Count; $k++) { if ($l[$k] -match '^(panic|fatal error|Exception)') { $k } })
+        foreach ($h in ($heads | Select-Object -Last 3)) { Log "CRASH DUMP:`n$(($l[$h..([Math]::Min($h + 50, $l.Count - 1))]) -join "`n")" }
+        if (-not $heads) { Log "crash.log changed but has no panic line; last lines:`n$(($l | Select-Object -Last 40) -join "`n")" }
+    }
+    $inst = Join-Path $logs 'install.log'
+    if (Test-Path $inst) { Log "install.log:`n$((Get-Content $inst -Tail 10) -join "`n")" }
+}
 function Step([string]$script, [string]$prefix, [string[]]$extra = @()) {
     $t0 = Get-Date
     Log "--- $script $($extra -join ' ')"
@@ -50,6 +66,12 @@ Log "T106 on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version), par
 try {
     if ($AfterReboot) {
         Step 'run-installer.ps1' 'installer' @('-AfterReboot')
+        # Feature 002: the client without the official programs (US2), removal (US4, Q6), and a
+        # reinstall that finds the profiles again (US4 scenario 3).
+        Step 'run-installer.ps1' 'installer' @('-RemoveOfficial')
+        Step 'run-installer.ps1' 'installer' @('-Uninstall')
+        Step 'run-installer.ps1' 'installer' @('-InstallOnly')
+        Diagnostics
         Log "T106 part 2: $script:total failure(s)."
         Log 'Left to a person (record the outcome in the chat):'
         Log '  V12 sleep/wake: connect in the window; from the host save the VM (Hyper-V Manager: Save), start it again; the window must show Reconnecting or stay Connected, then Connected, and https://1.1.1.1/cdn-cgi/trace must show the VPN address.'
@@ -79,6 +101,7 @@ try {
     Step 'run-us5.ps1' 'us5'
     Step 'run-dns.ps1' 'dns'
     Step 'run-installer.ps1' 'installer' @('-Final')
+    Diagnostics
     Log ("T106 part 1: {0} failure(s) in {1:N0} min." -f $script:total, ((Get-Date) - $started).TotalMinutes)
 
     if ($NoReboot) { Log 'NEXT: reboot the VM yourself, sign in, and run this script with -AfterReboot.'; return }

@@ -15,10 +15,14 @@
 # -AfterReboot (V15): the GUI started at logon hidden in the tray and the service connected the
 # last profile (judged from the service log since boot); then
 # both settings are turned off again and the logon entry must be gone.
-# -Uninstall: the bundle's /uninstall; service, files, shortcut, and logon entry must be gone,
-# the engines stay (Permanent packages).
+# -Uninstall: the bundle's /uninstall; service, files, shortcut, logon entry, the cvpn-* adapters
+# must be gone; the ovpn-dco driver package is gone unless an official OpenVPN is installed
+# (feature 002 FR-006, then the official OpenVPN must still start).
+# Feature 002: every engine ships inside the client. The install checks also require that no
+# OpenVPN or AmneziaWG program appears that was not there before, that an official one that was
+# there stays, and that every profile connects without starting anything from their folders.
 # Writes <lab>\results\installer-<time>.txt. Secret values are never written to it.
-param([switch]$AfterReboot, [switch]$Uninstall, [switch]$InstallOnly, [switch]$Final)
+param([switch]$AfterReboot, [switch]$Uninstall, [switch]$InstallOnly, [switch]$Final, [switch]$RemoveOfficial)
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
@@ -127,11 +131,14 @@ function V14([string]$exported) {
 }
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
-Log "installer run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version), mode $(if ($AfterReboot) { 'after reboot' } elseif ($Uninstall) { 'uninstall' } elseif ($Final) { 'final' } elseif ($InstallOnly) { 'install only' } else { 'install' })"
+Log "installer run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version), mode $(if ($AfterReboot) { 'after reboot' } elseif ($Uninstall) { 'uninstall' } elseif ($RemoveOfficial) { 'remove official programs' } elseif ($Final) { 'final' } elseif ($InstallOnly) { 'install only' } else { 'install' })"
 try {
     if ($Uninstall) {
         $p = Product
         if (-not $p) { throw 'CustomVPNClient is not installed by CustomVPNClientSetup.exe' }
+        $rec = Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -ErrorAction SilentlyContinue
+        $ourInf, $shared = $rec.DcoDriver, ($rec.DcoDriverShared -eq 1)
+        Log "our driver package: $ourInf, shared before install: $shared"
         $burnLog = Join-Path $env:TEMP 'cvpn-uninstall.log'
         $x = Start-Process $p.BundleCachePath -ArgumentList '/uninstall', '/passive', '/norestart', '/log', "`"$burnLog`"" -Wait -PassThru
         Check 'setup /uninstall' ($x.ExitCode -in 0, 3010) "exit $($x.ExitCode)"
@@ -142,8 +149,48 @@ try {
         Check 'shortcut removed' (-not (Test-Path $shortcut)) ''
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
         Check 'no engine process left' (@(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
-        Check 'engines kept' ((Test-Path "$env:ProgramFiles\OpenVPN\bin\openvpn.exe") -and (Test-Path "$env:ProgramFiles\AmneziaWG\amneziawg.exe")) ''
+        Check 'no cvpn adapters left' (@(Get-NetAdapter -Name cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
+        $official = $shared -or (Test-Path 'HKLM:\SOFTWARE\OpenVPN') # the FR-006 keep rule
+        # Only the package the client recorded counts; an official program may leave its own.
+        $dco = [bool]$ourInf -and [bool]((& pnputil.exe /enum-drivers) -match "\b$([regex]::Escape($ourInf))\b")
+        $recorded = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue)
+        Check 'driver record kept exactly when the package is kept' ($recorded -eq $dco) "record $recorded, package $dco"
+        if ($official) {
+            # The rule follows the registry key, which an official uninstall may leave behind.
+            Check 'ovpn-dco driver kept (shared, or HKLM\SOFTWARE\OpenVPN exists)' $dco ''
+            if (Test-Path "$env:ProgramFiles\OpenVPN\bin\openvpn.exe") {
+                $ver = & "$env:ProgramFiles\OpenVPN\bin\openvpn.exe" --version 2>&1 | Select-Object -First 1
+                Check 'official OpenVPN still runs' ("$ver" -match '^OpenVPN 2') "$ver"
+            }
+        } else {
+            Check 'ovpn-dco driver package removed' (-not $dco) ''
+        }
         Log "data directory kept (profiles): $(Test-Path $data)"
+        return
+    }
+
+    if ($RemoveOfficial) {
+        # Feature 002 US2 scenario 3: the client must not need the official programs at all.
+        $all = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -match '^(OpenVPN|AmneziaWG)' -and $_.DisplayName -notmatch 'Connect|CustomVPN' })
+        Log "official entries: $(($all | ForEach-Object { "$($_.DisplayName) [$($_.PSChildName)]" }) -join '; ')"
+        $apps = @($all | Where-Object { $_.PSChildName -match '^\{[0-9A-Fa-f-]+\}$' })
+        if ($apps.Count -eq 0) { Log 'no official OpenVPN or AmneziaWG installed; nothing to remove' }
+        foreach ($a in $apps) {
+            $x = Start-Process msiexec.exe -ArgumentList '/x', $a.PSChildName, '/qn', '/norestart' -Wait -PassThru
+            Check "removed $($a.DisplayName)" ($x.ExitCode -in 0, 3010, 1605) "exit $($x.ExitCode)"
+        }
+        Check 'official programs gone' (-not (Test-Path "$env:ProgramFiles\OpenVPN\bin\openvpn.exe") -and -not (Test-Path "$env:ProgramFiles\AmneziaWG\amneziawg.exe")) ''
+        Open-Pipe
+        foreach ($q in @((Rpc 'profile.list').result | Where-Object { $_ })) {
+            $t0 = Get-Date
+            $null = Rpc 'session.connect' @{ profileId = $q.id }
+            $s = WaitSession @('Connected', 'Disconnected') 40
+            $ip = ((& curl.exe -s --max-time 8 'https://1.1.1.1/cdn-cgi/trace' 2>&1 | Select-String '^ip=').Line)
+            Check "connect without the official programs $(Brief $q)" ($s.state -eq 'Connected' -and $ip) ("{0} in {1:N1} s{2}" -f $s.state, ((Get-Date) - $t0).TotalSeconds, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
+            $null = Rpc 'session.disconnect'
+            $null = WaitSession @('Disconnected') 15
+        }
         return
     }
 
@@ -154,6 +201,11 @@ try {
         $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'")
         Check 'V15 GUI started at logon' ($ui.Count -gt 0) "logon entry: $(RunValue)"
         Check 'V15 GUI started in the tray' (@($ui | Where-Object { $_.CommandLine -match '--tray' }).Count -gt 0) "$($ui.CommandLine -join '; ')"
+        if ($ui.Count -eq 0) { # 002 clean VM run: not started, no clue why
+            $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $boot } -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'vpnui' } | Select-Object -First 5)
+            Log "vpnui events since boot: $(if ($ev) { ($ev | ForEach-Object { "[$($_.Id)] $($_.Message -replace '\s+', ' ')" }) -join ' | ' } else { 'none' })"
+        }
         Open-Pipe
         $set = (Rpc 'settings.get').result
         # Judged from the service log since boot: the user may have disconnected before this run.
@@ -194,11 +246,19 @@ try {
     # --- remove a lab-script install (same folder, service registered by hand)
     if ((Get-Service CustomVPNClient -ErrorAction SilentlyContinue) -and -not (Product)) {
         Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
-        & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+        if (Test-Path "$dest\vpnsvc.exe") {
+            & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+            Log "removed the lab-script install"
+        } else { # a rolled-back setup before 0.2.11 left the service registered without files
+            & sc.exe delete CustomVPNClient | Out-Null
+            Log "removed a service registration without files"
+        }
         Start-Sleep 2
         Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
-        Log "removed the lab-script install"
     }
+
+    $officialBefore = @{ OpenVPN = (Test-Path "$env:ProgramFiles\OpenVPN\bin\openvpn.exe"); AmneziaWG = (Test-Path "$env:ProgramFiles\AmneziaWG\amneziawg.exe") }
+    Log "official programs before setup: OpenVPN $($officialBefore.OpenVPN), AmneziaWG $($officialBefore.AmneziaWG)"
 
     # --- install through the setup exe, as a user would (local copy: msiexec refuses \\tsclient)
     $setup = Join-Path $env:TEMP 'CustomVPNClientSetup.exe'
@@ -217,11 +277,22 @@ try {
     $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\CustomVPNClient' -ErrorAction SilentlyContinue).FailureActions
     $acts = if ($fa -and $fa.Length -ge 20) { @(for ($i = 20; $i + 8 -le $fa.Length; $i += 8) { "type $([BitConverter]::ToUInt32($fa, $i)) after $([BitConverter]::ToUInt32($fa, $i + 4)) ms" }) } else { @() }
     Check 'restart on failure' ($acts.Count -gt 0 -and $acts[0] -like 'type 1 *') ($acts -join ', ')
-    foreach ($f in 'vpnsvc.exe', 'vpnui.exe', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll') {
+    foreach ($f in 'vpnsvc.exe', 'vpnui.exe', 'wintun.dll', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll',
+        'engines\openvpn\openvpn.exe', 'engines\openvpn\tapctl.exe', 'engines\openvpn\libcrypto-3-x64.dll', 'engines\openvpn\libssl-3-x64.dll',
+        'engines\openvpn\libpkcs11-helper-1.dll', 'engines\openvpn\vcruntime140.dll', 'engines\ovpn-dco\ovpn-dco.inf',
+        'licenses\README.txt', 'licenses\SOURCE-OFFER.txt') {
         Check "file $f" (Test-Path (Join-Path $dest $f)) ''
     }
     Check 'Start menu shortcut' (Test-Path $shortcut) $shortcut
-    Check 'engines installed' ((Test-Path "$env:ProgramFiles\OpenVPN\bin\openvpn.exe") -and (Test-Path "$env:ProgramFiles\AmneziaWG\amneziawg.exe")) ''
+    Check 'adapter cvpn-ovpn created' ([bool](Get-NetAdapter -Name cvpn-ovpn -ErrorAction SilentlyContinue)) ''
+    Check 'driver record' ([bool](Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue)) ''
+    foreach ($n in 'OpenVPN', 'AmneziaWG') {
+        $now = Test-Path "$env:ProgramFiles\$n"
+        $apps = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "$n*" })
+        if ($officialBefore[$n]) { Check "official $n still installed" ($now -and $apps.Count -gt 0) '' }
+        else { Check "no $n program installed" (-not $now -and $apps.Count -eq 0 -and -not (Get-Service "$n*" -ErrorAction SilentlyContinue)) '' }
+    }
+    Check 'no 0.1.x AmneziaWG tunnel service' (-not (Get-Service 'AmneziaWGTunnel$cvpn-awg' -ErrorAction SilentlyContinue)) ''
     Check 'Apps entry' ([bool](Product)) "$((Product).DisplayVersion)"
 
     Open-Pipe
@@ -237,12 +308,20 @@ try {
     Log "profiles: $(($profiles | ForEach-Object { Brief $_ }) -join '; ')"
     $p = $profiles | Select-Object -First 1
     if (-not $p) { throw 'no profile to connect' }
-    $t0 = Get-Date
-    $null = Rpc 'session.connect' @{ profileId = $p.id }
-    $s = WaitSession @('Connected', 'Disconnected') 40
-    Check 'connect after install' ($s.state -eq 'Connected') ("{0} in {1:N1} s{2}" -f $s.state, ((Get-Date) - $t0).TotalSeconds, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
-    $null = Rpc 'session.disconnect'
-    $null = WaitSession @('Disconnected') 15
+    foreach ($q in $profiles) {
+        $t0 = Get-Date
+        $null = Rpc 'session.connect' @{ profileId = $q.id }
+        $s = WaitSession @('Connected', 'Disconnected') 40
+        Check "connect after install $(Brief $q)" ($s.state -eq 'Connected') ("{0} in {1:N1} s{2}" -f $s.state, ((Get-Date) - $t0).TotalSeconds, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
+        # The official programs' own GUI and services may run on their own (lab 2026-12-02); only
+        # an engine carrying our tunnel counts: their openvpn.exe, or amneziawg.exe for cvpn-awg.
+        $foreign = @(Get-CimInstance Win32_Process | Where-Object {
+                ($_.Name -eq 'openvpn.exe' -and $_.ExecutablePath -like "$env:ProgramFiles\OpenVPN\*") -or
+                ($_.Name -eq 'amneziawg.exe' -and $_.CommandLine -match 'cvpn-awg') })
+        Check 'no official engine process used' ($foreign.Count -eq 0) "$(($foreign | ForEach-Object { $_.Name }) -join ', ')"
+        $null = Rpc 'session.disconnect'
+        $null = WaitSession @('Disconnected') 15
+    }
     if ($InstallOnly) {
         # Connect on start would reconnect after every service restart the later runs cause.
         $r = Rpc 'settings.set' @{ startWithWindows = $false; connectOnStart = $false }
@@ -267,7 +346,7 @@ try {
     $log = Join-Path $data 'logs\vpnsvc.log'
     if ($script:fails -and (Test-Path $log)) { Log "service log tail:`n$((Get-Content $log -Tail 30) -join "`n")" }
     $crash = Join-Path $data 'logs\crash.log'
-    if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "crash.log:`n$((Get-Content $crash -Tail 30) -join "`n")" }
+    if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "crash.log:`n$((& { $l = @(Get-Content $crash); $i = 0; for ($k = $l.Count - 1; $k -ge 0; $k--) { if ($l[$k] -match '^(panic|fatal error|Exception)') { $i = $k; break } }; $l[$i..([Math]::Min($i + 60, $l.Count - 1))] }) -join "`n")" }
     try {
         $d = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-5) })
         Log "Defender detections: $($d.Count) $(($d | ForEach-Object { "$((Get-MpThreat -ThreatID $_.ThreatID).ThreatName) on $($_.Resources -join ';')" }) -join ' | ')"

@@ -106,6 +106,9 @@ type Manager struct {
 	mu  sync.Mutex // guards st and cur
 	st  Status
 	cur *run
+	// lastLocalDNS: the last physical resolvers seen; only the session goroutine touches it and
+	// runs never overlap (stopCurrent waits).
+	lastLocalDNS []netip.Addr
 }
 
 type run struct {
@@ -364,6 +367,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	// works and tunneled traffic fails at the missing exit (User Story 5, scenario 1). With it off,
 	// everything stops and direct routing is restored (data-model.md).
 	keep := false
+	verifyFails := 0 // in a row, this outage
 	for {
 		lv, err := m.connect(ctx, profileID, &exit, &pl)
 		if err != nil {
@@ -379,8 +383,13 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 				end(AuthRejected, err)
 				m.transition(ErrorPublished, nil)
 				return
-			case err.Code == CodeVerifyFailed: // a kept data plane may be the cause: start it fresh
-				stopPlane()
+			case err.Code == CodeVerifyFailed:
+				// A kept data plane may be the cause: start it fresh, but once per outage and not on
+				// the first failure, since an unreachable server fails every probe and bypassed
+				// traffic needs the running plane (US5 scenario 1, 002 lab run 4).
+				if verifyFails++; verifyFails == 2 {
+					stopPlane()
+				}
 			}
 			teardown(keep) // the kill switch filters stay between attempts (FR-023)
 			if !m.retry(ctx, r, err) {
@@ -389,6 +398,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 			}
 			continue
 		}
+		verifyFails = 0
 		m.transition(Ready, nil)
 		m.warnEmptyWhitelist(lv.pol, lv.list)
 		e, ok := m.serve(ctx, r, lv)
@@ -602,6 +612,13 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if m.d.LocalDNS != nil {
 		localDNS = m.d.LocalDNS()
 	}
+	// While sing-box's TUN is up (reconnecting with the kill switch) the system names no physical
+	// resolver; a changed config would restart the data plane and cut bypassed traffic (US5).
+	if len(localDNS) == 0 {
+		localDNS = m.lastLocalDNS
+	} else {
+		m.lastLocalDNS = localDNS
+	}
 	eng, err := m.d.Engine(p)
 	if err != nil {
 		return fail(err, string(engine.EngineStartFailed))
@@ -639,6 +656,8 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 		}
 	} else {
 		if cur != nil {
+			// A restart drops the TUN for a moment: bypassed targets stop while the kill switch holds.
+			m.d.Log.Info("data plane restart", "reason", map[bool]string{true: "exited", false: "config changed"}[cur.dead()])
 			cur.undo.run()
 		}
 		np := &plane{cfg: cfg}

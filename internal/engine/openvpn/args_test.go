@@ -24,11 +24,15 @@ func TestArgs(t *testing.T) {
 	joined := strings.Join(a, " ")
 	for _, want := range []string{
 		"--route-nopull", "--pull-filter ignore redirect-gateway", "--windows-driver ovpn-dco",
+		"--dev-node cvpn-ovpn",
 		"--management 127.0.0.1 49152", "--management-hold", "--management-query-passwords", "--verb 3",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args lack %q: %s", want, joined)
 		}
+	}
+	if DCOAdapter != "cvpn-ovpn" {
+		t.Errorf("DCOAdapter = %q; the client must use its own adapter (002 FR-005)", DCOAdapter)
 	}
 	if i := slices.Index(a, "--management"); i < 0 || a[i+1] != "127.0.0.1" {
 		t.Error("management must bind to 127.0.0.1")

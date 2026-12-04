@@ -1,0 +1,30 @@
+Written offer for source code (GNU GPL version 2, section 3(b); GPL version 3, section 6(b))
+==========================================================================================
+
+CustomVPNClient includes, unmodified, these programs licensed under the GNU
+General Public License. They run as separate processes; CustomVPNClient's own
+code is not linked with them.
+
+1. OpenVPN 2.7.9, Windows installer build OpenVPN-2.7.9-I001
+   Files: engines\openvpn\openvpn.exe, engines\openvpn\tapctl.exe
+   Corresponding source, exactly as published upstream:
+     https://swupdate.openvpn.org/community/releases/openvpn-2.7.9.tar.gz
+       SHA-256 c42a6ed892ddfe2d6e3317a5040f19bec5827564affb2fe3f2b3904a94daacb1
+     https://github.com/OpenVPN/openvpn-build/archive/refs/tags/OpenVPN-2.7.9-I001.tar.gz
+       SHA-256 c9d21c4005d4e3e06c0f247aacd3ccb7be989f191f5d9f88dd65acef5c46c542
+       (the build scripts that produced the shipped Windows binaries)
+
+2. sing-box 1.14.4
+   Files: engines\sing-box\sing-box.exe, engines\sing-box\libcronet.dll
+   Corresponding source:
+     https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.4.tar.gz
+       SHA-256 0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18
+
+For at least three years from the date you received this copy, the
+distributor of CustomVPNClient will give anyone who asks a complete
+machine-readable copy of the corresponding source of the components above,
+on a medium customarily used for software interchange, for no more than the
+cost of physically performing the distribution. Ask through the channel you
+received CustomVPNClient from.
+
+The hashes above are also recorded in engines\engines.lock ("source" fields).
