@@ -208,7 +208,7 @@ try {
             Start-Sleep 5
         } while (((Get-Date) - $t0).TotalSeconds -lt 300)
         if ($ran.Count -gt 0 -and $ui.Count -eq 0) { Start-Sleep 2; $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'") }
-        Check 'V15 GUI started at logon' ($ui.Count -gt 0) ("logon entry: {0}; waited {1:N0} s; Explorer started it: {2}" -f (RunValue), ((Get-Date) - $t0).TotalSeconds, $(if ($ran) { "{0:HH:mm:ss}" -f $ran[0].TimeCreated } else { 'no' }))
+        Check 'V15 GUI started at logon' ($ui.Count -gt 0) ("logon entry: {0}; waited {1:N0} s; Explorer done with it (9708, logged 7-30 s after the start): {2}" -f (RunValue), ((Get-Date) - $t0).TotalSeconds, $(if ($ran) { "{0:HH:mm:ss}" -f $ran[0].TimeCreated } else { 'no' }))
         Check 'V15 GUI started in the tray' (@($ui | Where-Object { $_.CommandLine -match '--tray' }).Count -gt 0) "$($ui.CommandLine -join '; ')"
         if ($ui.Count -eq 0) { # 002 clean VM run: not started, no clue why
             $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $boot } -ErrorAction SilentlyContinue |
