@@ -8,7 +8,8 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
   <Bundle Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
-          UpgradeCode="3A6E9D24-7C1B-4F85-B0E2-91D4C8A57F06" DisableModify="yes">
+          UpgradeCode="3A6E9D24-7C1B-4F85-B0E2-91D4C8A57F06" DisableModify="yes"
+          IconSourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico">
     <BootstrapperApplication>
       <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" SuppressOptionsUI="yes" ShowVersion="yes" />
     </BootstrapperApplication>

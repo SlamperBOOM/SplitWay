@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Service not reachable: nothing is set, every line idle grey, the points unlit. -->
+  <defs><clipPath id="tile"><rect width="16" height="16" rx="3.5"/></clipPath></defs>
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3" fill="#15171a" stroke="#4f544d"/>
+  <g clip-path="url(#tile)" fill="none" stroke="#868a82">
+    <path d="M0 8H5" stroke-width="2"/>
+    <path d="M7.5 6C8.5 4 9 3.5 10.5 3.5H16" stroke-width="1"/>
+    <path d="M7.5 10C8.5 12 9 12.5 10.5 12.5H16" stroke-width="1"/>
+  </g>
+  <circle cx="5" cy="8" r="2" fill="#4f544d" stroke="#868a82" stroke-width="0.75"/>
+</svg>

@@ -11,6 +11,9 @@
            UpgradeCode="6F0C2B1E-8D3A-4C57-9A41-2E7B5D9C1F38" Scope="perMachine" InstallerVersion="500">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer CustomVPNClient is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Made by tools/mkicon: Start menu shortcut and Add or Remove Programs. -->
+    <Icon Id="AppIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="CustomVPNClient">
@@ -31,7 +34,7 @@
       </Component>
       <Component>
         <File Id="vpnui.exe" Source="$(var.BinDir)\vpnui.exe" KeyPath="yes">
-          <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="CustomVPNClient" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+          <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="CustomVPNClient" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
         </File>
       </Component>
       <Component Directory="EnginesDir">

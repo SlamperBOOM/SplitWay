@@ -32,6 +32,9 @@ type Link struct {
 type VPN struct {
 	app  *application.App
 	pipe string
+	tray *application.SystemTray // set by main before Run
+
+	trayCh chan traySignal
 
 	mu   sync.Mutex
 	c    *ipc.Client
@@ -41,6 +44,8 @@ type VPN struct {
 // ServiceStartup keeps a pipe connection open in the background.
 func (v *VPN) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	v.app = application.Get()
+	v.trayCh = make(chan traySignal, 1)
+	go v.trayLoop(ctx)
 	go v.loop(ctx)
 	return nil
 }
@@ -61,8 +66,10 @@ func (v *VPN) loop(ctx context.Context) {
 		v.c = c
 		v.mu.Unlock()
 		v.setLink(Link{Up: true})
+		v.setTray(traySignal{})     // ask for the current state
 		for e := range c.Events() { // closed when the service goes away
 			v.app.Event.Emit(e.Name, e.Data) // json.RawMessage: forwarded to the frontend as is
+			v.trayEvent(e.Name, e.Data)
 		}
 		v.mu.Lock()
 		v.c = nil
@@ -102,6 +109,9 @@ func (v *VPN) setLink(l Link) {
 	v.mu.Unlock()
 	if changed {
 		v.app.Event.Emit("service.link", l)
+		if !l.Up {
+			v.setTray(traySignal{down: true})
+		}
 	}
 }
 

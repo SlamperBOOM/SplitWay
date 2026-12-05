@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- App icon, 32 px and up: the points (yellow) set for the VPN track (heavy green); Direct starts after a gap. -->
+  <defs><clipPath id="tile"><rect x="2" y="2" width="60" height="60" rx="13"/></clipPath></defs>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="12.5" fill="#15171a" stroke="#4f544d"/>
+  <g clip-path="url(#tile)" fill="none">
+    <path d="M0 32H24" stroke="#e4e6e1" stroke-width="5"/>
+    <path d="M24 32C32 32 32 19 41 19H64" stroke="#1f9d5a" stroke-width="8"/>
+    <path d="M31 39C35 45 37 45 42 45H64" stroke="#a6aaa3" stroke-width="2.5"/>
+  </g>
+  <circle cx="24" cy="32" r="5.5" fill="#f0b400" stroke="#15171a" stroke-width="2"/>
+</svg>

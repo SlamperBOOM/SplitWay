@@ -7,7 +7,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	"github.com/wailsapp/wails/v3/pkg/icons"
 
 	"customvpnclient/frontend"
 	"customvpnclient/internal/ipc"
@@ -18,6 +17,7 @@ const trayFlag = "--tray"
 
 func main() {
 	var window *application.WebviewWindow
+	vpn := &VPN{pipe: ipc.PipeName}
 	app := application.New(application.Options{
 		Name:        "CustomVPNClient",
 		Description: "VPN client with split tunneling",
@@ -31,7 +31,7 @@ func main() {
 				}
 			},
 		},
-		Services: []application.Service{application.NewService(&VPN{pipe: ipc.PipeName})},
+		Services: []application.Service{application.NewService(vpn)},
 	})
 
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -46,10 +46,8 @@ func main() {
 		e.Cancel()
 	})
 
-	tray := app.SystemTray.New()
-	tray.SetIcon(icons.SystrayLight)
-	tray.SetDarkModeIcon(icons.SystrayDark)
-	tray.SetTooltip("CustomVPNClient")
+	tray := newTray(app)
+	vpn.tray = tray
 	menu := app.NewMenu()
 	menu.Add("Open").OnClick(func(*application.Context) { window.Show().Focus() })
 	menu.AddSeparator()
