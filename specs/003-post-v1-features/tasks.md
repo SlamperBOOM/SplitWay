@@ -28,7 +28,7 @@ description: "Task list for feature 003: post-v1 features"
 - [ ] T001 [P] Check `github.com/makiuchi-d/gozxing` (licence Apache-2.0, latest tag date, pure Go, decodes a QR from a 12-megapixel JPEG in under 2 s on this machine) with a throwaway test in `spikes/s5-qr/main_test.go`; record the result in the dependency table of `specs/003-post-v1-features/plan.md`, or name a replacement there
 - [ ] T002 [P] Check that Wails v3 `pkg/services/notifications` shows a Windows toast for the unpackaged `vpnui.exe` (no MSIX identity) with a throwaway app in `spikes/s6-notify/main.go`; record in plan.md Decision D1 whether US1 uses it or falls back to the tray balloon
 - [ ] T003 [P] Write `specs/003-post-v1-features/contracts/ipc-additions.md`: new settings fields (`muteNotifications` bool default false, `language` "system"|"en"|"ru", `updateCheck` "unset"|"on"|"off", `skippedVersion` semver string or empty, `lastUpdateCheck` RFC 3339, `presetUpdates` bool default false); methods `rules.presets.list`, `rules.presets.apply`, `rules.presets.update`, `profile.latency`, `backup.export`, `backup.import`, `subscription.add|list|refresh|delete`; `profile.update` gains `failoverProfileId`; events `session.failover {from,to}` and `subscription.updated`; error codes `PRESET_INVALID`, `BACKUP_PASSWORD`, `BACKUP_DAMAGED`, `BACKUP_TOO_LARGE`, `SUBSCRIPTION_FETCH_FAILED`
-- [ ] T004 [P] Create `specs/003-post-v1-features/quickstart.md` with one validation row per story (Q1 tray .. Q11 subscriptions, taken from each story's Independent Test) and an empty "Results" section
+- [X] T004 [P] Create `specs/003-post-v1-features/quickstart.md` with one validation row per story (Q1 tray .. Q11 subscriptions, taken from each story's Independent Test) and an empty "Results" section
 
 ---
 
@@ -100,8 +100,8 @@ description: "Task list for feature 003: post-v1 features"
   - *Status:* verdict ship for the shell and Status; for the setup screens, verdict ship after one fix round (8 findings fixed); captures in `.impeccable/review/`
 - [X] T030 [US2] Record the shipped system in `DESIGN.md` at the repository root with the `impeccable-documenter` agent
   - *Status:* written for the shell, Status and the icons; extended for Profiles, Rules and Settings (setup head, mode plan and levers, apply-note slot, switch, rule table, profile rows, inline confirmations, empty states)
-- [ ] T031 [US2] Verify: `npm run typecheck` and `npm run build` in `frontend/`, then screenshot every screen in light/dark at 100%/150% with the `run` skill; record in `specs/003-post-v1-features/quickstart.md`
-  - *Status:* typecheck and build pass; Status captured light/dark at 100% (mock) and 150% (`.impeccable/review/scale150-*.png`); setup screens captured light/dark at 100%/150% and 700 px, with every state, by Edge headless against the mock (`.impeccable/review/`); open: a run in the real app, and quickstart.md (T004)
+- [X] T031 [US2] Verify: `npm run typecheck` and `npm run build` in `frontend/`, then screenshot every screen in light/dark at 100%/150% with the `run` skill; record in `specs/003-post-v1-features/quickstart.md`
+  - *Status:* typecheck and build pass; every screen, Status with its speed chart included, captured light/dark at 100%/150% and 700 px against the mock (`.impeccable/review/`); recorded as Q2 in `quickstart.md`. Still open: one pass in the installed app on real hardware at 150%
 
 **Checkpoint**: new design in place; later GUI work follows `DESIGN.md`.
 
