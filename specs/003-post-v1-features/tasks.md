@@ -59,7 +59,8 @@ description: "Task list for feature 003: post-v1 features"
 
 ### Implementation for User Story 1
 
-- [ ] T012 [P] [US1] Draw tray icons for the five states plus "service down", light and dark variants, 32x32 PNG, in `cmd/vpnui/icons/` with an `embed.go` exposing them; replace the `wails/pkg/icons` default icons
+- [X] T012 [P] [US1] Draw tray icons for the five states plus "service down", light and dark variants, 32x32 PNG, in `cmd/vpnui/icons/` with an `embed.go` exposing them; replace the `wails/pkg/icons` default icons
+  - *Status:* done ahead of US1, with deviations: multi-size ICO (16-32 px) instead of one 32x32 PNG, one tile drawing for both taskbar themes instead of light/dark variants, five looks (go, wait, blocked, off, down) that T013 maps the six states onto; sources and generator in `tools/mkicon`, files embedded by `cmd/vpnui/tray.go`. The app icon (exe, shortcut, installer) came with it. `tray.go` already switches icon and tooltip on `session.state`; T009/T013/T014 replace that wiring with the status cache and `trayModel`, and the tooltip still lacks the profile name (FR-001)
 - [ ] T013 [US1] Implement `trayModel` in `cmd/vpnui/tray.go` until T010 passes
 - [ ] T014 [US1] Render the model in `cmd/vpnui/main.go`: build the Wails menu from `TrayModel`, rebuild it and call `SetIcon`/`SetDarkModeIcon`/`SetTooltip` from a status-cache listener (T009); wire items to `VPN.Connect`, `Disconnect`, `CancelReconnect`, `StartService`, window show, and profile switching (Connect of the chosen profile)
 - [ ] T015 [US1] Implement the Quit question in `cmd/vpnui/main.go`: when the state is not Disconnected, a dialog offers "Disconnect and quit", "Keep VPN running" (quits the GUI only) and "Cancel"
@@ -79,17 +80,25 @@ description: "Task list for feature 003: post-v1 features"
 
 **Independent Test**: quickstart Q2: every screen in light and dark at 100% and 150% scaling; every v1 action works; `DESIGN.md` matches the build.
 
-- [ ] T021 [US2] Run the `impeccable` skill on `frontend/` with this brief: Windows 11 desktop utility, privacy tool, Segoe UI Variable, light and dark following Windows, Russian strings up to 40% longer than English, screens Status, Profiles, Policy/Rules, Settings, plus the banners in `frontend/src/App.tsx`; get the direction and a comp approved by the user before building
-- [ ] T022 [US2] Replace the tokens in `frontend/src/styles.css` (colour, type scale, spacing, radius, elevation, focus ring) with the approved direction; check every text/background pair for WCAG 2.2 AA in both themes
-- [ ] T023 [US2] Rebuild the shell in `frontend/src/App.tsx`: navigation, service-link banner, error banner, reconnect banner, warnings (`WHITELIST_EMPTY`), keeping every handler and `api.ts` call as is
-- [ ] T024 [P] [US2] Restyle `frontend/src/views/Status.tsx` (state as the main element, profile, traffic, uptime, connect/disconnect)
+- [X] T021 [US2] Run the `impeccable` skill on `frontend/` with this brief: Windows 11 desktop utility, privacy tool, Segoe UI Variable, light and dark following Windows, Russian strings up to 40% longer than English, screens Status, Profiles, Policy/Rules, Settings, plus the banners in `frontend/src/App.tsx`; get the direction and a comp approved by the user before building
+  - *Status:* direction Track Plan C and comp approved; PRODUCT.md, surface brief `.impeccable/surfaces/frontend-src-views-status-tsx.md`
+- [X] T022 [US2] Replace the tokens in `frontend/src/styles.css` (colour, type scale, spacing, radius, elevation, focus ring) with the approved direction; check every text/background pair for WCAG 2.2 AA in both themes
+  - *Status:* tokens replaced; WCAG 2.2 AA checked for every text token pair in both themes (lowest: stop on ground 4.87 light); `--rule` hairlines are decorative dividers, controls use `--idle` (3.5:1)
+- [X] T023 [US2] Rebuild the shell in `frontend/src/App.tsx`: navigation, service-link banner, error banner, reconnect banner, warnings (`WHITELIST_EMPTY`), keeping every handler and `api.ts` call as is
+  - *Status:* top tabs (WAI-ARIA), service banner, error and warning banners; every handler and `api.ts` call kept
+- [X] T024 [P] [US2] Restyle `frontend/src/views/Status.tsx` (state as the main element, profile, traffic, uptime, connect/disconnect)
+  - *Status:* Track Plan Status screen with stations, check form and summary row
 - [ ] T025 [P] [US2] Restyle `frontend/src/views/Profiles.tsx` (list, per-profile actions, import area)
 - [ ] T026 [P] [US2] Restyle `frontend/src/views/Policy.tsx` and `frontend/src/views/Rules.tsx` (mode switch, rule table, import/export, "Test a target")
 - [ ] T027 [P] [US2] Restyle `frontend/src/views/Settings.tsx`
 - [ ] T028 [US2] Accessibility pass over `frontend/src/App.tsx` and `frontend/src/views/*.tsx`: tab order, visible focus, labels on icon buttons, `aria-live` for state changes, `prefers-reduced-motion`
-- [ ] T029 [US2] Run the `impeccable-finish-reviewer` agent against the approved comp and fix its material findings in `frontend/src/`
-- [ ] T030 [US2] Record the shipped system in `DESIGN.md` at the repository root with the `impeccable-documenter` agent
+  - *Status:* App shell and Status done (tabs pattern, visible focus, aria-live, keyboard stations, sr-only plan text, reduced motion); Profiles, Policy/Rules and Settings wait for T025-T027
+- [X] T029 [US2] Run the `impeccable-finish-reviewer` agent against the approved comp and fix its material findings in `frontend/src/`
+  - *Status:* verdict ship for the shell and Status; rerun after T025-T027
+- [X] T030 [US2] Record the shipped system in `DESIGN.md` at the repository root with the `impeccable-documenter` agent
+  - *Status:* written for the shell, Status and the icons; extend after T025-T027
 - [ ] T031 [US2] Verify: `npm run typecheck` and `npm run build` in `frontend/`, then screenshot every screen in light/dark at 100%/150% with the `run` skill; record in `specs/003-post-v1-features/quickstart.md`
+  - *Status:* typecheck and build pass; Status captured light/dark at 100% (mock) and 150% (`.impeccable/review/scale150-*.png`); open: other screens, a run in the real app, and quickstart.md (T004)
 
 **Checkpoint**: new design in place; later GUI work follows `DESIGN.md`.
 
