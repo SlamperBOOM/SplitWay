@@ -130,8 +130,26 @@ export function App() {
                 onOpenProfiles={() => setTab("profiles")}
               />,
             )}
-            {panel("profiles", <Profiles profiles={profiles} status={status} onChanged={refresh} />)}
-            {panel("rules", profiles.length > 0 ? <Policy profiles={profiles} status={status} onProfilesChanged={refresh} /> : <p className="muted">Import a profile first: rules belong to a profile's policy.</p>)}
+            {panel("profiles", <Profiles profiles={profiles} status={status} visible={tab === "profiles"} onChanged={refresh} />)}
+            {panel(
+              "rules",
+              profiles.length > 0 ? (
+                <Policy profiles={profiles} status={status} onProfilesChanged={refresh} onOpenStatus={() => setTab("status")} />
+              ) : (
+                <div className="screen">
+                  <div className="screen-head">
+                    <div className="screen-title">
+                      <h1>Rules</h1>
+                    </div>
+                  </div>
+                  <div className="profiles-empty">
+                    <h2>No profiles yet</h2>
+                    <p className="muted">Rules belong to a profile&apos;s policy. Import a profile first.</p>
+                    <button onClick={() => setTab("profiles")}>Open Profiles</button>
+                  </div>
+                </div>
+              ),
+            )}
             {panel("settings", <Settings />)}
           </>
         )}

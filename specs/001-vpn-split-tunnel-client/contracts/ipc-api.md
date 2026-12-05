@@ -22,7 +22,7 @@ Rules:
 | Method | Params | Result | Spec |
 |--------|--------|--------|------|
 | `hello` | `{clientVersion}` | `{serviceVersion, protocol: 1}` | |
-| `profile.list` | none | `Profile[]` (no secrets) | FR-003 |
+| `profile.list` | none | `Profile[]` (no secrets), each with `server` ("host:port" for display, feature 003) | FR-003 |
 | `profile.import` | `{content, sourceName?}` | `{profile}` or error | FR-001, FR-002 |
 | `profile.update` | `{id, name?, policyId?, killSwitch?, settings?}` | `{profile}` | FR-003 |
 | `profile.delete` | `{id}` | `{}` | FR-003 |

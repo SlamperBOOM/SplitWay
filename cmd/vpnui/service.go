@@ -135,8 +135,8 @@ func (v *VPN) call(method string, params, result any) error {
 }
 
 // ListProfiles returns all profiles (no secrets).
-func (v *VPN) ListProfiles() ([]profile.Profile, error) {
-	var ps []profile.Profile
+func (v *VPN) ListProfiles() ([]ipc.ProfileInfo, error) {
+	var ps []ipc.ProfileInfo
 	return ps, v.call("profile.list", nil, &ps)
 }
 

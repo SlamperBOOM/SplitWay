@@ -88,17 +88,20 @@ description: "Task list for feature 003: post-v1 features"
   - *Status:* top tabs (WAI-ARIA), service banner, error and warning banners; every handler and `api.ts` call kept
 - [X] T024 [P] [US2] Restyle `frontend/src/views/Status.tsx` (state as the main element, profile, traffic, uptime, connect/disconnect)
   - *Status:* Track Plan Status screen with stations, check form and summary row
-- [ ] T025 [P] [US2] Restyle `frontend/src/views/Profiles.tsx` (list, per-profile actions, import area)
-- [ ] T026 [P] [US2] Restyle `frontend/src/views/Policy.tsx` and `frontend/src/views/Rules.tsx` (mode switch, rule table, import/export, "Test a target")
-- [ ] T027 [P] [US2] Restyle `frontend/src/views/Settings.tsx`
-- [ ] T028 [US2] Accessibility pass over `frontend/src/App.tsx` and `frontend/src/views/*.tsx`: tab order, visible focus, labels on icon buttons, `aria-live` for state changes, `prefers-reduced-motion`
-  - *Status:* App shell and Status done (tabs pattern, visible focus, aria-live, keyboard stations, sr-only plan text, reduced motion); Profiles, Policy/Rules and Settings wait for T025-T027
+- [X] T025 [P] [US2] Restyle `frontend/src/views/Profiles.tsx` (list, per-profile actions, import area)
+  - *Status:* subgrid rows (lamp, name with protocol · server, mode and rule count, kill switch, Connect/Rename/Delete), inline rename and delete confirm, file and paste import; `profile.list` now returns `server` (Go `Profile.Server()`)
+- [X] T026 [P] [US2] Restyle `frontend/src/views/Policy.tsx` and `frontend/src/views/Rules.tsx` (mode switch, rule table, import/export, "Test a target")
+  - *Status:* live mode plan (`ModePlan.tsx`) beside numbered levers, fixed apply-note slot, rule table with search, sticky tools/add row/header, inline replace confirm; "Test a target" removed from Rules (user decision) and replaced by a link to Status
+- [X] T027 [P] [US2] Restyle `frontend/src/views/Settings.tsx`
+  - *Status:* Startup and Diagnostics groups, each setting with a one-line hint
+- [X] T028 [US2] Accessibility pass over `frontend/src/App.tsx` and `frontend/src/views/*.tsx`: tab order, visible focus, labels on icon buttons, `aria-live` for state changes, `prefers-reduced-motion`
+  - *Status:* App shell and Status done (tabs pattern, visible focus, aria-live, keyboard stations, sr-only plan text, reduced motion); setup screens done too (mode levers as a radiogroup with arrow keys, rule-list tabs with roving tabindex, switches with `role=switch`, per-row control names, apply notes in one `role=status` slot); checked by keyboard in the mock, not with a screen reader
 - [X] T029 [US2] Run the `impeccable-finish-reviewer` agent against the approved comp and fix its material findings in `frontend/src/`
-  - *Status:* verdict ship for the shell and Status; rerun after T025-T027
+  - *Status:* verdict ship for the shell and Status; for the setup screens, verdict ship after one fix round (8 findings fixed); captures in `.impeccable/review/`
 - [X] T030 [US2] Record the shipped system in `DESIGN.md` at the repository root with the `impeccable-documenter` agent
-  - *Status:* written for the shell, Status and the icons; extend after T025-T027
+  - *Status:* written for the shell, Status and the icons; extended for Profiles, Rules and Settings (setup head, mode plan and levers, apply-note slot, switch, rule table, profile rows, inline confirmations, empty states)
 - [ ] T031 [US2] Verify: `npm run typecheck` and `npm run build` in `frontend/`, then screenshot every screen in light/dark at 100%/150% with the `run` skill; record in `specs/003-post-v1-features/quickstart.md`
-  - *Status:* typecheck and build pass; Status captured light/dark at 100% (mock) and 150% (`.impeccable/review/scale150-*.png`); open: other screens, a run in the real app, and quickstart.md (T004)
+  - *Status:* typecheck and build pass; Status captured light/dark at 100% (mock) and 150% (`.impeccable/review/scale150-*.png`); setup screens captured light/dark at 100%/150% and 700 px, with every state, by Edge headless against the mock (`.impeccable/review/`); open: a run in the real app, and quickstart.md (T004)
 
 **Checkpoint**: new design in place; later GUI work follows `DESIGN.md`.
 

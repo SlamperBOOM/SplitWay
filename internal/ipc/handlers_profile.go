@@ -57,6 +57,12 @@ func requireID(id string) error {
 	return nil
 }
 
+// ProfileInfo is a profile.list entry: the stored profile plus its server for display.
+type ProfileInfo struct {
+	profile.Profile
+	Server string `json:"server,omitempty"`
+}
+
 // ProfileResult wraps one profile.
 type ProfileResult struct {
 	Profile profile.Profile `json:"profile"`
@@ -66,12 +72,13 @@ type ProfileResult struct {
 // runs after a successful update, so a connected profile picks up a new policy or kill-switch
 // setting (it reconnects with them).
 func RegisterProfile(r *Router, svc ProfileService, changed func()) {
-	Register(r, "profile.list", func(context.Context, Empty) ([]profile.Profile, error) {
+	Register(r, "profile.list", func(context.Context, Empty) ([]ProfileInfo, error) {
 		ps, err := svc.List()
-		if ps == nil {
-			ps = []profile.Profile{}
+		out := make([]ProfileInfo, 0, len(ps))
+		for _, p := range ps {
+			out = append(out, ProfileInfo{Profile: p, Server: p.Server()})
 		}
-		return ps, profileErr(err)
+		return out, profileErr(err)
 	})
 	Register(r, "profile.import", func(_ context.Context, p ProfileImportParams) (ProfileResult, error) {
 		pr, err := svc.Import(p.Content, p.SourceName)

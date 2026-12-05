@@ -13,6 +13,7 @@ export interface Profile {
   killSwitch: boolean;
   createdAt: string;
   updatedAt: string;
+  server?: string; // "host:port", for display; set by profile.list only
 }
 
 export interface ErrorInfo {

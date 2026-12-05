@@ -34,3 +34,8 @@ installer/out/
 
 .impeccable/
 *.bak
+
+# Local lab tooling and notes, kept out of the repository
+/vm_create.ps1
+/tools/lab/
+/HANDOFF.md

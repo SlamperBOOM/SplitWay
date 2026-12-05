@@ -51,7 +51,7 @@ const name = (s: Station) => (s.kind === "app" ? s.value.split(/[\\/]/).pop() ??
 const caption = (s: Station) => (s.result.matchedRule ? s.result.matchedRule.value : "no rule");
 // Trims a label to fit by measuring it in the plan's own font (Cyrillic runs wider than Latin).
 const ctx = document.createElement("canvas").getContext("2d");
-const clip = (t: string, px: number, font = "600 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif") => {
+export const clip = (t: string, px: number, font = "600 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif") => {
   if (!ctx) return t;
   ctx.font = font;
   if (ctx.measureText(t).width <= px) return t;
@@ -59,7 +59,7 @@ const clip = (t: string, px: number, font = "600 13px 'Segoe UI Variable Text', 
   while (n > 3 && ctx.measureText(`${t.slice(0, n)}…`).width > px) n--;
   return `${t.slice(0, n)}…`;
 };
-const NOTE_FONT = "13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif";
+export const NOTE_FONT = "13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif";
 const RULE_FONT = "12px 'Segoe UI Variable Text', 'Segoe UI', sans-serif";
 
 export function TrackPlan({ vpn, direct, pointsTo, stations, selected, onSelect }: Props) {
