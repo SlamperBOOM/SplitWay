@@ -31,3 +31,6 @@ Thumbs.db
 
 # Installer build output
 installer/out/
+
+.impeccable/
+*.bak
