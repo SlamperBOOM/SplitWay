@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, formatBytes, message, on, type ErrorInfo, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
 import { TrackPlan, type Station, type Track } from "./TrackPlan";
+import { TrafficChart } from "./TrafficChart";
 
 const labels: Record<SessionStatus["state"], string> = {
   Disconnected: "Disconnected",
@@ -288,6 +289,8 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
           </p>
         )}
       </div>
+
+      <TrafficChart state={s} />
 
       <dl className="summary">
         <div>

@@ -430,6 +430,99 @@ main {
   padding: 0 4px;
 }
 
+/* Speed over time: received is the green area, sent the ink hairline (identity is never colour alone). */
+.traffic {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin: 8px 24px 6px;
+}
+.traffic-key {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.traffic-key strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 10px;
+}
+.key-down .swatch {
+  background: color-mix(in srgb, var(--go) 22%, transparent);
+  border-top: 2px solid var(--go);
+}
+.key-up .swatch {
+  height: 0;
+  border-top: var(--hair) solid var(--ink);
+}
+.traffic-when {
+  font-size: 12px;
+  min-height: 1.4em;
+}
+.traffic-plot {
+  min-width: 0;
+}
+.traffic svg {
+  display: block;
+  overflow: visible;
+  font-family: inherit;
+}
+.traffic .grid {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.traffic .base {
+  stroke: var(--ink-2);
+  stroke-width: 1;
+}
+.traffic .down-area {
+  fill: color-mix(in srgb, var(--go) 22%, transparent);
+}
+.traffic .down-line {
+  fill: none;
+  stroke: var(--go);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.traffic .up-line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: var(--hair);
+  stroke-linejoin: round;
+}
+.traffic .cursor {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+.traffic .axis {
+  fill: var(--ink-2);
+  font-size: 12px;
+}
+@media (max-width: 720px) {
+  .traffic {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .traffic-key {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+}
+
 .summary {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));

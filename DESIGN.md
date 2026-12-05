@@ -219,7 +219,7 @@ On the setup screens the screen title in the head band uses the Headline style. 
 
 ## Layout
 
-A fixed desktop window (designed at 960x640) in a column: a 48px ink top bar, then the Status panel filling the rest. The Status screen stacks full-width bands with a 24px side gutter: state bar (white, 14px 24px, hairline rule below), optional banners, the track plan (flex-grows, about half the height, SVG 292px tall, width from a ResizeObserver with a 520px floor), the check form, a check-result line with a reserved 40px min height so the summary does not jump, and a five-column summary row ruled top and bottom with ink hairlines.
+A fixed desktop window (designed at 960x640, opened at 960x720 so Status fits with its speed chart) in a column: a 48px ink top bar, then the Status panel filling the rest. The Status screen stacks full-width bands with a 24px side gutter: state bar (white, 14px 24px, hairline rule below), optional banners, the track plan (flex-grows, about half the height, SVG 292px tall, width from a ResizeObserver with a 520px floor), the check form, a check-result line with a reserved 40px min height so the summary does not jump, the speed chart band, and a five-column summary row ruled top and bottom with ink hairlines.
 
 Rhythm is 8 / 12 / 14 / 16 / 24px. Below 720px the summary drops to three columns and the brand hides.
 
@@ -282,6 +282,9 @@ Full-width wash strips (4px radius, 8px 12px) with text first and an optional li
 - **Done** (sheet white, 1px sheet-rule border, ink text): a clean result, such as an import that added and skipped rules with no invalid lines. Role status.
 
 Inside the rule sheet a file banner takes the full toolbar width.
+
+### Speed Chart (Status)
+A band between the check result and the summary row (`TrafficChart.tsx`): a 190px key column on the left, a 64px plot on the right; below 720px the key folds into one row above the plot. It plots the last 5 minutes (300 one-second samples from `session.traffic`, newest at the right edge) on one axis in bytes per second. Received is a 2px Signal Green line over a 22% green area; Sent is an ink hairline, so identity never rests on colour alone. One recessive `--rule` grid line at a round 1-2-5 maximum, labelled inside the plot top left; an `--ink-2` baseline; "5 min ago" and "now" under it in 12px pencil ink. The key shows each series' swatch, name and current speed; hovering the plot moves an ink cursor line and the key shows that second's speeds and "N s ago". The SVG is `role=img` with a sentence giving the current and highest speeds. History starts with the session and clears when it ends or the counters restart; before the first samples the plot reads "Waiting for traffic…" or "Speed appears while connected."
 
 ### Summary Row
 A definition list in five equal columns between two ink hairlines: 12px pencil-ink labels over 600-weight values, ellipsised. A small lamp marks the kill switch. Empty values show an em dash.

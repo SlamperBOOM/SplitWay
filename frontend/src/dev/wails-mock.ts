@@ -247,6 +247,27 @@ function emit(name: string, data: unknown) {
   listeners.get(name)?.forEach((fn) => fn({ data }));
 }
 
+// A connected mock feeds session.traffic like the service, once a second, after a burst that fills the
+// speed chart's five minutes at once (?traffic=0 starts it empty).
+if (state === "Connected" || state === "Reconnecting")
+  void (async () => {
+    let up = 222_298_112;
+    let down = 1_503_238_553;
+    let t = 0;
+    const next = () => {
+      t++;
+      const wave = 0.5 + 0.5 * Math.sin(t / 23) * Math.sin(t / 7);
+      const burst = t % 90 > 70 ? 2_600_000 : 0; // a download now and then
+      down += Math.round(180_000 + 900_000 * wave + burst);
+      up += Math.round(24_000 + 90_000 * wave * Math.abs(Math.sin(t / 5)));
+      emit("session.traffic", { bytesUp: up, bytesDown: down });
+    };
+    while (!document.querySelector(".traffic")) await tick(); // the chart subscribes once it is on the page
+    await new Promise((r) => setTimeout(r, 50));
+    if (q.get("traffic") !== "0") for (let i = 0; i < 300; i++) next();
+    setInterval(next, 1000);
+  })();
+
 export const Events = {
   On: (name: string, fn: (e: { data: unknown }) => void) => {
     if (!listeners.has(name)) listeners.set(name, new Set());

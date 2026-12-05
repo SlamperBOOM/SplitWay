@@ -37,7 +37,7 @@ func main() {
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  "CustomVPNClient",
 		Width:  960,
-		Height: 640,
+		Height: 720,
 		Hidden: slices.Contains(os.Args[1:], trayFlag),
 	})
 	// Closing the window keeps the app in the tray.

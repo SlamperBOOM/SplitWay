@@ -1,0 +1,132 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { formatBytes, on, type State } from "../api";
+
+const WINDOW = 300; // samples kept: 5 minutes at the service's one traffic event per second
+const H = 64; // plot height
+const PAD = 6; // room above the top grid line for the received line's stroke
+
+type Sample = { down: number; up: number }; // bytes in the second before the event
+
+const rate = (n: number) => `${formatBytes(n)}/s`;
+
+// The smallest 1-2-5 step, in the unit formatBytes will print, at or above n, so the top grid label reads round.
+function niceMax(n: number) {
+  let unit = 1;
+  while (n / unit >= 1024) unit *= 1024;
+  const v = n / unit;
+  return ([1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 1024].find((s) => s >= v) ?? 1024) * unit;
+}
+
+const ago = (i: number, n: number) => {
+  const s = n - 1 - i;
+  return s === 0 ? "now" : s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ${s % 60} s ago`;
+};
+
+/** Received and sent speed over the last five minutes of this session. */
+export function TrafficChart({ state }: { state: State }) {
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const last = useRef<{ bytesUp: number; bytesDown: number } | undefined>(undefined);
+  const box = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(600);
+  const [hover, setHover] = useState<number>();
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(240, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(
+    () =>
+      on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => {
+        const prev = last.current;
+        last.current = t;
+        // Counters that go back mean a new session (a reconnect restarts them): start a new history.
+        if (!prev || t.bytesUp < prev.bytesUp || t.bytesDown < prev.bytesDown) setSamples([]);
+        else setSamples((h) => [...h.slice(1 - WINDOW), { down: t.bytesDown - prev.bytesDown, up: t.bytesUp - prev.bytesUp }]);
+      }),
+    [],
+  );
+
+  // A session that ends takes its history with it.
+  useEffect(() => {
+    if (state === "Disconnected" || state === "Failed" || state === "Connecting") {
+      last.current = undefined;
+      setSamples([]);
+    }
+  }, [state]);
+
+  const live = state === "Connected" || state === "Reconnecting";
+  const n = samples.length;
+  const now = samples[n - 1];
+  const top = niceMax(Math.max(1024, ...samples.map((s) => Math.max(s.down, s.up))));
+  const x = (i: number) => w - ((n - 1 - i) / (WINDOW - 1)) * w; // newest at the right edge
+  const y = (v: number) => PAD + H - (v / top) * H;
+  const line = (k: keyof Sample) => samples.map((s, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(s[k]).toFixed(1)}`).join("");
+  const peak = Math.max(0, ...samples.map((s) => s.down));
+  const shown = hover !== undefined ? samples[hover] : undefined;
+
+  const pick = (e: PointerEvent<SVGSVGElement>) => {
+    if (n < 2) return;
+    const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const i = Math.round(n - 1 - ((w - px) / w) * (WINDOW - 1));
+    setHover(i >= 0 && i < n ? i : undefined);
+  };
+
+  return (
+    <section className="traffic" aria-label="Speed">
+      <div className="traffic-key">
+        <span className="key key-down">
+          <span className="swatch" aria-hidden="true" />
+          Received <strong>{live && now ? rate((shown ?? now).down) : "—"}</strong>
+        </span>
+        <span className="key key-up">
+          <span className="swatch" aria-hidden="true" />
+          Sent <strong>{live && now ? rate((shown ?? now).up) : "—"}</strong>
+        </span>
+        <span className="traffic-when">{shown && hover !== undefined ? ago(hover, n) : live ? "last 5 min" : ""}</span>
+      </div>
+      <div className="traffic-plot" ref={box}>
+        <svg
+          width={w}
+          height={H + PAD + 18}
+          viewBox={`0 0 ${w} ${H + PAD + 18}`}
+          role="img"
+          aria-label={
+            live && now
+              ? `Speed over the last 5 minutes. Now: received ${rate(now.down)}, sent ${rate(now.up)}. Highest received: ${rate(peak)}.`
+              : "Speed appears while connected."
+          }
+          onPointerMove={pick}
+          onPointerLeave={() => setHover(undefined)}
+        >
+          <line className="grid" x1={0} x2={w} y1={PAD} y2={PAD} />
+          <line className="base" x1={0} x2={w} y1={PAD + H} y2={PAD + H} />
+          {live && n >= 2 ? (
+            <>
+              <path className="down-area" d={`${line("down")}L${x(n - 1)} ${PAD + H}L${x(0)} ${PAD + H}Z`} />
+              <path className="down-line" d={line("down")} />
+              <path className="up-line" d={line("up")} />
+              {hover !== undefined && <line className="cursor" x1={x(hover)} x2={x(hover)} y1={PAD} y2={PAD + H} />}
+              <text className="axis" x={4} y={PAD + 13}>
+                {rate(top)}
+              </text>
+            </>
+          ) : (
+            <text className="axis" x={w / 2} y={PAD + H / 2} textAnchor="middle" dominantBaseline="middle">
+              {live ? "Waiting for traffic…" : "Speed appears while connected."}
+            </text>
+          )}
+          <text className="axis" x={0} y={PAD + H + 15}>
+            5 min ago
+          </text>
+          <text className="axis" x={w} y={PAD + H + 15} textAnchor="end">
+            now
+          </text>
+        </svg>
+      </div>
+    </section>
+  );
+}
