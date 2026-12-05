@@ -38,7 +38,10 @@ func main() {
 		Title:  "CustomVPNClient",
 		Width:  960,
 		Height: 720,
-		Hidden: slices.Contains(os.Args[1:], trayFlag),
+		// The track plans need this much room; narrower, Status and Rules would scroll sideways.
+		MinWidth:  720,
+		MinHeight: 600,
+		Hidden:    slices.Contains(os.Args[1:], trayFlag),
 	})
 	// Closing the window keeps the app in the tray.
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

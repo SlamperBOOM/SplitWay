@@ -10,6 +10,9 @@ interface Props {
 
 const protocolLabel = (p: Profile) => (p.protocol === "amneziawg" ? "AmneziaWG" : "OpenVPN");
 const modeLabel = { off: "Off (no split)", blacklist: "Blacklist", whitelist: "Whitelist" };
+// Inline forms and confirms hand focus back to a control that is still on the page once they close.
+const focusId = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+
 const stateWord = { Connecting: "Connecting…", Connected: "Connected", Reconnecting: "Reconnecting…" } as const;
 
 export function Profiles({ profiles, status, visible, onChanged }: Props) {
@@ -92,7 +95,9 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     <div className="screen profiles-screen">
       <div className="screen-head">
         <div className="screen-title">
-          <h1>Profiles</h1>
+          <h1 id="profiles-title" tabIndex={-1}>
+            Profiles
+          </h1>
           <p className="muted">{profiles.length === 1 ? "1 profile" : `${profiles.length} profiles`} · one connects at a time</p>
         </div>
       </div>
@@ -132,14 +137,30 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                       className="rename"
                       onSubmit={(e) => {
                         e.preventDefault();
-                        void run(() => api.updateProfile(p.id, name.trim(), p.killSwitch)).then((ok) => ok && setEditing(undefined));
+                        void run(() => api.updateProfile(p.id, name.trim(), p.killSwitch)).then((ok) => {
+                          if (!ok) return;
+                          setEditing(undefined);
+                          focusId(`rename-${p.id}`);
+                        });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Escape") return;
+                        setEditing(undefined);
+                        focusId(`rename-${p.id}`);
                       }}
                     >
                       <input aria-label={`New name for ${p.name}`} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
                       <button type="submit" disabled={!name.trim()}>
                         Save
                       </button>
-                      <button type="button" className="link" onClick={() => setEditing(undefined)}>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                          setEditing(undefined);
+                          focusId(`rename-${p.id}`);
+                        }}
+                      >
                         Cancel
                       </button>
                     </form>
@@ -184,6 +205,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                     </button>
                   )}
                   <button
+                    id={`rename-${p.id}`}
                     className="link"
                     aria-label={`Rename ${p.name}`}
                     onClick={() => {
@@ -195,6 +217,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                     Rename
                   </button>
                   <button
+                    id={`delete-${p.id}`}
                     className="link"
                     aria-label={`Delete ${p.name}`}
                     disabled={running}
@@ -208,12 +231,38 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                   </button>
                 </div>
                 {deleting === p.id && (
-                  <div className="row-confirm" role="alert">
+                  <div
+                    className="row-confirm"
+                    role="alert"
+                    onKeyDown={(e) => {
+                      if (e.key !== "Escape") return;
+                      setDeleting(undefined);
+                      focusId(`delete-${p.id}`);
+                    }}
+                  >
                     <span>
                       Delete “{p.name}”? Its keys and passwords are removed too. This cannot be undone.
                     </span>
-                    <button onClick={() => void run(() => api.deleteProfile(p.id), `Deleted “${p.name}”.`).then(() => setDeleting(undefined))}>Delete profile</button>
-                    <button className="link" onClick={() => setDeleting(undefined)}>
+                    <button
+                      onClick={() =>
+                        void run(() => api.deleteProfile(p.id), `Deleted “${p.name}”.`).then((ok) => {
+                          setDeleting(undefined);
+                          // The row is gone after a delete, so focus goes to the screen's heading.
+                          focusId(ok ? "profiles-title" : `delete-${p.id}`);
+                        })
+                      }
+                    >
+                      Delete profile
+                    </button>
+                    {/* Focus starts on the safe choice. */}
+                    <button
+                      className="link"
+                      autoFocus
+                      onClick={() => {
+                        setDeleting(undefined);
+                        focusId(`delete-${p.id}`);
+                      }}
+                    >
                       Cancel
                     </button>
                   </div>

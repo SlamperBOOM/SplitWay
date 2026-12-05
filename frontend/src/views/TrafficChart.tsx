@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatBytes, on, type State } from "../api";
 
 const WINDOW = 300; // samples kept: 5 minutes at the service's one traffic event per second
@@ -75,6 +75,18 @@ export function TrafficChart({ state }: { state: State }) {
     setHover(i >= 0 && i < n ? i : undefined);
   };
 
+  // Keyboard reading of the history: the plot is a slider over the samples, the newest last.
+  const step = (e: KeyboardEvent<SVGSVGElement>) => {
+    const at = hover ?? n - 1;
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, PageUp: at - 30, PageDown: at + 30, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    setHover(Math.min(n - 1, Math.max(0, to)));
+  };
+  const readable = live && n >= 2;
+  const at = hover ?? n - 1;
+  const spoken = readable ? `${ago(at, n)}: received ${rate(samples[at].down)}, sent ${rate(samples[at].up)}` : "";
+
   return (
     <section className="traffic" aria-label="Speed">
       <div className="traffic-key">
@@ -93,14 +105,22 @@ export function TrafficChart({ state }: { state: State }) {
           width={w}
           height={H + PAD + 18}
           viewBox={`0 0 ${w} ${H + PAD + 18}`}
-          role="img"
-          aria-label={
-            live && now
-              ? `Speed over the last 5 minutes. Now: received ${rate(now.down)}, sent ${rate(now.up)}. Highest received: ${rate(peak)}.`
-              : "Speed appears while connected."
-          }
+          {...(readable
+            ? {
+                role: "slider",
+                tabIndex: 0,
+                "aria-label": `Speed over the last 5 minutes, highest received ${rate(peak)}. Arrow keys step through the seconds.`,
+                "aria-valuemin": 0,
+                "aria-valuemax": n - 1,
+                "aria-valuenow": at,
+                "aria-valuetext": spoken,
+                onKeyDown: step,
+                onFocus: () => setHover(n - 1),
+                onBlur: () => setHover(undefined),
+              }
+            : { role: "img", "aria-label": live ? "Waiting for traffic." : "Speed appears while connected." })}
           onPointerMove={pick}
-          onPointerLeave={() => setHover(undefined)}
+          onPointerLeave={(e) => document.activeElement !== e.currentTarget && setHover(undefined)}
         >
           <line className="grid" x1={0} x2={w} y1={PAD} y2={PAD} />
           <line className="base" x1={0} x2={w} y1={PAD + H} y2={PAD + H} />

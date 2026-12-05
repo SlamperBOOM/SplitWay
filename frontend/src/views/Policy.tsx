@@ -39,6 +39,7 @@ const modes: { mode: Mode; label: string; hint: string }[] = [
 
 type Which = "blacklist" | "whitelist";
 const ruleKey = (r: Rule) => `${r.kind}:${r.value}`;
+const ROW_CAP = 300; // rows rendered before "Show all"
 
 export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Props) {
   const [policies, setPolicies] = useState<PolicyT[]>([]);
@@ -66,7 +67,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     const ro = new ResizeObserver(() => bar.parentElement?.style.setProperty("--bar-h", `${bar.offsetHeight}px`));
     ro.observe(bar);
     return () => ro.disconnect();
-  });
+  }, [!!list]); // the bar mounts with the list
 
   // Follow the connected profile; otherwise the first one.
   const selected = profiles.find((p) => p.id === profileId) ?? profiles.find((p) => p.id === status.profileId) ?? profiles[0];
@@ -134,6 +135,10 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
       ? rules.filter((r) => r.value.toLowerCase().includes(q) || r.comment?.toLowerCase().includes(q) || kindLabel(r.kind).toLowerCase().includes(q))
       : rules;
   }, [list, query]);
+  // A list of thousands renders its first rows; the rest on request (search narrows it anyway).
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => setShowAll(false), [list?.id, query]);
+  const rows = showAll ? shown : shown.slice(0, ROW_CAP);
 
   const assignPolicy = async (id: string) => {
     if (!selected) return;
@@ -147,12 +152,18 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     }
   };
 
+  // The form sits under the policy select that opened it; focus goes back there when it closes.
+  const closeCreate = () => {
+    setCreating(undefined);
+    requestAnimationFrame(() => document.getElementById("policy-select")?.focus());
+  };
+
   const createPolicy = async () => {
     if (!selected || !creating || !newName.trim()) return;
     setError(undefined);
     try {
       const p = await api.createPolicy(newName.trim(), creating === "copy" ? selected.policyId : "");
-      setCreating(undefined);
+      closeCreate();
       setNewName("");
       await assignPolicy(p.id);
     } catch (e) {
@@ -257,13 +268,16 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
             e.preventDefault();
             void createPolicy();
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") closeCreate();
+          }}
         >
           <label htmlFor="new-policy">{creating === "copy" ? "New policy sharing these lists" : "New policy with empty lists"}</label>
           <input id="new-policy" value={newName} maxLength={64} placeholder="Name" onChange={(e) => setNewName(e.target.value)} autoFocus />
           <button type="submit" disabled={!newName.trim()}>
             Create
           </button>
-          <button type="button" className="link" onClick={() => setCreating(undefined)}>
+          <button type="button" className="link" onClick={closeCreate}>
             Cancel
           </button>
         </form>
@@ -487,7 +501,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     </tr>
                   </thead>
                   <tbody>
-                    {shown.map((r) => (
+                    {rows.map((r) => (
                       <tr key={ruleKey(r)}>
                         <td className="r-kind">{kindLabel(r.kind)}</td>
                         <td className="r-value">
@@ -516,6 +530,22 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     ))}
                   </tbody>
                 </table>
+              )}
+              {rows.length < shown.length && (
+                <p className="rule-more">
+                  Showing the first {ROW_CAP} of {shown.length} rules.{" "}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      setShowAll(true);
+                      // The button goes away: hand focus to the first row it revealed.
+                      requestAnimationFrame(() => document.querySelector<HTMLElement>(`.rule-table tbody tr:nth-child(${ROW_CAP + 1}) button`)?.focus());
+                    }}
+                  >
+                    Show all
+                  </button>
+                </p>
               )}
             </div>
           )}

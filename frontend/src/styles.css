@@ -1344,3 +1344,9 @@ button.link.quiet:focus-visible {
     padding-right: 0;
   }
 }
+.rule-more {
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--ink-2);
+  border-top: var(--hair) solid var(--rule);
+}

@@ -2,7 +2,7 @@
 // designed and checked in a browser without the Go bridge and the service. Never in a build.
 // The URL picks the scene: ?state=Connected|Disconnected|Connecting|Reconnecting|Failed
 // &mode=blacklist|whitelist|off &ks=0 (kill switch off) &link=down &profiles=0 &long=1
-// &tab=profiles|rules|settings &rules=0 (empty lists)
+// &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules)
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
 const q = new URLSearchParams(location.search);
@@ -89,7 +89,7 @@ const lists: Record<
         kind: "app",
         value: "C:\\Users\\me\\AppData\\Local\\Telegram Desktop\\Telegram.exe",
       },
-      ...Array.from({ length: 123 }, (_, i) => ({
+      ...Array.from({ length: q.get("many") === "1" ? 1200 : 123 }, (_, i) => ({
         kind: "domainWildcard",
         value: `*.site${i}.ru`,
       })),

@@ -29,6 +29,11 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
     }
   };
 
+  const cancelReplace = () => {
+    setConfirmReplace(false);
+    requestAnimationFrame(() => document.getElementById("replace-rules")?.focus());
+  };
+
   const exportFile = async () => {
     try {
       const content = await api.exportRules(list.id);
@@ -44,7 +49,12 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
         <button className="secondary" disabled={busy} onClick={() => void importFile("append")}>
           Import…
         </button>
-        <button className="secondary" disabled={busy} onClick={() => (list.rules.length > 0 ? setConfirmReplace(true) : void importFile("replace"))}>
+        <button
+          id="replace-rules"
+          className="secondary"
+          disabled={busy}
+          onClick={() => (list.rules.length > 0 ? setConfirmReplace(true) : void importFile("replace"))}
+        >
           Replace from file…
         </button>
         <button className="secondary" disabled={busy || list.rules.length === 0} onClick={() => void exportFile()}>
@@ -52,12 +62,19 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
         </button>
       </div>
       {confirmReplace && (
-        <div className="banner warn file-banner" role="alert">
+        <div
+          className="banner warn file-banner"
+          role="alert"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") cancelReplace();
+          }}
+        >
           <span>
             Replace all {list.rules.length} rules of “{list.name}” with the rules of a file? The current rules are removed.
           </span>
           <button onClick={() => void importFile("replace")}>Choose file and replace</button>
-          <button className="link" onClick={() => setConfirmReplace(false)}>
+          {/* Focus starts on the safe choice. */}
+          <button className="link" autoFocus onClick={cancelReplace}>
             Cancel
           </button>
         </div>
