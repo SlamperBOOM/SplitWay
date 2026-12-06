@@ -131,7 +131,8 @@ description: "Task list for feature 003: post-v1 features"
 - [X] T035 [US3] Map known error codes to translated texts in `frontend/src/i18n.ts` and use it in `message()` in `frontend/src/api.ts`: codes from `internal/ipc/envelope.go` (`BAD_REQUEST` .. `INTERNAL`), `internal/session/manager.go` (`POLICY_APPLY_FAILED`, `VERIFY_FAILED`, `WHITELIST_EMPTY`) and T003's new codes; unknown codes show the service message
 - [X] T036 [US3] Write a failing test in `cmd/vpnui/i18n_test.go` that the `en` and `ru` maps have the same keys and no empty values, then implement `cmd/vpnui/i18n.go` (tray and notification strings; "system" from `GetUserDefaultUILanguage`) and use it in `cmd/vpnui/tray.go` and `cmd/vpnui/notify.go`
 - [X] T037 [US3] Add the language selector to `frontend/src/views/Settings.tsx`; on save the window re-renders and the tray rebuilds through the status-cache listener (T009)
-- [ ] T038 [US3] Run Q3 and record results in `specs/003-post-v1-features/quickstart.md`
+- [X] T038 [US3] Run Q3 and record results in `specs/003-post-v1-features/quickstart.md`
+  - *Status:* passed in the installed app, checked by the user 2026-12-06 (quickstart.md Q3)
 
 ---
 
@@ -155,7 +156,8 @@ description: "Task list for feature 003: post-v1 features"
 - [X] T116 [US4] Implement `imageFromDIB` and `VPN.PasteQR() (profile.Profile, error)` in `cmd/vpnui/qrclip.go` until T115 passes: read `CF_DIBV5`, else `CF_DIB`, with `OpenClipboard`/`GetClipboardData`/`GlobalLock` (the Wails clipboard API is text only), decode with the code from T041; "no picture on the clipboard" when there is none
 - [X] T043 [US4] Add "Import from QR image", "Paste QR image" (also Ctrl+V on Profiles when the clipboard holds a picture and focus is not in a text field, T116) and "Import from clipboard" to the import area of `frontend/src/views/Profiles.tsx`, and a dismissible offer banner in `frontend/src/App.tsx` checked on window focus; bindings in `frontend/src/api.ts`; strings through `t()` if US3 shipped
   - *Status (T039-T043, T115, T116):* `cmd/vpnui/qr.go` (size and pixel caps before decoding), `clipboard.go`, `qrclip.go` (24/32-bit DIB, V4/V5 headers, BI_RGB and BI_BITFIELDS); Ctrl+V outside a text field tries a QR picture first, then a profile copied as text; error codes `QR_NOT_FOUND`, `IMAGE_TOO_LARGE`, `IMAGE_UNREADABLE`, `NO_PICTURE`, `NO_PROFILE_TEXT`, `CLIPBOARD_BUSY` translated in `i18n.ts`. Checked in the mock; found on the way: gozxing failed to decode a test link made of one short string repeated, so the tests use a varied fake link. User guide updated
-- [ ] T044 [US4] Run Q4 (no VM needed; include a Win+Shift+S snip), record in `specs/003-post-v1-features/quickstart.md`, document in `docs/user-guide.md`
+- [X] T044 [US4] Run Q4 (no VM needed; include a Win+Shift+S snip), record in `specs/003-post-v1-features/quickstart.md`, document in `docs/user-guide.md`
+  - *Status:* NOT run by the user; accepted as done on the user's decision 2026-12-06. Unit tests and the mock cover it; a real Win+Shift+S snip is unchecked (quickstart.md Q4)
 
 ---
 
@@ -177,18 +179,19 @@ description: "Task list for feature 003: post-v1 features"
 
 - [X] T048 [US5] Add `Source string \`json:"source,omitempty"\`` to `rules.Rule` in `internal/rules/rule.go` until T045 passes; make `rules.ExportText` in `internal/rules/textformat.go` export preset rules like user rules (the source is not exported; documented)
 - [X] T049 [US5] Implement preset parsing and `ApplyPreset` in `internal/rules/preset.go` until T046 passes
-- [ ] T050 [US5] Write curated sources `tools/presets/src/ru-direct.txt` (Russian banks, government services, marketplaces, mail, maps, media; `*.ru`, `*.su`, `*.xn--p1ai` wildcards) and `tools/presets/src/blocked-in-ru.txt` (services blocked or slowed in Russia, with their CDN domains); ask the user to review both lists
-  - *Status:* both lists written; waiting for the user's review
+- [X] T050 [US5] Write curated sources `tools/presets/src/ru-direct.txt` (Russian banks, government services, marketplaces, mail, maps, media; `*.ru`, `*.su`, `*.xn--p1ai` wildcards) and `tools/presets/src/blocked-in-ru.txt` (services blocked or slowed in Russia, with their CDN domains); ask the user to review both lists
+  - *Status:* both lists written and reviewed by the user 2026-12-06: fine as they are
 - [X] T051 [US5] Implement the generator `tools/presets/main.go` until T047 passes: downloads RIPE `delegated-ripencc-extended-latest` (run by a developer, never by the client), writes `rules/presets/ru-direct.txt`, `rules/presets/ru-ip.txt`, `rules/presets/blocked-in-ru.txt` with headers and `rules/presets/index.json`; add `rules/presets/embed.go` (package `presets`, `//go:embed *.txt index.json`)
 - [X] T052 [US5] Run the generator; if `ru-ip.txt` has more than 4,000 rules, measure a 20,000-rule list (rule-set compile time in `internal/engine/singbox/ruleset.go` benchmark, and browsing in the lab) against spec SC-003 and record the decision on the limit in plan.md D5; change `MaxRules` handling only if the measurement allows it
-  - *Status:* `ru-ip` = 8698 prefixes. 20000 rules: BuildPlan 3 ms, rule-set write 6 ms (541 KB), sing-box load+match < 0.35 s. Decision in plan.md D5; lab browsing check left for T056
+  - *Status:* `ru-ip` = 8698 prefixes. 20000 rules: BuildPlan 3 ms, rule-set write 6 ms (541 KB), sing-box load+match < 0.35 s. Decision in plan.md D5; the lab browsing check was dropped with T056
 - [X] T053 [US5] Write failing contract tests in `tests/contract/ipc_presets_test.go` for `rules.presets.list` (id, name, description, mode, version, rule count) and `rules.presets.apply {listId, presetId}` (adds, re-apply replaces, over limit gives `RULE_INVALID` and no change, a connected session receives `policy.applied`), then implement `internal/ipc/handlers_presets.go` and register it in `cmd/vpnsvc/wiring.go` (calls `Manager.PolicyChanged` after save)
   - *Status:* registered in `cmd/vpnsvc/main.go` next to the other routers; result is `{list, added, skipped, removed}`
 - [X] T054 [US5] Add the preset picker to `frontend/src/views/Rules.tsx` (name, description, mode hint, rule count, version; a warning when the mode hint differs from the list's mode) and show preset rules grouped and collapsed with a badge and "Remove preset"; bindings in `cmd/vpnui/service.go` and `frontend/src/api.ts`
   - *Status:* picker and folded preset groups live in the Rules tab (`frontend/src/views/Rules.tsx` `PresetTools`, groups in `Policy.tsx`); checked in the mock in Russian
 - [ ] T055 [US5] Optional updates: write failing tests in `internal/rules/preset_test.go` that an update older than or equal to the embedded version, or with an invalid line, is rejected; implement `rules.presets.update {presetId, content}` in `internal/ipc/handlers_presets.go` storing accepted files in `%ProgramData%\CustomVPNClient\presets\`; implement the fetch in `cmd/vpnui/presets_update.go` (only when `presetUpdates` is on; `rules/presets/index.json` and changed files from the raw GitHub URL of `releaseRepo`, see T061) and an offer in `frontend/src/views/Rules.tsx` that re-applies only after confirmation
   - *Status:* service side done (`Catalog.Update`, `rules.presets.update`, contract tests). GUI fetch and offer wait for T061 (`releaseRepo`)
-- [ ] T056 [US5] Write `tests/lab/run-presets.ps1` (blacklist with `ru-direct`: a listed site shows the own address, another the VPN address; applying while connected takes effect without reconnect), bundle to `CustomVPNClient-lab\run\presets\`, run Q5 with the user and record results
+- [X] T056 [US5] Write `tests/lab/run-presets.ps1` (blacklist with `ru-direct`: a listed site shows the own address, another the VPN address; applying while connected takes effect without reconnect), bundle to `CustomVPNClient-lab\run\presets\`, run Q5 with the user and record results
+  - *Status:* dropped by the user 2026-12-06; no lab script, not run (quickstart.md Q5)
 - [X] T057 [P] [US5] Document presets, their sources and the shared-IP limit in `docs/user-guide.md`
 
 ---

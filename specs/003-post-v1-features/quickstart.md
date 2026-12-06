@@ -18,6 +18,22 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 
 ## Results
 
+### Q3 — Russian interface: passed in the installed app, 2026-12-06
+
+- **Who:** the user, in the installed client on the host machine.
+- **Result:** every screen, the tray menu and the notifications read in Russian. The user found no English text left besides names, codes and paths.
+
+### Q4 — QR and clipboard import: not run, accepted, 2026-12-06
+
+- **Not run by the user.** The user chose to accept US4 without the manual pass for now.
+- **What covers it:** unit tests decode a QR from a PNG and from a 12 MP picture, read clipboard DIBs (24/32-bit, bottom-up and top-down), and reject oversized or unreadable pictures (cmd/vpnui/qr_test.go, qrclip_test.go, clipboard_test.go). The mock shows the buttons, the Ctrl+V fallback and the clipboard offer.
+- **Not checked:** a real Win+Shift+S snip on the clipboard, and a QR taken by a phone camera.
+
+### Q5 — Rule presets: lab run dropped, 2026-12-06
+
+- The user reviewed both curated lists (u-direct, locked-in-ru) and found them fine.
+- The user decided not to run the presets lab check (T056). Covered by unit and contract tests and the mock only; browsing with a 20,000-rule list was measured offline (plan D5), not in the VM.
+
 ### Q2 — Redesign: passed in the mock, 2026-12-05
 
 - **Where:** the GUI in a browser against the Wails runtime mock (`npm run mock`, `frontend/src/dev/wails-mock.ts`), captured by Edge headless. Not yet walked in the installed app.
