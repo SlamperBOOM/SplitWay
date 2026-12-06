@@ -89,7 +89,7 @@ try {
     Block $false
     if (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) { StartGui }
     Open-Pipe
-    $origKeep = [bool](Rpc 'settings.get').keepRunning
+    $origKeep = [bool](Rpc 'settings.get').result.keepRunning
     $null = Rpc 'session.disconnect'
     $null = WaitSession @('Disconnected') 20
     $null = Rpc 'settings.set' @{ muteNotifications = $false }

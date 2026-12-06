@@ -1,0 +1,1 @@
+vless://3f1c2a8e-1111-2222-3333-444455556666@203.0.113.11:443?security=tls&sni=h2.example.com&type=http&host=a.example.com%2Cb.example.com&path=%2Fh2#H2

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/engine/fakeadapter"
+	"customvpnclient/internal/engine/singbox"
 	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/logging"
 	"customvpnclient/internal/platform/windows"
@@ -85,7 +87,8 @@ type platform struct {
 	dir     string
 	filters *fake.Filters
 	mu      sync.Mutex
-	modes   map[string]string // profile ID -> fake engine mode
+	modes   map[string]string // profile ID -> fake engine mode, or "proxy" for the real proxy adapter
+	checked []engine.Exit     // exits passed to Probe.Check
 }
 
 // service is one run of the service: the same wiring as cmd/vpnsvc with fakes for the engine,
@@ -125,13 +128,23 @@ func startService(t *testing.T, pl *platform) *service {
 			pl.mu.Lock()
 			mode := pl.modes[p.ID]
 			pl.mu.Unlock()
+			if mode == "proxy" { // an outbound of the data plane: no process, no sidecar (003 US10)
+				return session.Engine{Adapter: singbox.NewProxy(func(context.Context, string) ([]netip.Addr, error) {
+					return []netip.Addr{netip.MustParseAddr("198.51.100.9")}, nil
+				})}, nil
+			}
 			return session.Engine{Adapter: modeAdapter{fakeadapter.New(fakeBin), mode}, Sidecar: fakeBin}, nil
 		},
-		DataPlane:      &dataPlane{},
-		DataPlaneBin:   `C:\engines\sing-box.exe`,
-		Filters:        pl.filters,
-		Routes:         &fake.Routes{},
-		Verify:         func(context.Context, engine.Exit) error { return nil },
+		DataPlane:    &dataPlane{},
+		DataPlaneBin: `C:\engines\sing-box.exe`,
+		Filters:      pl.filters,
+		Routes:       &fake.Routes{},
+		Verify: func(_ context.Context, x engine.Exit) error {
+			pl.mu.Lock()
+			defer pl.mu.Unlock()
+			pl.checked = append(pl.checked, x)
+			return nil
+		},
 		Publish:        server.Publish,
 		ConnectTimeout: 5 * time.Second,
 		Pause:          func(int) time.Duration { return 50 * time.Millisecond },
@@ -282,11 +295,64 @@ func TestServiceConnectFailDisconnectRecover(t *testing.T) {
 	assertNoSecrets(t, pl.dir, exported.Content)
 }
 
+// A proxy profile (003 US10) connects with the kill switch through its sing-box outbound: the
+// kill switch lets only sing-box through, there is no exit route, and the exit checked before
+// Connected is the outbound with the 1.1.1.1 resolver.
+func TestServiceProxyExit(t *testing.T) {
+	pl := &platform{dir: t.TempDir(), filters: &fake.Filters{}, modes: map[string]string{}}
+	svc := startService(t, pl)
+	b, err := os.ReadFile("../testdata/sharelinks/valid/vless-tls-ws.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r ipc.ProfileResult
+	svc.call(t, "profile.import", ipc.ProfileImportParams{Content: string(b), SourceName: "link.txt"}, &r)
+	on := true
+	svc.call(t, "profile.update", ipc.ProfileUpdateParams{ID: r.Profile.ID, KillSwitch: &on}, &r)
+	if r.Profile.Protocol != profile.VLESS || r.Profile.Name != "WS" {
+		t.Fatalf("imported %s %q", r.Profile.Protocol, r.Profile.Name)
+	}
+	pl.mu.Lock()
+	pl.modes[r.Profile.ID] = "proxy"
+	pl.mu.Unlock()
+
+	svc.call(t, "session.connect", ipc.ConnectParams{ProfileID: r.Profile.ID}, nil)
+	svc.waitState(t, session.Connected, connectBudget)
+	sidecars := 0
+	for _, f := range pl.filters.List() {
+		if strings.HasPrefix(f.Name, "permit sidecar") {
+			sidecars++
+			if f.AppPath != `C:\engines\sing-box.exe` {
+				t.Errorf("sidecar %q, want only sing-box", f.AppPath)
+			}
+		}
+	}
+	if sidecars != 2 { // IPv4 and IPv6
+		t.Errorf("%d sidecar permits, want sing-box for IPv4 and IPv6", sidecars)
+	}
+	pl.mu.Lock()
+	x := pl.checked[len(pl.checked)-1]
+	pl.mu.Unlock()
+	if len(x.Outbound) == 0 || x.Interface != "" || x.DNS[0] != singbox.ProxyDNS || x.ServerIPs[0] != netip.MustParseAddr("198.51.100.9") {
+		t.Errorf("checked exit %+v", x)
+	}
+	svc.call(t, "session.disconnect", nil, nil)
+	svc.waitState(t, session.Disconnected, 5*time.Second)
+	if on, _ := pl.filters.Installed(); on {
+		t.Fatal("filters left after disconnect")
+	}
+	var exported ipc.LogsExportResult
+	svc.call(t, "logs.export", nil, &exported)
+	svc.shutdown(false)
+	assertNoSecrets(t, pl.dir, exported.Content)
+}
+
 // secretValues are the credentials and keys in the imported sample profiles.
 var secretValues = []string{
 	"4w5DM2mWFLx1V0+cm8O1VQuDcKbp3WNQOX1zRf06c/o=", // awg-basic PrivateKey
-	"s3cr3t-pass",                      // ovpn-userpass password
-	"fedcba9876543210fedcba9876543210", // ovpn-userpass tls-auth key
+	"s3cr3t-pass",                          // ovpn-userpass password
+	"fedcba9876543210fedcba9876543210",     // ovpn-userpass tls-auth key
+	"3f1c2a8e-1111-2222-3333-444455556666", // share-link samples' user id
 }
 
 var secretShapes = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|OpenVPN Static key`)

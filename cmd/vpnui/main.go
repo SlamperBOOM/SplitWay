@@ -91,6 +91,9 @@ func main() {
 		if n, ok := notification(prev.Status, next.Status, killSwitch(next.Profiles, next.Status.ProfileID), next.Settings.MuteNotifications, uiLang(next.Settings.Language)); ok {
 			note(n)
 		}
+		if n, ok := failoverNote(prev.Status, next.Status, next.Profiles, next.Settings.MuteNotifications, uiLang(next.Settings.Language)); ok {
+			note(n)
+		}
 	})
 
 	if err := app.Run(); err != nil {

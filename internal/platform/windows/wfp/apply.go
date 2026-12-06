@@ -161,6 +161,9 @@ func conditions(f windows.Filter) ([]*wf.Match, error) {
 	if f.LocalPort != 0 {
 		ms = append(ms, &wf.Match{Field: wf.FieldIPLocalPort, Op: wf.MatchTypeEqual, Value: f.LocalPort})
 	}
+	if f.ICMPType != 0 { // FWPM_CONDITION_ICMP_TYPE is an alias of the local port field
+		ms = append(ms, &wf.Match{Field: wf.FieldIPLocalPort, Op: wf.MatchTypeEqual, Value: uint16(f.ICMPType)})
+	}
 	if f.RemotePort != 0 {
 		ms = append(ms, &wf.Match{Field: wf.FieldIPRemotePort, Op: wf.MatchTypeEqual, Value: f.RemotePort})
 	}

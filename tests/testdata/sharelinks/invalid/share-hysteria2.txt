@@ -1,0 +1,2 @@
+# expect: hysteria2: protocol not supported in this version
+hysteria2://fake@203.0.113.51:443?sni=h.example.com#h

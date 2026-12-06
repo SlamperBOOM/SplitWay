@@ -1,0 +1,2 @@
+# expect: the user id is not a UUID
+vless://not-a-uuid@203.0.113.10:443?security=tls#x

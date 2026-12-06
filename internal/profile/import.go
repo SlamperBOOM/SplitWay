@@ -37,11 +37,14 @@ func errorf(format string, args ...any) error { return fmt.Errorf(format, args..
 type Parsed struct {
 	Protocol Protocol
 	Name     string
-	Settings any // AWGSettings or OpenVPNSettings
+	Settings any // AWGSettings, OpenVPNSettings or ProxySettings
 	Secrets  map[string]string
 }
 
-var shareSchemes = []string{"vless://", "vmess://", "trojan://", "ss://", "ssr://", "hysteria2://", "tuic://"}
+// unsupportedSchemes are share links of protocols sing-box could run but this client does not.
+var unsupportedSchemes = []string{"ssr://", "hysteria2://", "hy2://", "tuic://"}
+
+var proxySchemes = []string{"vless://", "vmess://", "trojan://", "ss://"}
 
 // Parse detects the format of content, validates it, and splits secrets from settings. It is
 // pure; nothing is stored.
@@ -54,9 +57,14 @@ func Parse(content, sourceName string) (Parsed, error) {
 	}
 	content = strings.TrimPrefix(strings.ReplaceAll(content, "\r\n", "\n"), "\xef\xbb\xbf") // strip BOM
 	trimmed := strings.ToLower(strings.TrimSpace(content))
-	for _, s := range shareSchemes {
+	for _, s := range unsupportedSchemes {
 		if strings.HasPrefix(trimmed, s) {
 			return Parsed{}, invalid("%s: protocol not supported in this version", strings.TrimSuffix(s, "://"))
+		}
+	}
+	for _, s := range proxySchemes {
+		if strings.HasPrefix(trimmed, s) {
+			return parseShareLink(content, sourceName)
 		}
 	}
 	var p Parsed
@@ -109,10 +117,13 @@ func detect(content string) Protocol {
 	return ""
 }
 
+var protocolNames = map[Protocol]string{AmneziaWG: "AmneziaWG", OpenVPN: "OpenVPN", VLESS: "VLESS",
+	VMess: "VMess", Trojan: "Trojan", Shadowsocks: "Shadowsocks"}
+
 func nameFrom(sourceName string, proto Protocol) string {
 	n := strings.TrimSpace(strings.TrimSuffix(filepath.Base(sourceName), filepath.Ext(sourceName)))
 	if n == "" || n == "." {
-		n = map[Protocol]string{AmneziaWG: "AmneziaWG", OpenVPN: "OpenVPN"}[proto]
+		n = protocolNames[proto]
 	}
 	if r := []rune(n); len(r) > 64 {
 		n = string(r[:64])
@@ -250,6 +261,8 @@ type Update struct {
 	Name       *string
 	PolicyID   *string
 	KillSwitch *bool
+	// FailoverProfileID names the backup profile; "" clears it. It must be another existing profile.
+	FailoverProfileID *string
 }
 
 // Update edits a profile.
@@ -289,6 +302,16 @@ func (r *Repo) Update(id string, u Update) (Profile, error) {
 	if u.KillSwitch != nil {
 		p.KillSwitch = *u.KillSwitch
 	}
+	if u.FailoverProfileID != nil {
+		to := *u.FailoverProfileID
+		if to == id {
+			return Profile{}, invalid("a profile cannot be its own backup")
+		}
+		if to != "" && indexOf(ps, to) < 0 {
+			return Profile{}, invalid("backup profile %s does not exist", to)
+		}
+		p.FailoverProfileID = to
+	}
 	p.UpdatedAt = r.now()
 	ps[i] = p
 	return p, r.Store.Save(profilesDoc, profilesVersion, ps)
@@ -307,7 +330,13 @@ func (r *Repo) Delete(id string) error {
 		return ErrNotFound
 	}
 	ref := ps[i].SecretRef
-	if err := r.Store.Save(profilesDoc, profilesVersion, append(ps[:i:i], ps[i+1:]...)); err != nil {
+	ps = append(ps[:i:i], ps[i+1:]...)
+	for j := range ps { // a deleted backup is no backup (spec edge case)
+		if ps[j].FailoverProfileID == id {
+			ps[j].FailoverProfileID = ""
+		}
+	}
+	if err := r.Store.Save(profilesDoc, profilesVersion, ps); err != nil {
 		return err
 	}
 	if ref != "" {

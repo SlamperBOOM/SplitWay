@@ -14,6 +14,7 @@ import (
 
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/policy"
+	"customvpnclient/internal/profile"
 	"customvpnclient/internal/rules"
 )
 
@@ -35,7 +36,21 @@ func addrs(s ...string) []netip.Addr {
 
 var awgExit = engine.Exit{Interface: "cvpn-awg", DNS: addrs("1.1.1.1", "1.0.0.1"), ServerIPs: addrs("198.51.100.77")}
 
+// proxyExit is a VLESS Reality outbound exit (003 US10).
+var proxyExit = func() engine.Exit {
+	ob, err := proxyOutbound(profile.VLESS, profile.ProxySettings{Server: "proxy.example.com", Port: 443, Security: "reality",
+		SNI: "www.example.com", Fingerprint: "chrome", RealityPublicKey: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+		RealityShortID: "6ba85179e30d4fc2", Flow: "xtls-rprx-vision"},
+		engine.Secrets{profile.SecretUUID: "3f1c2a8e-1111-2222-3333-444455556666"}, netip.MustParseAddr("203.0.113.10"))
+	if err != nil {
+		panic(err)
+	}
+	return engine.Exit{Outbound: ob, DNS: []netip.Addr{ProxyDNS}, ServerIPs: addrs("203.0.113.10")}
+}()
+
 var cases = map[string]Input{
+	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\CustomVPNClient\run`,
+		Plan: policy.Plan{Mode: rules.Blacklist, AllowLocalNetwork: true, Domains: []string{"bank.example"}, Suffixes: []string{".example.org"}}},
 	"awg-off-local":   {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: true}},
 	"awg-off-nolocal": {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: false}},
 	// Amnezia servers hand out a resolver inside a private range; it must stay in the tunnel.
@@ -147,7 +162,8 @@ func TestCompileStructure(t *testing.T) {
 			}
 			var vpn bool
 			for _, o := range c.Outbounds {
-				if o.Tag == "vpn" && o.Type == "direct" && o.BindInterface == in.Exit.Interface {
+				proxy := len(in.Exit.Outbound) > 0 && o.Type != "direct"
+				if o.Tag == "vpn" && (proxy || o.Type == "direct" && o.BindInterface == in.Exit.Interface) {
 					vpn = true
 				}
 			}
@@ -179,6 +195,9 @@ func TestCompileStructure(t *testing.T) {
 			final := false
 			for _, s := range c.DNS.Servers {
 				final = final || (s.Tag == c.DNS.Final && s.Server == in.Exit.DNS[0].String() && s.Detour == "vpn")
+				if s.Tag == "vpn-dns" && len(in.Exit.Outbound) > 0 && s.Type != "tcp" {
+					t.Errorf("exit resolver through a proxy outbound over %s, want tcp", s.Type)
+				}
 			}
 			if !final {
 				t.Errorf("final DNS server is not the exit resolver %s through the tunnel: %+v", in.Exit.DNS[0], c.DNS)
@@ -189,11 +208,13 @@ func TestCompileStructure(t *testing.T) {
 
 func TestCompileRejects(t *testing.T) {
 	for name, in := range map[string]Input{
-		"outbound exit":  {Exit: engine.Exit{Outbound: json.RawMessage(`{}`), DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
-		"no interface":   {Exit: engine.Exit{DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
-		"no dns":         {Exit: engine.Exit{Interface: "x", ServerIPs: awgExit.ServerIPs}},
-		"no server ips":  {Exit: engine.Exit{Interface: "x", DNS: awgExit.DNS}},
-		"quote in alias": {Exit: engine.Exit{Interface: `a"b`, DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"outbound without tag":   {Exit: engine.Exit{Outbound: json.RawMessage(`{"type":"vless"}`), DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"outbound not object":    {Exit: engine.Exit{Outbound: json.RawMessage(`[]`), DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"outbound and interface": {Exit: engine.Exit{Outbound: json.RawMessage(`{"tag":"vpn"}`), Interface: "x", DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"no interface":           {Exit: engine.Exit{DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
+		"no dns":                 {Exit: engine.Exit{Interface: "x", ServerIPs: awgExit.ServerIPs}},
+		"no server ips":          {Exit: engine.Exit{Interface: "x", DNS: awgExit.DNS}},
+		"quote in alias":         {Exit: engine.Exit{Interface: `a"b`, DNS: awgExit.DNS, ServerIPs: awgExit.ServerIPs}},
 	} {
 		if _, err := Compile(in); err == nil {
 			t.Errorf("%s accepted", name)

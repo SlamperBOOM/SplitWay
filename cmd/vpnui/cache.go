@@ -66,6 +66,8 @@ func (v *VPN) event(name string, data json.RawMessage) {
 			}
 			s.Status.State, s.Status.ProfileID, s.Status.Attempt, s.Status.LastError = ev.State, ev.ProfileID, ev.Attempt, ev.Error
 		})
+	case "subscription.updated": // its profiles may have changed: the tray lists them
+		go v.refresh()
 	case "session.traffic": // every second while connected: no listener cares, so none is called
 		var ev session.TrafficEvent
 		if json.Unmarshal(data, &ev) == nil {

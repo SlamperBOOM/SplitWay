@@ -1,0 +1,2 @@
+# expect: plugins are not supported
+ss://YWVzLTI1Ni1nY206ZmFrZS1zcy1wYXNzd29yZA@203.0.113.40:8388/?plugin=obfs-local%3Bobfs%3Dhttp#x

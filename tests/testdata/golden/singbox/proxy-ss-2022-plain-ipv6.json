@@ -1,0 +1,8 @@
+{
+  "type": "shadowsocks",
+  "tag": "vpn",
+  "server": "2001:db8::40",
+  "server_port": 8388,
+  "password": "AAECAwQFBgcICQoLDA0ODw==",
+  "method": "2022-blake3-aes-128-gcm"
+}

@@ -1,0 +1,8 @@
+{
+  "type": "shadowsocks",
+  "tag": "vpn",
+  "server": "203.0.113.41",
+  "server_port": 8389,
+  "password": "fake-ss-password",
+  "method": "chacha20-ietf-poly1305"
+}

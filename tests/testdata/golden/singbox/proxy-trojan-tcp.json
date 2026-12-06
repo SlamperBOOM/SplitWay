@@ -1,0 +1,11 @@
+{
+  "type": "trojan",
+  "tag": "vpn",
+  "server": "203.0.113.30",
+  "server_port": 443,
+  "password": "fake-trojan-password",
+  "tls": {
+    "enabled": true,
+    "server_name": "t.example.com"
+  }
+}

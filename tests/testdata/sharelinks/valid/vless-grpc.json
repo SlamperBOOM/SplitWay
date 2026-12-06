@@ -1,0 +1,14 @@
+{
+  "protocol": "vless",
+  "name": "VLESS",
+  "settings": {
+    "server": "proxy.example.com",
+    "port": 8443,
+    "transport": "grpc",
+    "serviceName": "gun",
+    "security": "tls"
+  },
+  "secretKeys": [
+    "uuid"
+  ]
+}

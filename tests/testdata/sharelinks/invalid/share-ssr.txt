@@ -1,0 +1,2 @@
+# expect: ssr: protocol not supported in this version
+ssr://MjAzLjAuMTEzLjUwOjgzODg6b3JpZ2luOmFlcy0yNTYtY2ZiOnBsYWluOmNHRnpjdw==

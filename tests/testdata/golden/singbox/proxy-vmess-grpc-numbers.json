@@ -1,0 +1,16 @@
+{
+  "type": "vmess",
+  "tag": "vpn",
+  "server": "198.51.100.9",
+  "server_port": 8443,
+  "uuid": "3f1c2a8e-1111-2222-3333-444455556666",
+  "security": "chacha20-poly1305",
+  "tls": {
+    "enabled": true,
+    "server_name": "vm.example.com"
+  },
+  "transport": {
+    "type": "grpc",
+    "service_name": "grpc-svc"
+  }
+}

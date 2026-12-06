@@ -73,7 +73,9 @@ type env struct {
 	net      *fake.NetWatcher
 	verify   error
 	modes    map[string]string
-	pauses   []int // attempts the manager waited after
+	backups  map[string]string // profile id -> failover profile id
+	events   []any             // published events other than session.state and session.traffic
+	pauses   []int             // attempts the manager waited after
 	mu       sync.Mutex
 	states   []string
 	codes    []string
@@ -91,7 +93,10 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 				return profile.Profile{}, profile.ErrNotFound
 			}
 			s, _ := json.Marshal(fakeadapter.Settings{Mode: mode})
-			return profile.Profile{ID: id, Name: id, Settings: s, PolicyID: "pol", KillSwitch: killSwitch}, nil
+			e.mu.Lock()
+			backup := e.backups[id]
+			e.mu.Unlock()
+			return profile.Profile{ID: id, Name: id, Settings: s, PolicyID: "pol", KillSwitch: killSwitch, FailoverProfileID: backup}, nil
 		},
 		Secrets:  func(string) (map[string]string, error) { return nil, nil },
 		Policies: func(string) (policy.Policy, error) { return policy.New("pol", "Default", "b", "w"), nil },
@@ -112,7 +117,13 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			return e.verify
 		},
 		Publish: func(event string, data any) {
+			if event == "session.traffic" {
+				return
+			}
 			if event != "session.state" {
+				e.mu.Lock()
+				e.events = append(e.events, data)
+				e.mu.Unlock()
 				return
 			}
 			ev := data.(StateEvent)

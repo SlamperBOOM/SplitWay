@@ -1,0 +1,18 @@
+{
+  "protocol": "vmess",
+  "name": "VMess WS",
+  "settings": {
+    "server": "203.0.113.20",
+    "port": 443,
+    "transport": "ws",
+    "path": "/vm",
+    "host": "v.example.com",
+    "security": "tls",
+    "sni": "v.example.com",
+    "fingerprint": "firefox",
+    "cipher": "auto"
+  },
+  "secretKeys": [
+    "uuid"
+  ]
+}

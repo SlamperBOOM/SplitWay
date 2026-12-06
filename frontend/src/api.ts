@@ -3,7 +3,11 @@
 import { Call, Events } from "@wailsio/runtime";
 import { errorText, t } from "./i18n";
 
-export type Protocol = "amneziawg" | "openvpn";
+export type Protocol = "amneziawg" | "openvpn" | "vless" | "vmess" | "trojan" | "shadowsocks";
+export const protocolLabel = (p: Profile) =>
+  ({ amneziawg: "AmneziaWG", openvpn: "OpenVPN", vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks" })[p.protocol];
+/** Proxy protocols run inside sing-box and report no traffic counters (003 US10). */
+export const isProxy = (p?: Profile) => !!p && !["amneziawg", "openvpn"].includes(p.protocol);
 export type State = "Disconnected" | "Connecting" | "Connected" | "Reconnecting" | "Failed";
 
 export interface Profile {
@@ -12,9 +16,37 @@ export interface Profile {
   protocol: Protocol;
   policyId: string;
   killSwitch: boolean;
+  failoverProfileId?: string; // backup connected after 3 failed reconnect attempts
   createdAt: string;
   updatedAt: string;
   server?: string; // "host:port", for display; set by profile.list only
+}
+
+/** profile.latency result for one profile; rttMs is meaningless when noAnswer is set. via: a real
+ * request through the proxy or the connected tunnel, or ICMP ping to the server. */
+export interface Latency {
+  rttMs: number;
+  noAnswer?: boolean;
+  via: "proxy" | "tunnel" | "icmp";
+}
+
+/** A subscription (003 US11); the URL never leaves the service. Dates are RFC 3339, expire Unix seconds. */
+export interface Subscription {
+  id: string;
+  title: string;
+  intervalHours: number;
+  lastFetch: string;
+  lastAttempt: string;
+  lastError?: string;
+  usage: { upload: number; download: number; total: number; expire?: number };
+  rejected?: { name: string; reason: string }[];
+  profileIds?: string[];
+}
+
+export interface BackupCounts {
+  profiles: number;
+  policies: number;
+  lists: number;
 }
 
 export interface ErrorInfo {
@@ -126,6 +158,8 @@ export const api = {
   dismissClipboard: () => call<void>("DismissClipboard"),
   importClipboard: () => call<Profile>("ImportClipboard"),
   updateProfile: (id: string, name: string, killSwitch: boolean) => call<Profile>("UpdateProfile", id, name, killSwitch),
+  setFailover: (id: string, failoverId: string) => call<Profile>("SetFailover", id, failoverId),
+  latency: async () => (await call<Record<string, Latency> | null>("Latency")) ?? {},
   deleteProfile: (id: string) => call<void>("DeleteProfile", id),
   connect: (id: string) => call<void>("Connect", id),
   disconnect: () => call<void>("Disconnect"),
@@ -153,11 +187,18 @@ export const api = {
   getSettings: () => call<Settings>("GetSettings"),
   setSettings: (change: Partial<Settings>) => call<Settings>("SetSettings", change),
   exportLogs: () => call<string>("ExportLogs"),
+  exportBackup: (password: string) => call<boolean>("ExportBackup", password), // false = cancelled
+  pickBackup: () => call<string>("PickBackup"), // the file name; "" = cancelled
+  importBackup: (password: string, mode: "merge" | "replace") => call<BackupCounts>("ImportBackup", password, mode),
+  subscriptions: async () => (await call<Subscription[] | null>("Subscriptions")) ?? [],
+  addSubscription: (url: string) => call<Subscription>("AddSubscription", url),
+  refreshSubscription: (id: string) => call<Subscription>("RefreshSubscription", id),
+  deleteSubscription: (id: string, deleteProfiles: boolean) => call<void>("DeleteSubscription", id, deleteProfiles),
   missingPaths: async (paths: string[]) => (await call<string[] | null>("MissingPaths", paths)) ?? [],
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning", fn: (data: T) => void): () => void {
+export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

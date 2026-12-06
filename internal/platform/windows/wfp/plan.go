@@ -17,6 +17,10 @@ type Input struct {
 	TunInterface      string   // data-plane TUN adapter alias; user traffic may leave only through it
 	AllowLocalNetwork bool     // FR-021
 	ExitHasIPv6       bool     // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
+	// ProbeTargets are the profiles' server addresses: ICMP echo requests may go to them for the
+	// latency check (FR-017), and nothing else. Not bound to vpnsvc.exe: echo requests sent with
+	// IcmpSendEcho2 did not match an application condition (003 lab run, T084).
+	ProbeTargets []netip.Addr
 }
 
 // Weights inside this app's sublayer: the highest matching filter wins.
@@ -68,6 +72,14 @@ func Plan(in Input) ([]windows.Filter, error) {
 	}
 	permit("permit dhcp v4", false, windows.Filter{Protocol: 17, LocalPort: 68, RemotePort: 67})
 	permit("permit dhcp v6", true, windows.Filter{Protocol: 17, LocalPort: 546, RemotePort: 547})
+	for i, a := range in.ProbeTargets {
+		a = a.Unmap()
+		if a.Is4() {
+			permit(fmt.Sprintf("permit probe %d", i), false, windows.Filter{Remote: netip.PrefixFrom(a, 32), Protocol: 1, ICMPType: 8})
+		} else {
+			permit(fmt.Sprintf("permit probe %d", i), true, windows.Filter{Remote: netip.PrefixFrom(a, 128), Protocol: 58, ICMPType: 128})
+		}
+	}
 	if in.AllowLocalNetwork {
 		for _, p := range localV4 {
 			permit("permit local "+p, false, windows.Filter{Remote: netip.MustParsePrefix(p)})

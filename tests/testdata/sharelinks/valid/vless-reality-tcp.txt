@@ -1,0 +1,1 @@
+vless://3f1c2a8e-1111-2222-3333-444455556666@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.example.com&fp=chrome&pbk=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc&sid=6ba85179e30d4fc2&spx=%2F&type=tcp&headerType=none#Reality%20NL

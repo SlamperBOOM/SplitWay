@@ -33,12 +33,16 @@ var trEN = map[string]string{
 	"note.restoredBody":  "The VPN is back.",
 	"note.failed":        "Connect failed",
 	"note.failedDefault": "The VPN could not connect.",
+	"note.failover":      "Switched to the backup profile",
+	"note.failoverBody":  "%s did not reconnect. Connecting %s.",
 
 	"dialog.chooseApp":   "Choose an application",
 	"dialog.programs":    "Programs (*.exe)",
 	"dialog.importRules": "Import rules",
 	"dialog.textFiles":   "Text files (*.txt)",
 	"dialog.allFiles":    "All files",
+	"dialog.backupFiles": "CustomVPNClient backups (*.cvpnbackup)",
+	"dialog.openBackup":  "Open a backup",
 	"dialog.qrImage":     "Choose a picture with a QR code",
 	"dialog.pictures":    "Pictures (*.png, *.jpg)",
 
@@ -76,12 +80,16 @@ var trRU = map[string]string{
 	"note.restoredBody":  "VPN снова работает.",
 	"note.failed":        "Не удалось подключиться",
 	"note.failedDefault": "VPN не смог подключиться.",
+	"note.failover":      "Переключено на запасной профиль",
+	"note.failoverBody":  "%s не переподключился. Подключаю %s.",
 
 	"dialog.chooseApp":   "Выберите программу",
 	"dialog.programs":    "Программы (*.exe)",
 	"dialog.importRules": "Импорт правил",
 	"dialog.textFiles":   "Текстовые файлы (*.txt)",
 	"dialog.allFiles":    "Все файлы",
+	"dialog.backupFiles": "Резервные копии CustomVPNClient (*.cvpnbackup)",
+	"dialog.openBackup":  "Открыть резервную копию",
 	"dialog.qrImage":     "Выберите картинку с QR-кодом",
 	"dialog.pictures":    "Картинки (*.png, *.jpg)",
 

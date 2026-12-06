@@ -149,16 +149,16 @@ Technical items from the v1 review: AmneziaWG picks a safe MTU on links below 15
 
 ### User Story 8 - Server latency and opt-in failover (Priority: P3)
 
-The user sees the latency of each profile's server and can connect the fastest one. The user can choose, per profile, a backup profile; when the primary cannot reconnect, the client switches to the backup. Failover is off until the user sets a backup.
+The user sees the latency of each profile. The user can choose, per profile, a backup profile; when the primary cannot reconnect, the client switches to the backup. Failover is off until the user sets a backup.
 
 **Why this priority**: Useful with several servers, but most users have one or two.
 
-**Independent Test**: With three profiles, measure latency, connect the fastest; set a backup for one profile, block its server, and see the client switch after the threshold.
+**Independent Test**: With three profiles, measure latency; set a backup for one profile, block its server, and see the client switch after the threshold.
 
 **Acceptance Scenarios**:
 
 1. **Given** profiles, **When** the user clicks "Check latency", **Then** each profile shows its round-trip time or "no answer" within 5 seconds.
-2. **Given** measured profiles, **When** the user clicks "Connect fastest", **Then** the reachable profile with the lowest latency connects.
+2. *Removed 2026-12-06 at the user's request:* "Connect fastest" compared ping with real delay (FR-017), so it favoured AmneziaWG and OpenVPN profiles; the user connects the profile they choose.
 3. **Given** a profile without a backup, **When** it cannot reconnect, **Then** it keeps retrying as in v1 (FR-023 of 001).
 4. **Given** a profile with a backup, **When** it fails 3 reconnect attempts in a row, **Then** the client connects the backup, keeps the kill switch on during the switch, and notifies the user.
 5. **Given** backups form a cycle, **When** every profile in it fails, **Then** the client keeps retrying the last one and never loops faster than the v1 back-off.
@@ -246,7 +246,7 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 - **FR-014** (US7): For an AmneziaWG profile without `MTU`, the tunnel MTU MUST be the physical interface MTU minus 80 (IPv6 endpoint) or 60 (IPv4 endpoint), clamped to 1280-1420.
 - **FR-015** (US7): The kill-switch DHCP permits MUST be limited to the DHCP client's process.
 - **FR-016** (US7): Installing a new ovpn-dco package MUST remove the previously recorded client-owned package unless it is shared (002 FR-006 rules).
-- **FR-017** (US8): Latency MUST be measured with ICMP echo from the service to each profile's server address, 3 probes, the median shown; while the kill switch is active, only ICMP echo from `vpnsvc.exe` to known profile server addresses MAY be permitted in addition.
+- **FR-017** (US8): Latency MUST be the real delay where the client can measure it: one HTTP request (`https://www.gstatic.com/generate_204`, handshake included) through each proxy profile's outbound, sent from the physical network, and through the connected tunnel for the connected profile, both by a throwaway pinned sing-box that listens only on loopback behind a random secret. AmneziaWG and OpenVPN profiles that are not connected get ICMP echo to their server address, 3 probes, the median, shown as ping. While the kill switch is active, sing-box already may use the physical network, and only ICMP echo to known profile server addresses MAY be permitted in addition (from any program: echo requests sent with IcmpSendEcho2 did not match an application condition). Changed 2026-12-06 at the user's request: ping does not show the delay of a proxy connection.
 - **FR-018** (US8): Each profile MAY name one backup profile; failover MUST happen only after 3 consecutive failed reconnect attempts and MUST be announced by a `session.failover` event and a notification.
 - **FR-019** (US9): Backup files MUST be encrypted with AES-256-GCM under a key derived by Argon2id from the user's password (minimum 10 characters) with a random salt; the format MUST be versioned.
 - **FR-020** (US9): Backup import MUST validate every profile with the importer and every rule list with `List.Validate` before changing anything; any failure changes nothing.

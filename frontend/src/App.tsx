@@ -20,6 +20,7 @@ export function App() {
   // lastError stays visible until the user dismisses it (data-model: Failed is transient).
   const [error, setError] = useState<string>();
   const [startError, setStartError] = useState<string>();
+  const [failover, setFailover] = useState<{ from: string; to: string }>();
   const [tab, setTab] = useState<Tab>("status");
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
@@ -65,6 +66,7 @@ export function App() {
         }
       }),
       on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => setStatus((s) => ({ ...s, ...t }))),
+      on<{ from: string; to: string }>("session.failover", setFailover),
     ];
     return () => offs.forEach((off) => off());
   }, []);
@@ -162,6 +164,19 @@ export function App() {
             </button>
           </div>
         )}
+        {link.up && failover && (
+          <div className="banner warn service-banner" role="status">
+            <span>
+              {t("app.failover", {
+                from: profiles.find((p) => p.id === failover.from)?.name ?? failover.from,
+                to: profiles.find((p) => p.id === failover.to)?.name ?? failover.to,
+              })}
+            </span>
+            <button className="link" onClick={() => setFailover(undefined)}>
+              {t("common.dismiss")}
+            </button>
+          </div>
+        )}
         {link.up && (
           <>
             {panel(
@@ -195,7 +210,7 @@ export function App() {
                 </div>
               ),
             )}
-            {panel("settings", <Settings />)}
+            {panel("settings", <Settings onChanged={() => void refresh()} />)}
           </>
         )}
       </main>

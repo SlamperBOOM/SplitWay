@@ -238,3 +238,86 @@ func TestIPCSessionMethodsAndEvents(t *testing.T) {
 		t.Fatalf("events %v", got)
 	}
 }
+
+// profile.update failoverProfileId (003 US8): not the profile itself, must exist, empty clears;
+// deleting the backup clears the link.
+func TestIPCProfileFailoverSetting(t *testing.T) {
+	c, _ := profileClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var a, b ipc.ProfileResult
+	if err := c.Call(ctx, "profile.import", map[string]string{"content": sample(t, "valid/awg31-amnezia.conf"), "sourceName": "A.conf"}, &a); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "profile.import", map[string]string{"content": sample(t, "valid/ovpn-cert.ovpn"), "sourceName": "B.ovpn"}, &b); err != nil {
+		t.Fatal(err)
+	}
+	var upd ipc.ProfileResult
+	if err := c.Call(ctx, "profile.update", map[string]any{"id": a.Profile.ID, "failoverProfileId": b.Profile.ID}, &upd); err != nil {
+		t.Fatal(err)
+	}
+	if upd.Profile.FailoverProfileID != b.Profile.ID {
+		t.Fatalf("update = %+v", upd.Profile)
+	}
+	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": a.Profile.ID, "failoverProfileId": a.Profile.ID}, nil), ipc.CodeProfileInvalid)
+	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": a.Profile.ID, "failoverProfileId": "missing"}, nil), ipc.CodeProfileInvalid)
+
+	if err := c.Call(ctx, "profile.delete", map[string]string{"id": b.Profile.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var list []profile.Profile
+	if err := c.Call(ctx, "profile.list", nil, &list); err != nil || len(list) != 1 || list[0].FailoverProfileID != "" {
+		t.Fatalf("after deleting the backup: %+v %v", list, err)
+	}
+	var cleared ipc.ProfileResult
+	if err := c.Call(ctx, "profile.update", map[string]any{"id": a.Profile.ID, "failoverProfileId": ""}, &cleared); err != nil || cleared.Profile.FailoverProfileID != "" {
+		t.Fatalf("clear: %+v %v", cleared.Profile, err)
+	}
+}
+
+// profile.latency returns one result per profile; session.failover reaches clients (003 US8).
+func TestIPCProfileLatencyAndFailoverEvent(t *testing.T) {
+	r := ipc.NewRouter()
+	ipc.RegisterLatency(r, func(context.Context) (map[string]session.Latency, error) {
+		return map[string]session.Latency{"a": {RTTMs: 12}, "b": {NoAnswer: true}}, nil
+	})
+	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-latency-%d`, time.Now().UnixNano())
+	l, err := ipc.Listen(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	srv := ipc.NewServer(r)
+	go srv.Serve(ctx, l) //nolint:errcheck
+	c, err := ipc.Dial(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	var raw json.RawMessage
+	if err := c.Call(ctx, "profile.latency", nil, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Results map[string]map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Results["a"]["rttMs"] != float64(12) || res.Results["b"]["noAnswer"] != true || res.Results["a"]["noAnswer"] != nil {
+		t.Fatalf("latency %s", raw)
+	}
+	wantCode(t, c.Call(ctx, "profile.latency", map[string]any{"id": "a"}, nil), ipc.CodeBadRequest)
+
+	srv.Publish("session.failover", session.FailoverEvent{From: "a", To: "b"})
+	select {
+	case e := <-c.Events():
+		if e.Name != "session.failover" || string(e.Data) != `{"from":"a","to":"b"}` {
+			t.Fatalf("event %s %s", e.Name, e.Data)
+		}
+	case <-ctx.Done():
+		t.Fatal("no session.failover event")
+	}
+}

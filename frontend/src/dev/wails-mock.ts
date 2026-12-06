@@ -5,6 +5,7 @@
 // &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
+import type { Subscription } from "../api";
 const q = new URLSearchParams(location.search);
 const state = q.get("state") ?? "Connected";
 const long = q.get("long") === "1";
@@ -35,13 +36,39 @@ const profiles =
         },
         {
           id: "p3",
-          name: "Phone hotspot test",
-          protocol: "amneziawg",
+          name: "Provider NL — Amsterdam",
+          protocol: "vless",
           policyId: "pol1",
           killSwitch: false,
           createdAt: "",
           updatedAt: "",
           server: "203.0.113.40:443",
+        },
+      ];
+
+let subs: Subscription[] =
+  q.get("subs") === "0"
+    ? []
+    : [
+        {
+          id: "s1",
+          title: "Provider NL",
+          intervalHours: 12,
+          lastFetch: new Date(Date.now() - 3600e3).toISOString(),
+          lastAttempt: new Date(Date.now() - 3600e3).toISOString(),
+          usage: { upload: 2.1e9, download: 31.4e9, total: 200e9, expire: Date.now() / 1000 + 20 * 86400 },
+          rejected: [{ name: "Tokyo", reason: "hysteria2: protocol not supported in this version" }],
+          profileIds: ["p3"],
+        },
+        {
+          id: "s2",
+          title: "sub.example.org",
+          intervalHours: 24,
+          lastFetch: "0001-01-01T00:00:00Z",
+          lastAttempt: new Date().toISOString(),
+          lastError: "the server answered HTTP 502",
+          usage: { upload: 0, download: 0, total: 0 },
+          profileIds: [],
         },
       ];
 
@@ -179,6 +206,27 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       profiles.find((p) => p.id === id)!,
       { name, killSwitch },
     ),
+  SetFailover: (id: string, failoverProfileId: string) => Object.assign(profiles.find((p) => p.id === id)!, { failoverProfileId }),
+  Latency: () => new Promise((ok) => setTimeout(() => ok({ p1: { rttMs: 42, via: "icmp" }, p2: { rttMs: 118, via: "tunnel" }, p3: { rttMs: 0, noAnswer: true, via: "proxy" } }), 600)),
+  Subscriptions: () => subs,
+  AddSubscription: (url: string) =>
+    new Promise((ok, fail) =>
+      setTimeout(
+        () =>
+          url.includes("fail")
+            ? fail(new Error("SUBSCRIPTION_FETCH_FAILED: the server answered HTTP 403"))
+            : ok((subs = [...subs, { ...subs[0], id: `s${subs.length + 1}`, title: "New provider", rejected: [] }]).at(-1)),
+        700,
+      ),
+    ),
+  RefreshSubscription: (id: string) => new Promise((ok) => setTimeout(() => ok(subs.find((x) => x.id === id)), 700)),
+  DeleteSubscription: (id: string) => void (subs = subs.filter((x) => x.id !== id)),
+  ExportBackup: () => new Promise((ok) => setTimeout(() => ok(true), 400)),
+  PickBackup: () => "CustomVPNClient.cvpnbackup",
+  ImportBackup: (password: string) =>
+    password === "wrong password"
+      ? Promise.reject(new Error("BACKUP_PASSWORD: wrong backup password"))
+      : { profiles: 3, policies: 2, lists: 4 },
   ExportLogs: () => "",
   SaveTextFile: () => true,
   GetSettings: () => ({ ...settings }),

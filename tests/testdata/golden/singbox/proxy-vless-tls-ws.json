@@ -1,0 +1,25 @@
+{
+  "type": "vless",
+  "tag": "vpn",
+  "server": "198.51.100.9",
+  "server_port": 443,
+  "uuid": "3f1c2a8e-1111-2222-3333-444455556666",
+  "packet_encoding": "xudp",
+  "tls": {
+    "enabled": true,
+    "server_name": "proxy.example.com",
+    "alpn": [
+      "h2",
+      "http/1.1"
+    ]
+  },
+  "transport": {
+    "type": "ws",
+    "path": "/ws",
+    "headers": {
+      "Host": "cdn.example.com"
+    },
+    "max_early_data": 2048,
+    "early_data_header_name": "Sec-WebSocket-Protocol"
+  }
+}

@@ -135,3 +135,39 @@ func TestPlanDeterministic(t *testing.T) {
 		names[f.Name] = true
 	}
 }
+
+// FR-017: while the kill switch is on, only ICMP echo requests to the profiles' server
+// addresses get through, besides what was permitted before.
+func TestPlanProbeTargets(t *testing.T) {
+	base, _ := Plan(input())
+	in := input()
+	in.ProbeTargets = []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")}
+	fs, err := Plan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := find(fs, func(f windows.Filter) bool { return f.ICMPType != 0 })
+	want := []windows.Filter{
+		{Action: windows.Permit, Remote: netip.MustParsePrefix("203.0.113.7/32"), Protocol: 1, ICMPType: 8, Weight: PermitWeight},
+		{Action: windows.Permit, IPv6: true, Remote: netip.MustParsePrefix("2001:db8::7/128"), Protocol: 58, ICMPType: 128, Weight: PermitWeight},
+	}
+	if len(probes) != len(want) {
+		t.Fatalf("probe permits %+v, want %d", probes, len(want))
+	}
+	for i, w := range want {
+		w.Name = probes[i].Name
+		if probes[i] != w {
+			t.Errorf("probe permit %d = %+v, want %+v", i, probes[i], w)
+		}
+	}
+	rest := find(fs, func(f windows.Filter) bool { return f.ICMPType == 0 })
+	if !reflect.DeepEqual(rest, base) {
+		t.Error("probe targets changed other filters")
+	}
+
+	in.ProbeTargets = nil
+	fs, _ = Plan(in)
+	if !reflect.DeepEqual(fs, base) {
+		t.Error("no probe targets, but the plan changed")
+	}
+}

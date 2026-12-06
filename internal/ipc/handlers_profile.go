@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"customvpnclient/internal/profile"
+	"customvpnclient/internal/session"
 )
 
 // ProfileService is what the profile.* handlers need (profile.Repo in production).
@@ -37,6 +38,8 @@ type ProfileUpdateParams struct {
 	PolicyID   *string         `json:"policyId,omitempty"`
 	KillSwitch *bool           `json:"killSwitch,omitempty"`
 	Settings   json.RawMessage `json:"settings,omitempty"`
+	// FailoverProfileID: the backup profile (003 US8); "" clears it.
+	FailoverProfileID *string `json:"failoverProfileId,omitempty"`
 }
 
 // Validate requires id.
@@ -89,7 +92,7 @@ func RegisterProfile(r *Router, svc ProfileService, changed func()) {
 			// shortcut: settings edits need per-protocol revalidation; re-import instead until then.
 			return ProfileResult{}, Errorf(CodeProfileInvalid, "editing settings is not supported yet; re-import the profile")
 		}
-		pr, err := svc.Update(p.ID, profile.Update{Name: p.Name, PolicyID: p.PolicyID, KillSwitch: p.KillSwitch})
+		pr, err := svc.Update(p.ID, profile.Update{Name: p.Name, PolicyID: p.PolicyID, KillSwitch: p.KillSwitch, FailoverProfileID: p.FailoverProfileID})
 		if err == nil {
 			changed()
 		}
@@ -113,4 +116,17 @@ func profileErr(err error) error {
 		return Errorf(CodeNotFound, "%s", err.Error())
 	}
 	return err // becomes INTERNAL without details
+}
+
+// LatencyResult is the profile.latency result.
+type LatencyResult struct {
+	Results map[string]session.Latency `json:"results"`
+}
+
+// RegisterLatency adds profile.latency (003 US8): measure runs the probes (session.Manager.Latency).
+func RegisterLatency(r *Router, measure func(context.Context) (map[string]session.Latency, error)) {
+	Register(r, "profile.latency", func(ctx context.Context, _ Empty) (LatencyResult, error) {
+		res, err := measure(ctx)
+		return LatencyResult{res}, err
+	})
 }

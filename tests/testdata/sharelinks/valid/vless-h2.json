@@ -1,0 +1,16 @@
+{
+  "protocol": "vless",
+  "name": "H2",
+  "settings": {
+    "server": "203.0.113.11",
+    "port": 443,
+    "transport": "http",
+    "path": "/h2",
+    "host": "a.example.com,b.example.com",
+    "security": "tls",
+    "sni": "h2.example.com"
+  },
+  "secretKeys": [
+    "uuid"
+  ]
+}

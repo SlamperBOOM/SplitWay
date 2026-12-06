@@ -3,14 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	win "golang.org/x/sys/windows"
 
+	"customvpnclient/internal/backup"
 	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/platform/windows"
 	"customvpnclient/internal/policy"
@@ -18,6 +21,7 @@ import (
 	"customvpnclient/internal/rules"
 	"customvpnclient/internal/session"
 	"customvpnclient/internal/store"
+	"customvpnclient/internal/subscription"
 )
 
 // clientVersion is stamped by installer/build.ps1 (-X main.clientVersion).
@@ -46,6 +50,7 @@ type VPN struct {
 	listeners     []func(prev, next Snapshot)
 	startingUntil time.Time
 	dismissed     map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
+	backupPath    string                // the backup file the user picked for ImportBackup
 }
 
 // ServiceStartup keeps a pipe connection open in the background.
@@ -173,7 +178,7 @@ func (v *VPN) ListProfiles() ([]ipc.ProfileInfo, error) {
 	return ps, v.call("profile.list", nil, &ps)
 }
 
-// ImportProfile imports file content or a pasted vpn:// link.
+// ImportProfile imports file content or a pasted vpn:// or proxy share link.
 func (v *VPN) ImportProfile(content, sourceName string) (profile.Profile, error) {
 	var r ipc.ProfileResult
 	err := v.call("profile.import", ipc.ProfileImportParams{Content: content, SourceName: sourceName}, &r)
@@ -187,6 +192,20 @@ func (v *VPN) UpdateProfile(id, name string, killSwitch bool) (profile.Profile, 
 	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: id, Name: &name, KillSwitch: &killSwitch}, &r)
 	v.refreshProfiles()
 	return r.Profile, err
+}
+
+// SetFailover sets the backup profile of id ("" clears it, 003 US8).
+func (v *VPN) SetFailover(id, failoverID string) (profile.Profile, error) {
+	var r ipc.ProfileResult
+	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: id, FailoverProfileID: &failoverID}, &r)
+	v.refreshProfiles()
+	return r.Profile, err
+}
+
+// Latency measures every profile's server: round-trip time or no answer, within 5 s.
+func (v *VPN) Latency() (map[string]session.Latency, error) {
+	var r ipc.LatencyResult
+	return r.Results, v.call("profile.latency", nil, &r)
 }
 
 // DeleteProfile removes a profile and its secrets.
@@ -364,6 +383,84 @@ func (v *VPN) SaveTextFile(content, filename string) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(path, []byte(content), 0o600)
+}
+
+// ExportBackup has the service seal a backup under password and asks where to save it; false
+// if cancelled. The file content (encrypted) never reaches the frontend.
+func (v *VPN) ExportBackup(password string) (bool, error) {
+	var r ipc.BackupExportResult
+	if err := v.call("backup.export", ipc.BackupExportParams{Password: password}, &r); err != nil {
+		return false, err
+	}
+	l := v.lang()
+	path, err := v.app.Dialog.SaveFile().SetFilename("CustomVPNClient.cvpnbackup").
+		AddFilter(tr(l, "dialog.backupFiles"), "*.cvpnbackup").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return false, err
+	}
+	return true, os.WriteFile(path, []byte(r.Content), 0o600)
+}
+
+// PickBackup lets the user choose a backup file for ImportBackup and returns its name; "" if
+// cancelled.
+func (v *VPN) PickBackup() (string, error) {
+	l := v.lang()
+	path, err := v.app.Dialog.OpenFile().SetTitle(tr(l, "dialog.openBackup")).CanChooseFiles(true).
+		AddFilter(tr(l, "dialog.backupFiles"), "*.cvpnbackup").AddFilter(tr(l, "dialog.allFiles"), "*.*").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return "", err
+	}
+	v.mu.Lock()
+	v.backupPath = path
+	v.mu.Unlock()
+	return filepath.Base(path), nil
+}
+
+// ImportBackup restores the picked backup file ("merge" or "replace").
+func (v *VPN) ImportBackup(password, mode string) (backup.Counts, error) {
+	v.mu.Lock()
+	path := v.backupPath
+	v.mu.Unlock()
+	var n backup.Counts
+	if path == "" {
+		return n, errors.New("choose a backup file first")
+	}
+	if fi, err := os.Stat(path); err != nil {
+		return n, err
+	} else if fi.Size() > ipc.MaxBackupSize {
+		return n, fmt.Errorf("%s: the file is larger than 6 MiB", ipc.CodeBackupTooLarge)
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- a file the user picked, read with the user's rights
+	if err != nil {
+		return n, err
+	}
+	err = v.call("backup.import", ipc.BackupImportParams{Content: string(b), Password: password, Mode: backup.Mode(mode)}, &n)
+	go v.refresh()
+	return n, err
+}
+
+// Subscriptions returns the subscriptions (003 US11; never their URLs).
+func (v *VPN) Subscriptions() ([]subscription.Subscription, error) {
+	var subs []subscription.Subscription
+	return subs, v.call("subscription.list", nil, &subs)
+}
+
+// AddSubscription adds a subscription by its https URL and fetches it (up to 15 s).
+func (v *VPN) AddSubscription(url string) (subscription.Subscription, error) {
+	var r ipc.SubscriptionResult
+	return r.Subscription, v.call("subscription.add", ipc.SubscriptionAddParams{URL: url}, &r)
+}
+
+// RefreshSubscription fetches a subscription now.
+func (v *VPN) RefreshSubscription(id string) (subscription.Subscription, error) {
+	var r ipc.SubscriptionResult
+	return r.Subscription, v.call("subscription.refresh", ipc.IDParams{ID: id}, &r)
+}
+
+// DeleteSubscription removes a subscription; deleteProfiles also deletes its profiles (except
+// the connected one), otherwise they stay as ordinary profiles.
+func (v *VPN) DeleteSubscription(id string, deleteProfiles bool) error {
+	return v.call("subscription.delete", ipc.SubscriptionDeleteParams{ID: id, DeleteProfiles: deleteProfiles}, nil)
 }
 
 // GetSettings returns the global settings.

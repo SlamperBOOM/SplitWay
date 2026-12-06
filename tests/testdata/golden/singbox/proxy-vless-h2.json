@@ -1,0 +1,20 @@
+{
+  "type": "vless",
+  "tag": "vpn",
+  "server": "203.0.113.11",
+  "server_port": 443,
+  "uuid": "3f1c2a8e-1111-2222-3333-444455556666",
+  "packet_encoding": "xudp",
+  "tls": {
+    "enabled": true,
+    "server_name": "h2.example.com"
+  },
+  "transport": {
+    "type": "http",
+    "path": "/h2",
+    "host": [
+      "a.example.com",
+      "b.example.com"
+    ]
+  }
+}

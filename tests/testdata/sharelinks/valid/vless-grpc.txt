@@ -1,0 +1,1 @@
+vless://3f1c2a8e-1111-2222-3333-444455556666@proxy.example.com:8443?security=tls&type=grpc&serviceName=gun&mode=gun

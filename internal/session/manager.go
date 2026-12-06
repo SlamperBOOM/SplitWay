@@ -23,7 +23,12 @@ const (
 	CodePolicyApplyFailed = "POLICY_APPLY_FAILED"
 	CodeVerifyFailed      = "VERIFY_FAILED"
 	CodeWhitelistEmpty    = "WHITELIST_EMPTY"
+	CodeFailoverMissing   = "FAILOVER_PROFILE_MISSING"
 )
+
+// failoverAfter is the number of failed reconnect attempts in a row before the backup profile
+// is connected (FR-018).
+const failoverAfter = 3
 
 // Engine is one protocol's exit plus the executable the kill switch must let through.
 type Engine struct {
@@ -59,6 +64,11 @@ type Deps struct {
 	Net            windows.NetWatcher              // network change and wake trigger a reconnect; nil: none
 	Pause          func(attempt int) time.Duration // wait after a failed reconnect attempt, default reconnectPause
 	Log            *slog.Logger                    // state changes and errors; messages carry no secrets
+	// Latency check (003 US8); any nil disables it.
+	AllProfiles   func() ([]profile.Profile, error)
+	ResolveServer Resolver
+	Ping          Pinger
+	URLTest       URLTester // real delay of proxy profiles and the connected one; nil: ICMP only
 }
 
 // ErrorInfo is a session error safe to show: messages never contain secrets.
@@ -109,6 +119,7 @@ type Manager struct {
 	// lastLocalDNS: the last physical resolvers seen; only the session goroutine touches it and
 	// runs never overlap (stopCurrent waits).
 	lastLocalDNS []netip.Addr
+	exitIface    string // the adapter of the last started exit, "" for a proxy; read while Connected (guarded by mu)
 }
 
 type run struct {
@@ -367,7 +378,10 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	// works and tunneled traffic fails at the missing exit (User Story 5, scenario 1). With it off,
 	// everything stops and direct routing is restored (data-model.md).
 	keep := false
-	verifyFails := 0 // in a row, this outage
+	verifyFails := 0           // in a row, this outage
+	fails := 0                 // failed attempts in a row of the current profile, this outage
+	tried := map[string]bool{} // profiles this outage already failed over from (stops cycles)
+	warned := false            // the missing backup was reported this outage
 	for {
 		lv, err := m.connect(ctx, profileID, &exit, &pl)
 		if err != nil {
@@ -392,13 +406,25 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 				}
 			}
 			teardown(keep) // the kill switch filters stay between attempts (FR-023)
+			if fails++; fails >= failoverAfter {
+				if to, ok := m.failoverTarget(profileID, tried, &warned); ok {
+					tried[profileID], fails = true, 0
+					m.mu.Lock()
+					m.st.ProfileID = to
+					m.mu.Unlock()
+					m.d.Log.Warn("session failover", "from", profileID, "to", to)
+					m.d.Publish("session.failover", FailoverEvent{From: profileID, To: to})
+					profileID = to
+				}
+			}
 			if !m.retry(ctx, r, err) {
 				end(Disconnect, nil)
 				return
 			}
 			continue
 		}
-		verifyFails = 0
+		verifyFails, fails, warned = 0, 0, false
+		clear(tried)
 		m.transition(Ready, nil)
 		m.warnEmptyWhitelist(lv.pol, lv.list)
 		e, ok := m.serve(ctx, r, lv)
@@ -410,6 +436,24 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		teardown(keep)
 		m.transition(Drop, e)
 	}
+}
+
+// failoverTarget returns the backup profile of id, unless it has none, it was already left
+// this outage (a cycle keeps retrying the current profile, US8 scenario 5), or it no longer
+// exists (reported once per outage).
+func (m *Manager) failoverTarget(id string, tried map[string]bool, warned *bool) (string, bool) {
+	p, err := m.d.Profiles(id)
+	if err != nil || p.FailoverProfileID == "" || p.FailoverProfileID == id || tried[p.FailoverProfileID] {
+		return "", false
+	}
+	if _, err := m.d.Profiles(p.FailoverProfileID); err != nil {
+		if !*warned {
+			*warned = true
+			m.warn(CodeFailoverMissing, "The backup profile no longer exists; retrying this profile.")
+		}
+		return "", false
+	}
+	return p.FailoverProfileID, true
 }
 
 // retry waits before the next reconnect attempt and publishes it; a network change cuts the
@@ -631,15 +675,22 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if err != nil {
 		return fail(err, string(engine.EngineStartFailed))
 	}
+	m.mu.Lock()
+	m.exitIface = x.Interface
+	m.mu.Unlock()
 
-	if err := m.d.Routes.AddExitRoute(x.Interface, x.HasIPv6); err != nil {
-		return fail(err, CodePolicyApplyFailed)
+	// A proxy exit (an outbound of the data plane, 003 US10) has no adapter of its own: no exit
+	// route, nothing to probe before the data plane runs.
+	if x.Interface != "" {
+		if err := m.d.Routes.AddExitRoute(x.Interface, x.HasIPv6); err != nil {
+			return fail(err, CodePolicyApplyFailed)
+		}
+		exit.push(func() { _ = m.d.Routes.RemoveExitRoute(x.Interface) })
 	}
-	exit.push(func() { _ = m.d.Routes.RemoveExitRoute(x.Interface) })
 	// Without a kill switch nothing blocks the service's own probe: check the exit before the
 	// data plane sends traffic into it. With the kill switch on, filters would block the probe and
 	// traffic is blocked meanwhile anyway.
-	if !p.KillSwitch && m.d.VerifyExit != nil {
+	if !p.KillSwitch && m.d.VerifyExit != nil && x.Interface != "" {
 		if err := m.d.VerifyExit(ctx, x); err != nil {
 			return fail(err, CodeVerifyFailed)
 		}
@@ -677,8 +728,13 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	// The filters are not undone here: they stay between reconnect attempts and the session's
 	// end removes them (FR-023).
 	if p.KillSwitch {
-		fs, err := wfp.Plan(wfp.Input{SidecarApps: []string{m.d.DataPlaneBin, eng.Sidecar}, TunInterface: singbox.TunName,
-			AllowLocalNetwork: pol.AllowLocalNetwork, ExitHasIPv6: x.HasIPv6})
+		apps := []string{m.d.DataPlaneBin}
+		if eng.Sidecar != "" { // proxy exits run inside sing-box
+			apps = append(apps, eng.Sidecar)
+		}
+		fs, err := wfp.Plan(wfp.Input{SidecarApps: apps, TunInterface: singbox.TunName,
+			AllowLocalNetwork: pol.AllowLocalNetwork, ExitHasIPv6: x.HasIPv6,
+			ProbeTargets: m.probeTargets(ctx)})
 		if err == nil {
 			err = m.d.Filters.Apply(fs)
 		}

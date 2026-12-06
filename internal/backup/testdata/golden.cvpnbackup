@@ -1,0 +1,1 @@
+{"format":"cvpn-backup","version":1,"kdf":{"name":"argon2id","t":3,"mKiB":65536,"p":4,"salt":"QkJCQkJCQkJCQkJCQkJCQg=="},"check":"Cg/hY7uBPYNik434OepZbQ==","nonce":"QkJCQkJCQkJCQkJC","ciphertext":"ClYNf1iGnmHGl3qLhduxIEbn9tb2z7FKvl3O/AebD87PwEmsvtUhyQcoGw1wFn/qlZbp+g==","sha256":"aed7815dfbdb402b4142ba4abb8a0a6e705d15e352c2b6151a53d49a986fd3e6"}

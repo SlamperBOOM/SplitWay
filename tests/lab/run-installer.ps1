@@ -280,7 +280,6 @@ try {
 
     $svc = Get-Service CustomVPNClient -ErrorAction SilentlyContinue
     Check 'service installed and running' ($svc -and $svc.Status -eq 'Running') "$($svc.Status)"
-    Check 'service starts automatically' ($svc -and $svc.StartType -eq 'Automatic') "$($svc.StartType)"
     # FailureActions (SERVICE_FAILURE_ACTIONS): action array at byte 20, 8 bytes each, type 1 = restart.
     # Read from the registry because sc.exe qfailure output is localized.
     $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\CustomVPNClient' -ErrorAction SilentlyContinue).FailureActions
@@ -307,6 +306,9 @@ try {
     Open-Pipe
     $set = (Rpc 'settings.get').result
     Log "settings before: startWithWindows $($set.startWithWindows), connectOnStart $($set.connectOnStart)"
+    # 003 keepRunning: on keeps the service Automatic, off leaves it Manual for the GUI to start.
+    $wantStart = if ($set.keepRunning) { 'Automatic' } else { 'Manual' }
+    Check "service start type follows keepRunning ($($set.keepRunning))" ((Get-Service CustomVPNClient).StartType -eq $wantStart) "$((Get-Service CustomVPNClient).StartType)"
     $profiles = @((Rpc 'profile.list').result | Where-Object { $_ })
     if ($profiles.Count -eq 0) {
         foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.vpn', '.conf', '.ovpn' })) {

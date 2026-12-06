@@ -1,0 +1,2 @@
+# expect: header type http is not supported
+vless://3f1c2a8e-1111-2222-3333-444455556666@203.0.113.10:80?type=tcp&headerType=http#x

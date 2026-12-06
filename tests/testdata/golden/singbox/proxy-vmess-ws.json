@@ -1,0 +1,23 @@
+{
+  "type": "vmess",
+  "tag": "vpn",
+  "server": "203.0.113.20",
+  "server_port": 443,
+  "uuid": "3f1c2a8e-1111-2222-3333-444455556666",
+  "security": "auto",
+  "tls": {
+    "enabled": true,
+    "server_name": "v.example.com",
+    "utls": {
+      "enabled": true,
+      "fingerprint": "firefox"
+    }
+  },
+  "transport": {
+    "type": "ws",
+    "path": "/vm",
+    "headers": {
+      "Host": "v.example.com"
+    }
+  }
+}

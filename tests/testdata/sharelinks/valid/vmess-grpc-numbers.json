@@ -1,0 +1,15 @@
+{
+  "protocol": "vmess",
+  "name": "VMess gRPC",
+  "settings": {
+    "server": "vm.example.com",
+    "port": 8443,
+    "transport": "grpc",
+    "serviceName": "grpc-svc",
+    "security": "tls",
+    "cipher": "chacha20-poly1305"
+  },
+  "secretKeys": [
+    "uuid"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "protocol": "shadowsocks",
+  "name": "Legacy",
+  "settings": {
+    "server": "203.0.113.41",
+    "port": 8389,
+    "method": "chacha20-ietf-poly1305"
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

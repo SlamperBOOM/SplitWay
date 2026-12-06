@@ -1,0 +1,1 @@
+vless://3f1c2a8e-1111-2222-3333-444455556666@proxy.example.com:443?encryption=none&security=tls&sni=proxy.example.com&alpn=h2%2Chttp%2F1.1&type=ws&host=cdn.example.com&path=%2Fws%3Fed%3D2048#WS

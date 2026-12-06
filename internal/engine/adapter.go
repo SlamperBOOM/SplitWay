@@ -25,6 +25,13 @@ type Adapter interface {
 	Events() <-chan Event
 }
 
+// Outbounder is an adapter whose exit is a data-plane outbound (003 US10). The latency check
+// sends a real request through that outbound instead of an ICMP echo.
+type Outbounder interface {
+	// Outbound builds the outbound like Prepare, without keeping any state.
+	Outbound(ctx context.Context, p profile.Profile, secrets Secrets) (json.RawMessage, error)
+}
+
 // Secrets are in-memory secret values (private key, password); never logged or put on
 // a command line.
 type Secrets map[string]string

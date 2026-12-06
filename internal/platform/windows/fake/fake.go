@@ -14,6 +14,7 @@ type Filters struct {
 	Current  []windows.Filter
 	ApplyErr error // returned by the next Apply calls when set
 	Applies  int
+	Removes  int
 }
 
 // Apply replaces the current filters.
@@ -33,7 +34,15 @@ func (f *Filters) RemoveAll() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Current = nil
+	f.Removes++
 	return nil
+}
+
+// List returns a copy of the current filters.
+func (f *Filters) List() []windows.Filter {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]windows.Filter(nil), f.Current...)
 }
 
 // Installed reports whether filters are present.

@@ -1133,6 +1133,24 @@ button.link.quiet:focus-visible {
 .p-rules > span:first-child {
   font-weight: 600;
 }
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.p-backup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.p-backup select {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
 .p-sub {
   font-size: 13px;
   color: var(--ink-2);
@@ -1241,6 +1259,68 @@ button.link.quiet:focus-visible {
   gap: 8px;
 }
 
+/* Subscriptions (003 US11): one row per subscription, actions at the right edge */
+.subs {
+  display: grid;
+  gap: 10px;
+}
+.subs h2 {
+  margin-bottom: 0;
+}
+.subs > .muted {
+  margin: 0;
+  font-size: 13px;
+}
+.subs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+.sub-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.sub-row .row-confirm {
+  grid-column: 1 / -1;
+}
+.sub-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.sub-main .muted,
+.sub-main .warn-text,
+.sub-rejected {
+  font-size: 13px;
+}
+.sub-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sub-rejected ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.sub-act {
+  display: flex;
+  gap: 12px;
+}
+.sub-with-profiles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sub-add input {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
 /* Settings: groups of rows, the control at the right edge */
 .set-group {
   background: var(--sheet);
@@ -1270,6 +1350,48 @@ button.link.quiet:focus-visible {
 }
 .set-group .screen-note {
   padding: 0 0 12px;
+}
+.set-title {
+  font-weight: 600;
+}
+/* Backup: the fields sit under the row's text; the action button stays at the right edge. */
+.backup-row {
+  align-items: flex-end;
+}
+.backup-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.backup-fields input[type="password"] {
+  flex: 0 1 240px;
+  min-width: 0;
+}
+.backup-file {
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.backup-mode {
+  display: flex;
+  gap: 14px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.backup-mode label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.field-error {
+  color: var(--stop);
+}
+.set-text .row-confirm {
+  margin-top: 10px;
 }
 
 @media (max-width: 760px) {

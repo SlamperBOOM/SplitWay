@@ -1,0 +1,14 @@
+{
+  "protocol": "trojan",
+  "name": "Trojan WS",
+  "settings": {
+    "server": "t.example.com",
+    "port": 443,
+    "transport": "ws",
+    "path": "/tr",
+    "security": "tls"
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "protocol": "vless",
+  "name": "WS",
+  "settings": {
+    "server": "proxy.example.com",
+    "port": 443,
+    "transport": "ws",
+    "path": "/ws",
+    "host": "cdn.example.com",
+    "earlyData": 2048,
+    "security": "tls",
+    "sni": "proxy.example.com",
+    "alpn": [
+      "h2",
+      "http/1.1"
+    ]
+  },
+  "secretKeys": [
+    "uuid"
+  ]
+}

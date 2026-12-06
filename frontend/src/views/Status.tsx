@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, formatBytes, message, on, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
+import { api, formatBytes, isProxy, message, on, protocolLabel, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
 import { errorText, t } from "../i18n";
 import { TrackPlan, type Track } from "./TrackPlan";
 import { TrafficChart } from "./TrafficChart";
-
-const protocolLabel = (p: Profile) => (p.protocol === "amneziawg" ? "AmneziaWG" : "OpenVPN");
 
 const duration = (since?: string) => {
   if (!since) return "";
@@ -286,7 +284,7 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         )}
       </div>
 
-      <TrafficChart state={s} />
+      {!isProxy(active) && <TrafficChart state={s} />}
 
       <dl className="summary">
         <div>
@@ -306,11 +304,11 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         </div>
         <div>
           <dt>{t("status.received")}</dt>
-          <dd>{s === "Connected" ? formatBytes(status.bytesDown) : "—"}</dd>
+          <dd>{s === "Connected" && !isProxy(active) ? formatBytes(status.bytesDown) : "—"}</dd>
         </div>
         <div>
           <dt>{t("status.sent")}</dt>
-          <dd>{s === "Connected" ? formatBytes(status.bytesUp) : "—"}</dd>
+          <dd>{s === "Connected" && !isProxy(active) ? formatBytes(status.bytesUp) : "—"}</dd>
         </div>
       </dl>
     </div>

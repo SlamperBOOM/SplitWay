@@ -12,15 +12,23 @@ import (
 // maxClipboardText is the largest clipboard text offered for import (FR-008).
 const maxClipboardText = 1 << 20
 
-// looksLikeProfile tells whether clipboard text is worth offering for import: an Amnezia vpn://
-// link, a WireGuard/AmneziaWG config, or an OpenVPN config (a client line and a remote line).
+// looksLikeProfile tells whether clipboard text is worth offering for import: one Amnezia vpn://
+// or proxy share link (003 US10), a WireGuard/AmneziaWG config, or an OpenVPN config (a client line
+// and a remote line).
 func looksLikeProfile(text string) bool {
 	if len(text) > maxClipboardText || !utf8.ValidString(text) {
 		return false
 	}
 	s := strings.TrimSpace(text)
-	if strings.HasPrefix(strings.ToLower(s), "vpn://") || strings.Contains(s, "[Interface]") {
+	if strings.Contains(s, "[Interface]") {
 		return true
+	}
+	if !strings.ContainsAny(s, " \t\r\n") {
+		for _, scheme := range []string{"vpn://", "vless://", "vmess://", "trojan://", "ss://"} {
+			if strings.HasPrefix(strings.ToLower(s), scheme) {
+				return true
+			}
+		}
 	}
 	var client, remote bool
 	for _, line := range strings.Split(s, "\n") {

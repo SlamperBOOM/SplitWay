@@ -23,8 +23,13 @@ func TestLooksLikeProfile(t *testing.T) {
 		{"prose", "Let's meet at the client office; it is remote from the city.", false},
 		{"client only", "client\ndev tun\n", false},
 		{"remote only", "remote 203.0.113.5 1194\n", false},
-		{"vless", "vless://00000000-0000-0000-0000-000000000000@203.0.113.5:443?security=reality#x", false},
-		{"ss", "ss://YWVzLTI1Ni1nY206cGFzcw@203.0.113.5:8388#x", false},
+		{"vless", "vless://00000000-0000-0000-0000-000000000000@203.0.113.5:443?security=reality#x", true},
+		{"ss", " SS://YWVzLTI1Ni1nY206cGFzcw@203.0.113.5:8388#x\n", true},
+		{"trojan", "trojan://pw@203.0.113.5:443#x", true},
+		{"vmess", "vmess://eyJ2IjoiMiJ9", true},
+		{"two links", "trojan://pw@203.0.113.5:443#x\ntrojan://pw@203.0.113.6:443#y", false},
+		{"link in prose", "see vless://x@203.0.113.5:443 for details", false},
+		{"hysteria2", "hysteria2://pw@203.0.113.5:443#x", false},
 		{"happ", "happ://crypt3/AAAA", false},
 	} {
 		if got := looksLikeProfile(c.text); got != c.want {

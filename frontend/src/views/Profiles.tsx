@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, message, on, type Policy, type Profile, type RuleList, type Status } from "../api";
+import { api, message, on, protocolLabel, type Latency, type Policy, type Profile, type RuleList, type Status } from "../api";
 import { t } from "../i18n";
+import { Subscriptions } from "./Subscriptions";
 
 interface Props {
   profiles: Profile[];
@@ -9,7 +10,6 @@ interface Props {
   onChanged: () => void;
 }
 
-const protocolLabel = (p: Profile) => (p.protocol === "amneziawg" ? "AmneziaWG" : "OpenVPN");
 // Inline forms and confirms hand focus back to a control that is still on the page once they close.
 const focusId = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
 
@@ -22,6 +22,8 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
   const [name, setName] = useState("");
   const [policies, setPolicies] = useState<Record<string, Policy>>({});
   const [lists, setLists] = useState<Record<string, RuleList>>({});
+  const [latency, setLatency] = useState<Record<string, Latency>>({});
+  const [measuring, setMeasuring] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const s = status.state;
   const busy = s === "Connecting" || s === "Reconnecting";
@@ -110,6 +112,25 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     await importText(await file.text(), file.name);
   };
 
+  // Latency (US8): measured only on click; results stay until the next check.
+  const measure = async () => {
+    setMeasuring(true);
+    setError(undefined);
+    try {
+      setLatency(await api.latency());
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setMeasuring(false);
+    }
+  };
+  const latencyText = (p: Profile) => {
+    const l = latency[p.id];
+    if (!l) return undefined;
+    if (l.noAnswer) return t("profiles.noAnswer");
+    return t(l.via === "icmp" ? "profiles.pingMs" : "profiles.ms", { n: l.rttMs });
+  };
+
   const rulesOf = (p: Profile) => {
     const pol = policies[p.policyId];
     if (!pol) return undefined;
@@ -129,6 +150,13 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
             {t("profiles.count", { n: profiles.length })} · {t("profiles.oneAtATime")}
           </p>
         </div>
+        {profiles.length > 0 && (
+          <div className="head-actions">
+            <button className="secondary" onClick={() => void measure()} disabled={measuring}>
+              {measuring ? t("profiles.measuring") : t("profiles.checkLatency")}
+            </button>
+          </div>
+        )}
       </div>
 
       {note && (
@@ -156,7 +184,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
             const running = status.profileId === p.id && (s === "Connecting" || s === "Connected" || s === "Reconnecting");
             const lamp = !running ? "off" : s === "Connected" ? "go" : s === "Reconnecting" && p.killSwitch ? "blocked" : "wait";
             const rules = rulesOf(p);
-            const where = [protocolLabel(p), p.server].filter(Boolean).join(" · ");
+            const where = [protocolLabel(p), latencyText(p), p.server].filter(Boolean).join(" · ");
             return (
               <li key={p.id} className={["profile", running && "running", editing === p.id && "editing"].filter(Boolean).join(" ")}>
                 <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
@@ -211,6 +239,25 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                       </>
                     ) : (
                       <span className="p-sub">—</span>
+                    )}
+                    {profiles.length > 1 && (
+                      <label className="p-backup" title={t("profiles.backupTitle")}>
+                        {t("profiles.backup")}
+                        <select
+                          aria-label={t("profiles.backupFor", { name: p.name })}
+                          value={p.failoverProfileId ?? ""}
+                          onChange={(e) => void run(() => api.setFailover(p.id, e.target.value))}
+                        >
+                          <option value="">{t("profiles.backupNone")}</option>
+                          {profiles
+                            .filter((o) => o.id !== p.id)
+                            .map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
                     )}
                   </div>
                 )}
@@ -346,6 +393,8 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
           </form>
         </div>
       </section>
+
+      <Subscriptions onChanged={onChanged} />
     </div>
   );
 }

@@ -43,11 +43,11 @@ type Input struct {
 }
 
 type config struct {
-	Log       logCfg     `json:"log"`
-	DNS       dnsCfg     `json:"dns"`
-	Inbounds  []inbound  `json:"inbounds"`
-	Outbounds []outbound `json:"outbounds"`
-	Route     routeCfg   `json:"route"`
+	Log       logCfg    `json:"log"`
+	DNS       dnsCfg    `json:"dns"`
+	Inbounds  []inbound `json:"inbounds"`
+	Outbounds []any     `json:"outbounds"` // outbound or an exit's raw json.RawMessage
+	Route     routeCfg  `json:"route"`
 }
 
 type logCfg struct {
@@ -119,13 +119,17 @@ type routeCfg struct {
 
 // Compile returns the sing-box config for in. Traffic enters a strict TUN; the VPN server and
 // (optionally) the local network stay outside it; everything else goes to the exit adapter via
-// bind_interface (spikes S-1, S-3); DNS is answered by the exit's resolver through the tunnel.
+// bind_interface (spikes S-1, S-3) or to the exit's own outbound (proxy protocols, 003 US10); DNS
+// is answered by the exit's resolver through the tunnel.
 func Compile(in Input) ([]byte, error) {
 	x := in.Exit
+	var tag struct{ Tag string }
 	switch {
-	case len(x.Outbound) > 0:
-		return nil, errors.New("singbox: outbound exits are not supported in v1")
-	case x.Interface == "":
+	case len(x.Outbound) > 0 && x.Interface != "":
+		return nil, errors.New("singbox: exit has both an outbound and an interface")
+	case len(x.Outbound) > 0 && (json.Unmarshal(x.Outbound, &tag) != nil || tag.Tag != "vpn"):
+		return nil, errors.New(`singbox: exit outbound must be an object tagged "vpn"`)
+	case len(x.Outbound) == 0 && x.Interface == "":
 		return nil, errors.New("singbox: exit has no interface")
 	case strings.ContainsAny(x.Interface, "\"\\\x00\r\n"):
 		return nil, errors.New("singbox: invalid exit interface name")
@@ -162,9 +166,15 @@ func Compile(in Input) ([]byte, error) {
 	}
 
 	rs := []routeRule{{Action: "sniff"}, {Action: "hijack-dns", Protocol: "dns"}}
+	// A proxy outbound carries UDP in ways servers support unevenly; TCP DNS always works.
+	dnsType := "udp"
+	var vpn any = outbound{Type: "direct", Tag: "vpn", BindInterface: x.Interface}
+	if len(x.Outbound) > 0 {
+		dnsType, vpn = "tcp", x.Outbound
+	}
 	dns := dnsCfg{Final: "vpn-dns", Servers: []dnsServer{
 		// shortcut: only the first exit resolver is used; add fallback servers if one proves flaky.
-		{Type: "udp", Tag: "vpn-dns", Server: x.DNS[0].String(), Detour: "vpn"},
+		{Type: dnsType, Tag: "vpn-dns", Server: x.DNS[0].String(), Detour: "vpn"},
 	}}
 	if !x.HasIPv6 {
 		// FR-015: IPv6 still enters the TUN (it has an IPv6 address) and is refused there.
@@ -179,11 +189,8 @@ func Compile(in Input) ([]byte, error) {
 			Type: "tun", Tag: "tun-in", InterfaceName: TunName, Address: []string{tunIPv4, tunIPv6},
 			AutoRoute: true, StrictRoute: true, RouteExcludeAddress: exclude,
 		}},
-		Outbounds: []outbound{
-			{Type: "direct", Tag: "vpn", BindInterface: x.Interface},
-			{Type: "direct", Tag: "bypass"},
-		},
-		Route: routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
+		Outbounds: []any{vpn, outbound{Type: "direct", Tag: "bypass"}},
+		Route:     routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
 	}
 	switch in.Plan.Mode {
 	case rules.Blacklist:

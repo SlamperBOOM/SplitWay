@@ -36,6 +36,12 @@ Licences of the included components, and where to get the source of the GPL ones
 - **Import**: paste the configuration text or choose the file. Supported: AmneziaWG and
   WireGuard `.conf` files, Amnezia `vpn://` exports, and OpenVPN `.ovpn` files (including
   inline certificates and `auth-user-pass` credentials).
+- **Proxy links**: paste one `vless://`, `vmess://`, `trojan://` or `ss://` link. Supported:
+  VLESS (tcp, ws, grpc, http/2; TLS or Reality), VMess, Trojan, and Shadowsocks with AEAD or 2022
+  methods. XHTTP, KCP and QUIC transports, Shadowsocks plugins, `ssr://`, `hysteria2://` and
+  `tuic://` are refused with the reason. These profiles run inside the routing engine, so split
+  tunneling and the kill switch work as for the other protocols; the status shows no traffic
+  counters for them.
 - **QR code**: **QR picture…** imports from a PNG or JPEG file (up to 10 MB) with a QR code of
   a config or a `vpn://` link. **Paste QR picture**, or Ctrl+V anywhere on Profiles outside a text
   field, reads a picture from the clipboard, for example a Win+Shift+S snip of a QR code shown on
@@ -47,7 +53,27 @@ Licences of the included components, and where to get the source of the GPL ones
 - Keys and passwords are stored encrypted by Windows (DPAPI) and are readable only by the
   service. They never appear in the window, in the profile list, or in the logs.
 - You can rename and delete a profile, and switch its kill switch on or off.
+- **Latency**: **Check latency** measures every profile and shows the result next to the
+  protocol. A VLESS, VMess, Trojan or Shadowsocks profile, and the connected profile, get a real
+  request through them (to `www.gstatic.com/generate_204`, the handshake included), so the
+  number is the delay a connection actually has. An AmneziaWG or OpenVPN profile that is not
+  connected can only be pinged: it shows "ping N ms" (three pings, the median). Nothing is sent
+  until you press the button.
+- **Backup profile**: a profile can name another profile as its backup. When the profile fails to
+  reconnect three times in a row, the backup is connected instead and a notification says so. The
+  kill switch stays on during the switch.
 
+### Subscriptions
+
+Under **Subscriptions** on Profiles, paste the `https://` link your provider gave you (a Happ
+`happ://add/…` link works too; encrypted `happ://crypt…` links do not). The app fetches it,
+creates one profile per link, and shows the title, the traffic used, the expiry date and the last
+refresh. Links it cannot run are listed with the reason. The subscription is refreshed on the
+provider's schedule (24 hours unless the provider says otherwise; after a failure, an hour later)
+and with **Refresh**. A refresh keeps each profile's name, policy and kill switch; profiles whose
+links are gone are removed, the connected one only after you disconnect. **Delete** removes the
+subscription and, if you leave the box ticked, its profiles. The link is stored encrypted like a
+password and is never shown again.
 ## Connecting
 
 Choose a profile and press **Connect**. The status shows the state (Connecting, Connected,
@@ -212,6 +238,11 @@ nothing leaves directly over IPv6.
 - **Language**: English or Russian; by default the Windows display language. The window, the tray
   menu and notifications switch at once. Names, codes and paths stay as they are; a service error
   with a code the app does not know is shown in English.
+- **Backup**: **Save…** writes profiles with their keys, policies, rule lists and settings to one
+  `.cvpnbackup` file encrypted with a password of at least 10 characters; keep the password, it
+  cannot be recovered. **Restore** reads such a file: **Merge** adds it next to what you have
+  (clashing names get " (2)"), **Replace** disconnects and removes everything first. Subscriptions
+  are not in a backup; their profiles come back as ordinary ones.
 
 ## Logs
 

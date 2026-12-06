@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -13,9 +14,12 @@ import (
 	"customvpnclient/internal/engine"
 	"customvpnclient/internal/engine/awg"
 	"customvpnclient/internal/engine/openvpn"
+	"customvpnclient/internal/engine/singbox"
+	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/platform/windows"
 	"customvpnclient/internal/profile"
 	"customvpnclient/internal/session"
+	"customvpnclient/internal/subscription"
 )
 
 // engines locates the pinned files, all inside the install folder (feature 002): sing-box and
@@ -46,8 +50,7 @@ func findEngines() engines {
 
 // forProfile is the only place outside the adapter packages that maps a protocol to its engine
 // (Constitution II).
-func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engine, error) {
-	servers := &serverLookup{last: map[string][]netip.Addr{}}
+func (e engines) forProfile(workDir string, servers *serverLookup) func(profile.Profile) (session.Engine, error) {
 	return func(p profile.Profile) (session.Engine, error) {
 		if e.lockErr != nil {
 			return session.Engine{}, fmt.Errorf("engines.lock: %w", e.lockErr)
@@ -62,8 +65,31 @@ func (e engines) forProfile(workDir string) func(profile.Profile) (session.Engin
 			a.WorkDir = workDir
 			a.Resolve = servers.lookup
 			return session.Engine{Adapter: a, Sidecar: e.self}, nil
+		case profile.VLESS, profile.VMess, profile.Trojan, profile.Shadowsocks:
+			// An outbound of the data plane: no process, so no sidecar of its own.
+			return session.Engine{Adapter: singbox.NewProxy(servers.lookup)}, nil
 		}
 		return session.Engine{}, fmt.Errorf("protocol %q is not supported in this version", p.Protocol)
+	}
+}
+
+// refreshSubscriptions refreshes the subscriptions the user added when their interval has
+// passed (003 US11); a failed one is retried after an hour. No subscription, no request.
+func refreshSubscriptions(ctx context.Context, subs *subscription.Service, publish func(string, any), log *slog.Logger) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select { // the first check a minute after start: at boot the network comes up late
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for _, id := range subs.Due(time.Now()) {
+			if _, err := subs.Refresh(ctx, id); err != nil {
+				log.Warn("subscription refresh failed", "id", id, "err", err)
+			}
+			publish("subscription.updated", ipc.SubscriptionEvent{ID: id})
+		}
 	}
 }
 
@@ -73,6 +99,8 @@ type serverLookup struct {
 	mu   sync.Mutex
 	last map[string][]netip.Addr
 }
+
+func newServerLookup() *serverLookup { return &serverLookup{last: map[string][]netip.Addr{}} }
 
 func (s *serverLookup) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	s.mu.Lock()

@@ -24,6 +24,7 @@ type Filter struct {
 	Loopback              bool         // match loopback traffic
 	Protocol              uint8        // IP protocol number (17 = UDP)
 	LocalPort, RemotePort uint16
+	ICMPType              uint8 // ICMP type (with Protocol 1 or 58); 0 = any. Echo request types are 8 and 128
 	Weight                uint8 // higher wins inside this app's sublayer
 }
 

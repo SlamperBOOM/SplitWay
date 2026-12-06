@@ -1,0 +1,2 @@
+# expect: needs a base64 key of 32 bytes
+ss://MjAyMi1ibGFrZTMtYWVzLTI1Ni1nY206QUFFQ0F3UUZCZ2NJQ1FvTERBME9Edz09@203.0.113.40:8388#x

@@ -1,0 +1,2 @@
+# expect: vmess: the link is not base64 JSON
+vmess://e25vdCBqc29u

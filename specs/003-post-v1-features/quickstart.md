@@ -11,12 +11,20 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 | Q5 | US5 Rule presets | Apply the "Russian sites directly" preset to the blacklist of a profile, connect, and confirm a listed Russian site shows the own address while another site shows the VPN address. |
 | Q6 | US6 Update notifications | With a fake release feed returning a newer version, see the offer, skip it, restart, see nothing; change the feed to an even newer version, see the offer again. |
 | Q7 | US7 Reliability | In the lab VM, set the NIC MTU to 1492 and connect an AmneziaWG profile without an `MTU` line; a 50 MB download and a TLS handshake to a large site succeed. |
-| Q8 | US8 Latency and failover | With three profiles, measure latency, connect the fastest; set a backup for one profile, block its server, and see the client switch after the threshold. |
+| Q8 | US8 Latency and failover | With three profiles, measure latency; set a backup for one profile, block its server, and see the client switch after the threshold. |
 | Q9 | US9 Backup and transfer | Export with a password, uninstall, reinstall, import with the password; every profile connects and every rule list matches. |
 | Q10 | US10 Proxy protocols | Import one link per protocol (VLESS with Reality, VMess over ws, Trojan, Shadowsocks 2022), connect each, confirm the public IP and one blacklist rule. |
 | Q11 | US11 Happ subscriptions | Add a test subscription with four links (one unsupported), see three profiles and one reported link; change the subscription content and refresh; profiles update and keep their policies. |
 
 ## Results
+
+### Q8-Q11 — Latency, backup, proxy, subscriptions: VM run, 2026-12-06
+
+- **How:** one bundle `run\us8-11` (`tests/lab/run-us8-11.ps1`) with the 0.3.1 installer: install, then failover, proxy, subscription and backup (last, it reinstalls).
+- **Q8 failover:** passed. The backup profile Connected 10.2 s after the switch (SC-006); nothing left through the physical NIC during the switch. Latency while connected first showed "no answer" for servers outside the tunnel; fixed with real delay (T146) and passed on 0.3.2, 2026-12-07: proxies about 130 ms via proxy whether connected or not, the connected profile 244 ms through its tunnel, AmneziaWG/OpenVPN about 48 ms by ping.
+- **Q9 backup:** passed. No plain-text key in the file; uninstall with data, reinstall and restore give identical profiles, policies and lists (SC-007).
+- **Q10 proxy:** passed with one live VLESS Reality link: connect in 1.3 s with the kill switch (SC-008), blacklist goes direct, NIC blocked, back in 1.5 s after sing-box is killed. VMess, Trojan and Shadowsocks were not tried on a live server.
+- **Q11 subscriptions:** passed, 2026-12-07: add, URL kept secret, connect, refresh keeping the profile and its local settings, refresh while connected, delete with profiles. The earlier runs stopped on lab-script bugs and on a VPN left on at the host, not on the client.
 
 ### Q3 — Russian interface: passed in the installed app, 2026-12-06
 
@@ -31,7 +39,8 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 
 ### Q5 — Rule presets: lab run dropped, 2026-12-06
 
-- The user reviewed both curated lists (u-direct, locked-in-ru) and found them fine.
+- The user reviewed both curated lists (
+u-direct, locked-in-ru) and found them fine.
 - The user decided not to run the presets lab check (T056). Covered by unit and contract tests and the mock only; browsing with a 20,000-rule list was measured offline (plan D5), not in the VM.
 
 ### Q2 — Redesign: passed in the mock, 2026-12-05

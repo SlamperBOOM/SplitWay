@@ -1,0 +1,13 @@
+{
+  "protocol": "trojan",
+  "name": "Trojan",
+  "settings": {
+    "server": "203.0.113.30",
+    "port": 443,
+    "security": "tls",
+    "sni": "t.example.com"
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

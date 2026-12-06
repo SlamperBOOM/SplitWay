@@ -1,6 +1,9 @@
 package main
 
-import "customvpnclient/internal/session"
+import (
+	"customvpnclient/internal/ipc"
+	"customvpnclient/internal/session"
+)
 
 // Note is one Windows notification.
 type Note struct {
@@ -31,4 +34,22 @@ func notification(prev, next session.Status, killSwitch, muted bool, lang string
 		return Note{Title: tr(lang, "note.failed"), Body: body}, true
 	}
 	return Note{}, false
+}
+
+// failoverNote announces a switch to the backup profile (003 US8, FR-018): the service changes
+// the profile of a reconnecting session only when it fails over. Pure.
+func failoverNote(prev, next session.Status, profiles []ipc.ProfileInfo, muted bool, lang string) (Note, bool) {
+	if muted || prev.State != session.Reconnecting || next.State != session.Reconnecting ||
+		prev.ProfileID == "" || next.ProfileID == "" || prev.ProfileID == next.ProfileID {
+		return Note{}, false
+	}
+	name := func(id string) string {
+		for _, p := range profiles {
+			if p.ID == id {
+				return p.Name
+			}
+		}
+		return id
+	}
+	return Note{Title: tr(lang, "note.failover"), Body: tr(lang, "note.failoverBody", name(prev.ProfileID), name(next.ProfileID))}, true
 }

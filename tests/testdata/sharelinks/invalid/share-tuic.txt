@@ -1,0 +1,2 @@
+# expect: tuic: protocol not supported in this version
+tuic://3f1c2a8e-1111-2222-3333-444455556666:fake@203.0.113.52:443#t

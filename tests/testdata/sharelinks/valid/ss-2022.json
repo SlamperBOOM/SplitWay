@@ -1,0 +1,12 @@
+{
+  "protocol": "shadowsocks",
+  "name": "SS2022",
+  "settings": {
+    "server": "203.0.113.40",
+    "port": 8388,
+    "method": "2022-blake3-aes-256-gcm"
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

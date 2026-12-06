@@ -1,0 +1,12 @@
+{
+  "protocol": "shadowsocks",
+  "name": "v6",
+  "settings": {
+    "server": "2001:db8::40",
+    "port": 8388,
+    "method": "2022-blake3-aes-128-gcm"
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

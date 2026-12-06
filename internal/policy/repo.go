@@ -212,3 +212,22 @@ func (r *Repo) Get(id string) (Policy, error) {
 	}
 	return Policy{}, ErrNotFound
 }
+
+// Lists returns every rule list.
+func (r *Repo) Lists() ([]rules.List, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ls, err := r.load()
+	return ls, err
+}
+
+// ReplaceAll stores ps and ls as the whole set (backup restore); the caller validated them.
+// Lists first: a policy must never point at lists that do not exist.
+func (r *Repo) ReplaceAll(ps []Policy, ls []rules.List) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.Store.Save(rulelistsDoc, docVersion, ls); err != nil {
+		return err
+	}
+	return r.Store.Save(policiesDoc, docVersion, ps)
+}

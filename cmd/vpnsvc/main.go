@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"customvpnclient/internal/backup"
 	"customvpnclient/internal/engine/awg"
 	"customvpnclient/internal/engine/openvpn"
 	"customvpnclient/internal/engine/singbox"
@@ -25,6 +27,7 @@ import (
 	"customvpnclient/internal/rules"
 	"customvpnclient/internal/session"
 	"customvpnclient/internal/store"
+	"customvpnclient/internal/subscription"
 	"customvpnclient/rules/presets"
 )
 
@@ -163,6 +166,8 @@ func run(ctx context.Context) error {
 		netw = w
 	}
 	resolver := &policy.Resolver{Lookup: systemLookup}
+	servers := newServerLookup()
+	var subs *subscription.Service // set below; the manager's events reach it once it exists
 	mgr := session.NewManager(session.Deps{
 		Profiles:     profiles.Get,
 		Secrets:      secrets.Get,
@@ -171,16 +176,31 @@ func run(ctx context.Context) error {
 		Resolver:     resolver,
 		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
 		RuleDir:      workDir,
-		Engine:       eng.forProfile(workDir),
+		Engine:       eng.forProfile(workDir, servers),
 		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
 		DataPlaneBin: eng.singBox,
 		Filters:      filters,
 		Routes:       windows.NewExitRoutes(),
 		Verify:       probe.Check,
 		VerifyExit:   probe.Exit,
-		Publish:      server.Publish,
-		Net:          netw,
-		Log:          log,
+		Publish: func(event string, data any) {
+			server.Publish(event, data)
+			// Profiles that left a subscription while connected go once disconnected (003 US11).
+			if e, ok := data.(session.StateEvent); ok && e.State == session.Disconnected && subs != nil {
+				go func() {
+					if err := subs.Reap(); err != nil {
+						log.Error("subscription profiles not removed", "err", err)
+					}
+				}()
+			}
+		},
+		Net: netw,
+		Log: log,
+
+		AllProfiles:   profiles.List,
+		ResolveServer: servers.lookup,
+		Ping:          windows.Ping,
+		URLTest:       singbox.NewTester(eng.singBox, workDir, eng.lock, func() string { return windows.DefaultInterface(ours...) }).Delays,
 	})
 	defer mgr.Disconnect() //nolint:errcheck
 	settings := &store.SettingsRepo{Store: st}
@@ -198,6 +218,20 @@ func run(ctx context.Context) error {
 	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
 	ipc.RegisterPresets(router, &rules.Catalog{Embedded: presets.Files, Dir: filepath.Join(dataDir, "presets")}, policies, mgr.PolicyChanged)
 	ipc.RegisterProfile(router, profiles, mgr.PolicyChanged)
+	ipc.RegisterLatency(router, mgr.Latency)
+	subs = &subscription.Service{Store: st, Secrets: secrets, Profiles: profiles,
+		Fetch: func(ctx context.Context, u string) ([]byte, http.Header, error) {
+			return subscription.Fetch(ctx, nil, u, version)
+		},
+		Connected: func() string {
+			if s := mgr.Status(); s.State != session.Disconnected {
+				return s.ProfileID
+			}
+			return ""
+		}}
+	ipc.RegisterSubscription(router, subs, server.Publish)
+	go refreshSubscriptions(ctx, subs, server.Publish, log)
+	ipc.RegisterBackup(router, backup.Repos{Profiles: profiles, Policies: policies, Secrets: secrets, Settings: settings}, version, mgr.Disconnect)
 	explainer := &policy.Explainer{
 		PolicyOf: func(id string) (policy.Policy, error) {
 			p, err := profiles.Get(id)
