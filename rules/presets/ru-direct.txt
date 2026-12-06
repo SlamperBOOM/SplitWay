@@ -1,0 +1,47 @@
+# id: ru-direct
+# version: 2026-12-06
+# name: Russian sites directly
+# name-ru: Российские сайты напрямую
+# description: Russian domain zones (.ru, .su, .рф) and Russian services on other domains go around the VPN: banks, government services, marketplaces, mail, maps, media.
+# description-ru: Российские доменные зоны (.ru, .su, .рф) и российские сервисы на других доменах идут мимо VPN: банки, госуслуги, маркетплейсы, почта, карты, медиа.
+# mode: blacklist
+# source: compiled by hand from the services' own domains (CustomVPNClient repository, tools/presets/src/ru-direct.txt)
+
+# Russian domain zones: banks (sberbank.ru, tbank.ru, vtb.ru), government (gosuslugi.ru,
+# nalog.gov.ru, mos.ru), marketplaces (ozon.ru, wildberries.ru, avito.ru), mail.ru, ya.ru, ...
+*.ru # Russian zone
+*.su # Soviet Union zone
+*.xn--p1ai # .рф
+*.xn--80adxhks # .москва
+*.moscow
+*.tatar
+
+# VK (social network, VK Video, VK Music)
+vk.com
+*.vk.com
+vk.me
+*.vk.me
+*.vkuser.net
+*.userapi.com
+*.vk-portal.net
+*.mycdn.me # OK and VK video CDN
+*.mradx.net # Mail.ru static content
+
+# Yandex services outside .ru
+yandex.com
+*.yandex.com
+*.yandex.net
+*.yastatic.net
+*.yandexcloud.net
+*.yandex.cloud
+
+# Marketplaces, maps and media outside .ru
+*.avito.st # Avito pictures
+*.ozonusercontent.com # Ozon pictures
+2gis.com
+*.2gis.com
+okko.tv
+*.okko.tv
+*.kinescope.io # video for Russian online schools and media
+sberbank.com
+*.sberbank.com

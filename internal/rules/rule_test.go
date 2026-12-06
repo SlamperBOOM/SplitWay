@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -24,6 +26,7 @@ func TestNormalizeValid(t *testing.T) {
 		{Rule{Kind: App, Value: `C:\Program Files\Game\game.exe`}, `C:\Program Files\Game\game.exe`},
 		{Rule{Kind: App, Value: `c:/tools/../bin/App.EXE`}, `c:\bin\App.EXE`},
 		{Rule{Kind: App, Value: `\\server\share\tool.exe`}, `\\server\share\tool.exe`},
+		{Rule{Kind: App, Value: ` "C:\Users\u\AppData\Roaming\Spotify\SpotifyLauncher.exe" `}, `C:\Users\u\AppData\Roaming\Spotify\SpotifyLauncher.exe`},
 	}
 	for _, tc := range cases {
 		got, err := Normalize(tc.in)
@@ -112,5 +115,46 @@ func TestListValidate(t *testing.T) {
 	l.Name = "ok"
 	if err := l.Validate(); err != nil {
 		t.Fatalf("empty list rejected: %v", err)
+	}
+}
+
+// T045: a preset rule carries its preset id in Source; it is not part of the rule's identity.
+func TestRuleSource(t *testing.T) {
+	b, err := json.Marshal(Rule{Kind: Domain, Value: "example.com"})
+	if err != nil || strings.Contains(string(b), "source") {
+		t.Fatalf("user rule JSON %s, %v", b, err)
+	}
+	b, _ = json.Marshal(Rule{Kind: Domain, Value: "example.com", Source: "ru-direct"})
+	var back Rule
+	if err := json.Unmarshal(b, &back); err != nil || back.Source != "ru-direct" {
+		t.Fatalf("round trip %s -> %+v, %v", b, back, err)
+	}
+	if (Rule{Kind: Domain, Value: "example.com", Source: "ru-direct"}).Key() != (Rule{Kind: Domain, Value: "example.com"}).Key() {
+		t.Fatal("Key depends on Source")
+	}
+	n, err := Normalize(Rule{Kind: Domain, Value: "Example.com", Source: "ru-direct"})
+	if err != nil || n.Source != "ru-direct" {
+		t.Fatalf("Normalize dropped Source: %+v, %v", n, err)
+	}
+	if _, err := Normalize(Rule{Kind: Domain, Value: "example.com", Source: "Bad Id!"}); err == nil {
+		t.Fatal("invalid source accepted")
+	}
+	// Own rules have their limit; preset rules count only against the whole-list limit (plan D5).
+	l := List{Name: "x"}
+	for i := 0; i < MaxRules; i++ {
+		l.Rules = append(l.Rules, Rule{Kind: Domain, Value: fmt.Sprintf("u%d.example", i)})
+	}
+	l.Rules = append(l.Rules, Rule{Kind: Domain, Value: "p.example", Source: "ru-direct"})
+	if err := l.Validate(); err != nil {
+		t.Fatalf("5000 own rules and a preset rule: %v", err)
+	}
+	if err := (List{Name: "x", Rules: append(l.Rules, Rule{Kind: Domain, Value: "u-extra.example"})}).Validate(); err == nil {
+		t.Fatal("5001 own rules accepted")
+	}
+	for i := len(l.Rules); i <= MaxListRules; i++ {
+		l.Rules = append(l.Rules, Rule{Kind: Domain, Value: fmt.Sprintf("p%d.example", i), Source: "ru-direct"})
+	}
+	if err := l.Validate(); err == nil {
+		t.Fatalf("%d rules with presets accepted", len(l.Rules))
 	}
 }

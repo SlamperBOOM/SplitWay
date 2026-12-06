@@ -141,7 +141,7 @@ func startService(t *testing.T, pl *platform) *service {
 	ipc.RegisterSession(router, mgr)
 	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
 	ipc.RegisterProfile(router, profiles, mgr.PolicyChanged)
-	ipc.RegisterSettings(router, settings, func(bool) error { return nil })
+	ipc.RegisterSettings(router, settings, func(bool) error { return nil }, func(bool) error { return nil })
 	ipc.RegisterLogs(router, func() (string, error) { return logging.Export(filepath.Join(pl.dir, "logs"), 3<<20) })
 
 	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-integration-%d`, time.Now().UnixNano())

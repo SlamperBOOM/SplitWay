@@ -1,0 +1,103 @@
+# id: blocked-in-ru
+# name: Services blocked in Russia
+# name-ru: Сервисы, заблокированные в России
+# description: Services blocked or slowed down in Russia, or closed to Russian users, with their content networks, use the VPN; everything else goes directly.
+# description-ru: Сервисы, заблокированные или замедленные в России либо закрытые для российских пользователей, вместе с их сетями доставки контента идут через VPN; всё остальное — напрямую.
+# mode: whitelist
+# source: compiled by hand from the services' own domains (CustomVPNClient repository, tools/presets/src/blocked-in-ru.txt)
+
+# YouTube
+youtube.com
+*.youtube.com
+youtu.be
+youtube-nocookie.com
+*.youtube-nocookie.com
+*.googlevideo.com # video streams
+*.ytimg.com # thumbnails and player
+*.ggpht.com # channel pictures
+youtubei.googleapis.com # app API
+*.withyoutube.com
+
+# Instagram, Facebook, Messenger, WhatsApp
+instagram.com
+*.instagram.com
+*.cdninstagram.com
+facebook.com
+*.facebook.com
+fb.com
+*.fb.com
+*.fbcdn.net
+*.fbsbx.com
+messenger.com
+*.messenger.com
+whatsapp.com
+*.whatsapp.com
+*.whatsapp.net
+
+# X (Twitter)
+x.com
+*.x.com
+twitter.com
+*.twitter.com
+*.twimg.com
+t.co
+
+# LinkedIn
+linkedin.com
+*.linkedin.com
+*.licdn.com
+
+# Discord
+discord.com
+*.discord.com
+discord.gg
+discord.media
+*.discord.media
+*.discordapp.com
+*.discordapp.net
+
+# Telegram (calls are restricted)
+telegram.org
+*.telegram.org
+t.me
+*.t.me
+telegram.me
+telegra.ph
+
+# Signal, Viber
+signal.org
+*.signal.org
+*.whispersystems.org
+viber.com
+*.viber.com
+
+# Proton, Tor Project
+proton.me
+*.proton.me
+protonmail.com
+*.protonmail.com
+torproject.org
+*.torproject.org
+
+# Media and publishing
+medium.com
+*.medium.com
+soundcloud.com
+*.soundcloud.com
+*.sndcdn.com
+rutracker.org
+*.rutracker.org
+
+# Services closed to Russian users
+openai.com
+*.openai.com
+chatgpt.com
+*.chatgpt.com
+*.oaistatic.com
+*.oaiusercontent.com
+claude.ai
+*.claude.ai
+anthropic.com
+*.anthropic.com
+notion.so
+*.notion.so

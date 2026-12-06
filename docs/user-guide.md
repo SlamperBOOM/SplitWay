@@ -12,13 +12,18 @@ so, offers **Start service**, and hides **Connect**.
 
 Run `CustomVPNClientSetup.exe` and confirm the administrator prompt. It installs the service
 and the window with everything they need for both protocols, and adds CustomVPNClient to the
-Start menu. No separate OpenVPN or AmneziaWG program is installed: the client carries its own
-copies, plus the OpenVPN network driver (ovpn-dco) and its own network adapter `cvpn-ovpn`. An
+Start menu and, unless you untick **Create a desktop shortcut**, to the desktop. No separate OpenVPN or AmneziaWG program is installed: the client carries its own
+copies, plus the OpenVPN network driver (ovpn-dco) and its own network adapter `CustomVPNClient-OpenVPN`. An
 OpenVPN or AmneziaWG program you installed yourself is left alone and not used.
 
+To update, run the new `CustomVPNClientSetup.exe` over the installed one. Setup closes the
+window and the tray icon if they are running (the VPN service is stopped and started again);
+press **Launch** at the end to open the window again.
+
 To remove it, use **Settings → Apps → CustomVPNClient**. This removes the client, its adapter,
-and the ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles
-and rules stay in `%ProgramData%\CustomVPNClient`.
+and the ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles,
+keys, rules, settings and logs stay in `%ProgramData%\CustomVPNClient` unless you tick **Also
+delete my profiles, keys, rules, settings and logs** before pressing **Uninstall**.
 
 Version 0.1 installed OpenVPN and AmneziaWG as separate programs. Updating keeps them installed
 (you may use them for other things); remove them in Apps if you don't.
@@ -31,6 +36,14 @@ Licences of the included components, and where to get the source of the GPL ones
 - **Import**: paste the configuration text or choose the file. Supported: AmneziaWG and
   WireGuard `.conf` files, Amnezia `vpn://` exports, and OpenVPN `.ovpn` files (including
   inline certificates and `auth-user-pass` credentials).
+- **QR code**: **QR picture…** imports from a PNG or JPEG file (up to 10 MB) with a QR code of
+  a config or a `vpn://` link. **Paste QR picture**, or Ctrl+V anywhere on Profiles outside a text
+  field, reads a picture from the clipboard, for example a Win+Shift+S snip of a QR code shown on
+  screen. The picture is decoded in the app; only the decoded text goes to the service.
+- **Clipboard**: when the window comes to the front and the clipboard holds a `vpn://` link or a
+  config, a banner offers to import it. Nothing is sent before you press **Import**; **Dismiss**
+  hides the offer for that clipboard content until the app restarts. **From clipboard** imports the
+  clipboard text at any time.
 - Keys and passwords are stored encrypted by Windows (DPAPI) and are readable only by the
   service. They never appear in the window, in the profile list, or in the logs.
 - You can rename and delete a profile, and switch its kill switch on or off.
@@ -40,6 +53,28 @@ Licences of the included components, and where to get the source of the GPL ones
 Choose a profile and press **Connect**. The status shows the state (Connecting, Connected,
 Reconnecting), the active profile, and live traffic. An error stays on screen until you
 dismiss it.
+
+## Tray icon and notifications
+
+Closing the window keeps the app in the tray (notification area). The tray icon shows the
+state: green when connected, yellow while connecting or reconnecting, red when the connection
+failed or the kill switch is blocking traffic, grey when disconnected, and a separate look when
+the service is not running. Hover it for the state and profile; click it to open the window.
+
+Right-click it for the menu:
+
+- **Connect <profile>** (when disconnected) connects the profile you used last.
+- **Disconnect**, and **Cancel reconnect** while it is reconnecting.
+- **Profiles** connects another profile; the one in use is ticked.
+- **Start service** appears when the service is not running.
+- **Open** and **Quit**. Quit disconnects and stops the VPN service, unless **Keep VPN running
+  after Quit** is on in Settings: then only the window and the tray icon close and the service
+  keeps the connection.
+
+The app shows a Windows notification when the connection drops (and says whether the kill
+switch now blocks traffic), when it comes back, and when a connect fails. Connecting and
+disconnecting yourself, and each new reconnect attempt, stay quiet. Turn them off with
+**Settings → Show notifications**.
 
 ## Split tunneling
 
@@ -79,20 +114,51 @@ A rule change applies within seconds without reconnecting. It affects new connec
 connections that are already open keep their route until they close. A change of mode, of the
 local network option, or of the kill switch reconnects the session.
 
-### Import, export, and "Test a target"
+### Import and export
 
 - **Import** reads a text file with one rule per line and either appends to the list or
   replaces it. Lines that are not valid are skipped and reported with their line numbers.
 - **Export** saves the list in the same format.
-- **Test a target** shows, for a domain, IP address, or program, whether it would go through
-  the VPN or directly, and which rule decides.
+
+### Ready-made lists
+
+**Presets…** offers lists that come with the client:
+
+- **Russian sites directly** (`ru-direct`, for the blacklist): banks, government services,
+  shops, mail, maps and media that refuse foreign addresses, plus the `.ru`, `.su` and `.рф`
+  zones. Hand-picked.
+- **Russian IP ranges directly** (`ru-ip`, for the blacklist): the IPv4 ranges registered to Russia,
+  built from the RIPE NCC delegation statistics. About 8,700 ranges; a range can also hold
+  foreign services.
+- **Services blocked in Russia** (`blocked-in-ru`, for the whitelist): services blocked or slowed
+  in Russia, with their CDN domains. Hand-picked.
+
+Each list shows its version (a date), its rule count, and the mode it is made for. In a list of
+the other mode it works backwards, and the picker warns about it.
+
+- **Add to list** adds the preset's rules to the shown list. Your own rules stay, and a rule you
+  already have stays yours. Applying the preset again replaces its rules with the current
+  version.
+- The preset's rules show as one line, "N rules from the preset …", folded. **Show** lists
+  them with a *preset* badge. **Remove preset** removes only its rules.
+- A list holds up to 5,000 rules of your own and up to 20,000 rules with presets.
+- **Export** writes preset rules like your own rules. Imported back, they count as your own.
+- The limits of domain rules below apply to presets too: an address shared with a listed site
+  follows the list.
+
+### Check where a site goes
+
+The field under the plan on **Status** shows, for a site, IP address or program, whether it
+goes through the VPN or directly, and which rule decides. Paste a whole link if you like
+(`https://www.example.com/page?x=1`): the client checks its host. **Choose app…** picks a
+program.
 
 ## Limits of domain rules
 
 - **Domain rules work by addresses.** The client resolves the domain and routes its addresses
   (and the name, when it can see it in the connection). Other sites that share an address with
-  it, for example sites behind the same CDN, follow the same rule. "Test a target" warns when
-  it finds a shared address.
+  it, for example sites behind the same CDN, follow the same rule. The check on Status warns
+  when it finds a shared address.
 - **Wildcard domains** are learned from DNS answers: a subdomain is matched once something on
   the computer looks it up.
 - **Not covered**: programs that use their own encrypted DNS (DNS over HTTPS inside a browser,
@@ -136,8 +202,16 @@ nothing leaves directly over IPv6.
 
 - **Start with Windows**: starts the app in the tray (notification area) when you sign in;
   click the tray icon to open the window. Off by default.
-- **Connect the last used profile on start**: when the service starts (normally at boot), it
-  connects the profile you connected last. Off by default.
+- **Connect the last used profile on start**: when the service starts, it connects the profile
+  you connected last. Off by default.
+- **Keep VPN running after Quit**: Quit closes only the app; the VPN service keeps the connection
+  and starts with Windows (before anyone signs in). Off by default: Quit disconnects and stops the
+  service, and opening the app starts it again.
+- **Show notifications**: see [Tray icon and notifications](#tray-icon-and-notifications). On
+  by default.
+- **Language**: English or Russian; by default the Windows display language. The window, the tray
+  menu and notifications switch at once. Names, codes and paths stay as they are; a service error
+  with a code the app does not know is shown in English.
 
 ## Logs
 

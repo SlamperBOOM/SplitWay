@@ -4,19 +4,16 @@ import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
 import { Settings } from "./views/Settings";
 import { Status } from "./views/Status";
+import { errorText, setLanguage, t, useLang } from "./i18n";
 import "./styles.css";
 
 type Tab = "status" | "profiles" | "rules" | "settings";
-const tabs: { id: Tab; label: string }[] = [
-  { id: "status", label: "Status" },
-  { id: "profiles", label: "Profiles" },
-  { id: "rules", label: "Rules" },
-  { id: "settings", label: "Settings" },
-];
+const tabs: Tab[] = ["status", "profiles", "rules", "settings"];
 
 const idle: SessionStatus = { state: "Disconnected", bytesUp: 0, bytesDown: 0, attempt: 0 };
 
 export function App() {
+  useLang(); // a language change re-renders the whole window
   const [link, setLink] = useState<Link>({ up: false });
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [status, setStatus] = useState<SessionStatus>(idle);
@@ -27,20 +24,21 @@ export function App() {
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
   const moveTab = (e: KeyboardEvent) => {
-    const i = tabs.findIndex((t) => t.id === tab);
+    const i = tabs.indexOf(tab);
     const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -2;
     if (to === -2) return;
     e.preventDefault();
-    const next = tabs[(to + tabs.length) % tabs.length].id;
+    const next = tabs[(to + tabs.length) % tabs.length];
     setTab(next);
     document.getElementById(`tab-${next}`)?.focus();
   };
 
   const refresh = useCallback(async () => {
     try {
-      const [ps, st] = await Promise.all([api.listProfiles(), api.status()]);
+      const [ps, st, set] = await Promise.all([api.listProfiles(), api.status(), api.getSettings()]);
       setProfiles(ps);
       setStatus(st);
+      setLanguage(set.language);
     } catch {
       /* the link banner explains an unreachable service */
     }
@@ -49,11 +47,18 @@ export function App() {
   useEffect(() => {
     void api.link().then(setLink);
     const offs = [
-      on<Link>("service.link", setLink),
+      on<Link>("service.link", (l) =>
+        setLink((prev) => {
+          // A start the GUI asked for ran out of time: say so next to the button (T142).
+          if (prev.starting && !l.starting && !l.up) setStartError(t("app.startTimeout"));
+          if (l.starting || l.up) setStartError(undefined);
+          return l;
+        }),
+      ),
       on<SessionStatus & { error?: ErrorInfo }>("session.state", (e) => {
         setStatus((s) => ({ ...s, state: e.state, profileId: e.profileId, attempt: e.attempt, lastError: e.error ?? s.lastError }));
         // Reconnect attempt errors are shown in the Reconnecting banner, not as a failure.
-        if (e.error && e.state !== "Reconnecting") setError(e.error.message);
+        if (e.error && e.state !== "Reconnecting") setError(errorText(e.error.code, e.error.message));
         if (e.state === "Connected") {
           setError(undefined);
           void api.status().then(setStatus); // the event has no start time; the session timer needs it
@@ -68,6 +73,29 @@ export function App() {
     if (link.up) void refresh();
   }, [link.up, refresh]);
 
+  // Clipboard offer (US4): checked when the window gains focus; nothing is sent until "Import".
+  const [clip, setClip] = useState<{ kind: "offer" | "done" | "error"; text: string }>();
+  useEffect(() => {
+    if (!link.up) return;
+    const check = () =>
+      void api.clipboardOffer().then(
+        (yes) => setClip((c) => (yes ? { kind: "offer", text: t("clip.offer") } : c?.kind === "offer" ? undefined : c)),
+        () => undefined,
+      );
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [link.up]);
+  const importClip = async () => {
+    try {
+      const p = await api.importClipboard();
+      setClip({ kind: "done", text: t("clip.imported", { name: p.name }) });
+      void refresh();
+    } catch (e) {
+      setClip({ kind: "error", text: message(e) });
+    }
+  };
+
   const panel = (id: Tab, body: ReactNode) => (
     <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} hidden={tab !== id} className={`panel panel-${id}`}>
       {body}
@@ -78,32 +106,34 @@ export function App() {
     <>
       <header className="topbar">
         <span className="brand">CustomVPNClient</span>
-        <div role="tablist" aria-label="Sections" className="nav" onKeyDown={moveTab}>
-          {tabs.map((t) => (
+        <div role="tablist" aria-label={t("app.sections")} className="nav" onKeyDown={moveTab}>
+          {tabs.map((id) => (
             <button
-              key={t.id}
-              id={`tab-${t.id}`}
+              key={id}
+              id={`tab-${id}`}
               role="tab"
-              aria-selected={tab === t.id}
-              aria-controls={`panel-${t.id}`}
-              tabIndex={tab === t.id ? 0 : -1}
+              aria-selected={tab === id}
+              aria-controls={`panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
               className="nav-tab"
-              onClick={() => setTab(t.id)}
+              onClick={() => setTab(id)}
             >
-              {t.label}
+              {t(`tab.${id}`)}
             </button>
           ))}
         </div>
-        <span className={`service ${link.up ? "up" : "down"}`}>{link.up ? "Service running" : "Service stopped"}</span>
+        <span className={`service ${link.up ? "up" : "down"}`}>{link.up ? t("app.serviceRunning") : t("app.serviceStopped")}</span>
       </header>
       <main>
-        {!link.up && (
+        {!link.up && link.starting && (
           <div className="banner warn service-banner" role="status">
-            <span>
-              {link.reason === "INSUFFICIENT_RIGHTS"
-                ? "This account may not control the VPN service."
-                : "The VPN service is not running, so the VPN cannot connect."}
-            </span>
+            <span className="spinner" aria-hidden="true" />
+            <span>{t("app.starting")}</span>
+          </div>
+        )}
+        {!link.up && !link.starting && (
+          <div className="banner warn service-banner" role="status">
+            <span>{link.reason === "INSUFFICIENT_RIGHTS" ? t("app.noRights") : t("app.serviceDown")}</span>
             {link.reason !== "INSUFFICIENT_RIGHTS" && (
               <button
                 onClick={() => {
@@ -111,10 +141,25 @@ export function App() {
                   api.startService().catch((e) => setStartError(message(e)));
                 }}
               >
-                Start service
+                {t("app.startService")}
               </button>
             )}
             {startError && <span className="muted">{startError}</span>}
+          </div>
+        )}
+        {link.up && clip && (
+          <div className={`banner ${clip.kind === "error" ? "error" : clip.kind === "done" ? "done" : "warn"} service-banner`} role="status">
+            <span>{clip.text}</span>
+            {clip.kind === "offer" && <button onClick={() => void importClip()}>{t("clip.import")}</button>}
+            <button
+              className="link"
+              onClick={() => {
+                if (clip.kind === "offer") void api.dismissClipboard();
+                setClip(undefined);
+              }}
+            >
+              {t("common.dismiss")}
+            </button>
           </div>
         )}
         {link.up && (
@@ -139,13 +184,13 @@ export function App() {
                 <div className="screen">
                   <div className="screen-head">
                     <div className="screen-title">
-                      <h1>Rules</h1>
+                      <h1>{t("tab.rules")}</h1>
                     </div>
                   </div>
                   <div className="profiles-empty">
-                    <h2>No profiles yet</h2>
-                    <p className="muted">Rules belong to a profile&apos;s policy. Import a profile first.</p>
-                    <button onClick={() => setTab("profiles")}>Open Profiles</button>
+                    <h2>{t("common.noProfiles")}</h2>
+                    <p className="muted">{t("app.rulesNeedProfile")}</p>
+                    <button onClick={() => setTab("profiles")}>{t("app.openProfiles")}</button>
                   </div>
                 </div>
               ),

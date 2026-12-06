@@ -30,6 +30,9 @@ func install() error {
 	if err := windows.InstallService(exe); err != nil && !errors.Is(err, windows.ErrServiceExists) {
 		return fmt.Errorf("register service: %w", err)
 	}
+	if err := windows.GrantGUIControl(); err != nil {
+		return fmt.Errorf("let the GUI start and stop the service: %w", err)
+	}
 	e := findEngines()
 	if e.lockErr != nil {
 		return fmt.Errorf("engines.lock: %w", e.lockErr)
@@ -43,7 +46,12 @@ func install() error {
 	if err := e.lock.VerifyBinary(e.tapctl); err != nil {
 		return fmt.Errorf("verify tapctl.exe: %w", err)
 	}
-	if present(e.tapctl) {
+	// A major upgrade skips the old version's uninstall, so the adapter under its old name stays.
+	if present(e.tapctl, openvpn.OldDCOAdapter) {
+		out, err := tapctl(e.tapctl, "delete", openvpn.OldDCOAdapter)
+		installLog(fmt.Sprintf("tapctl delete %s: %s (error %v)", openvpn.OldDCOAdapter, strings.TrimSpace(out), err))
+	}
+	if present(e.tapctl, openvpn.DCOAdapter) {
 		return nil
 	}
 	out, err := tapctl(e.tapctl, "create", "--hwid", "ovpn-dco", "--name", openvpn.DCOAdapter)
@@ -52,7 +60,7 @@ func install() error {
 	}
 	// On a fresh install the adapter was missing right after setup (002 clean VM run, cause
 	// unknown). Wait for it and record what happened; a connect recreates it if still missing.
-	for i := 0; i < 30 && !present(e.tapctl); i++ {
+	for i := 0; i < 30 && !present(e.tapctl, openvpn.DCOAdapter); i++ {
 		time.Sleep(500 * time.Millisecond)
 	}
 	names, lerr := windows.DcoAdapters(e.tapctl)
@@ -60,9 +68,9 @@ func install() error {
 	return nil
 }
 
-func present(tapctlPath string) bool {
+func present(tapctlPath, name string) bool {
 	names, err := windows.DcoAdapters(tapctlPath)
-	return err == nil && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, openvpn.DCOAdapter) })
+	return err == nil && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) })
 }
 
 // installLog appends one line to logs\install.log; install runs before the service logs exist.
@@ -96,12 +104,12 @@ func uninstall() error {
 	e := findEngines()
 	others := true // unknown means keep the driver
 	if e.lock.VerifyBinary(e.tapctl) == nil {
-		if present(e.tapctl) {
+		if present(e.tapctl, openvpn.DCOAdapter) {
 			_, err := tapctl(e.tapctl, "delete", openvpn.DCOAdapter)
 			note("delete adapter "+openvpn.DCOAdapter, err)
 			// The adapter can outlive tapctl briefly; an install right after (0.2.0/0.2.1 upgrades
 			// still run this) would take the dying adapter for its own (002 lab run 2).
-			for i := 0; i < 50 && present(e.tapctl); i++ {
+			for i := 0; i < 50 && present(e.tapctl, openvpn.DCOAdapter); i++ {
 				time.Sleep(200 * time.Millisecond)
 			}
 		}
@@ -111,6 +119,16 @@ func uninstall() error {
 	}
 	note("remove ovpn-dco driver", windows.RemoveDcoDriver(others))
 	return first
+}
+
+// purge deletes the data folder (profiles, keys, rules, settings, logs). The installer runs it
+// after uninstall only when the user ticked "delete my data"; the service is already gone.
+func purge() error {
+	dir := store.DefaultDir()
+	if !filepath.IsAbs(dir) { // %ProgramData% unset: never delete relative to the working folder
+		return fmt.Errorf("data folder %q is not an absolute path", dir)
+	}
+	return os.RemoveAll(dir)
 }
 
 func tapctl(bin string, args ...string) (string, error) {

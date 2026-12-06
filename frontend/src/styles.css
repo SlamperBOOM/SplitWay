@@ -169,6 +169,25 @@ main {
 .service-banner {
   margin: 24px;
 }
+.banner.service-banner > span.spinner {
+  flex: none;
+}
+.banner.service-banner > .spinner + span {
+  flex: 1;
+}
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 /* Status */
 .status {
@@ -342,64 +361,6 @@ main {
   stroke: var(--ink);
   stroke-width: 2;
 }
-.station {
-  cursor: pointer;
-  outline: none;
-  animation: land-fade 0.45s var(--ease);
-}
-.station .hit {
-  fill: transparent;
-}
-.station line {
-  stroke: var(--ink);
-  stroke-width: 2.5;
-}
-.station .s-name {
-  font-weight: 600;
-}
-.station .s-rule {
-  fill: var(--ink-2);
-  font-size: 12px;
-}
-.station:hover .s-name,
-.station.on .s-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.station.on line {
-  stroke-width: 4;
-}
-.station:focus-visible .hit {
-  stroke: var(--focus);
-  stroke-width: 2;
-}
-.s-more {
-  cursor: pointer;
-  outline: none;
-}
-.s-more .hit {
-  fill: transparent;
-}
-.plan .s-more text {
-  fill: var(--ink);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.s-more:focus-visible .hit {
-  stroke: var(--focus);
-  stroke-width: 2;
-}
-.plan .empty {
-  fill: var(--ink-2);
-}
-/* Opacity only: the group's transform attribute places the station. */
-@keyframes land-fade {
-  from {
-    opacity: 0;
-  }
-}
-
 .check {
   display: flex;
   gap: 8px;
@@ -1271,10 +1232,13 @@ button.link.quiet:focus-visible {
 }
 .import-paste {
   display: grid;
+  align-content: start;
   gap: 8px;
 }
-.import-paste button {
-  justify-self: start;
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Settings: groups of rows, the control at the right edge */
@@ -1349,4 +1313,63 @@ button.link.quiet:focus-visible {
   padding: 12px 16px;
   color: var(--ink-2);
   border-top: var(--hair) solid var(--rule);
+}
+
+/* Ready-made lists (US5) */
+.rule-tools > button {
+  padding: 6px 12px;
+}
+.preset-panel {
+  flex-basis: 100%;
+  border: var(--hair) solid var(--rule);
+  padding: 10px 12px;
+}
+.preset-panel p {
+  margin: 0 0 8px;
+}
+.preset-panel ul,
+.preset-groups {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.preset-panel li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: var(--hair) solid var(--rule);
+}
+.preset-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.preset-text .muted {
+  font-size: 13px;
+}
+.preset-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  padding: 0 4px;
+}
+.preset-groups li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: var(--hair) solid var(--rule);
+}
+.preset-groups .grow {
+  flex: 1;
+}
+.preset-badge {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+  border: var(--hair) solid var(--rule);
+  padding: 0 4px;
 }

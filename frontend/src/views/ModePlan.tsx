@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Mode } from "../api";
+import { t } from "../i18n";
 import { clip, NOTE_FONT } from "./TrackPlan";
 
 // The plan of one policy mode: which track carries everything else (heavy, the points set for
@@ -35,11 +36,11 @@ const curve = (y: number, t: number) => {
 };
 
 export function modeNotes(mode: Mode, ruleCount: number, listName: string, localNetwork: boolean) {
-  const rules = `${ruleCount} ${ruleCount === 1 ? "rule" : "rules"} · ${listName}`;
-  const local = localNetwork ? " + local network" : "";
-  if (mode === "whitelist") return { vpn: ruleCount ? rules : "No rules: nothing uses the VPN", direct: `Everything else${local}` };
-  if (mode === "off") return { vpn: "Everything", direct: localNetwork ? "Local network only" : "Nothing" };
-  return { vpn: "Everything else", direct: `${rules}${local}` };
+  const rules = `${t("count.rules", { n: ruleCount })} · ${listName}`;
+  const local = localNetwork ? t("plan.plusLocal") : "";
+  if (mode === "whitelist") return { vpn: ruleCount ? rules : t("plan.noRulesVpn"), direct: `${t("plan.everythingElse")}${local}` };
+  if (mode === "off") return { vpn: t("plan.everything"), direct: localNetwork ? t("plan.localOnly") : t("plan.nothing") };
+  return { vpn: t("plan.everythingElse"), direct: `${rules}${local}` };
 }
 
 export function ModePlan({ mode, ruleCount, listName, localNetwork }: Props) {
@@ -79,7 +80,7 @@ export function ModePlan({ mode, ruleCount, listName, localNetwork }: Props) {
         {listed === which && ticks(y)}
         <circle className="lamp" cx={END + 14} cy={y} r={8} />
         <text className="t-title" x={END + 30} y={y - 1}>
-          {which === "vpn" ? "VPN" : "Direct"}
+          {which === "vpn" ? t("plan.vpn") : t("plan.direct")}
         </text>
         <text className="t-note" x={END + 30} y={y + 16}>
           {clip(notes[which], w - END - 34, NOTE_FONT)}
@@ -95,7 +96,7 @@ export function ModePlan({ mode, ruleCount, listName, localNetwork }: Props) {
         <g className="pc">
           <rect x={0} y={MID - 15} width={76} height={30} />
           <text x={38} y={MID + 4.5}>
-            This PC
+            {t("plan.thisPC")}
           </text>
           <line x1={76} y1={MID} x2={SX} y2={MID} />
         </g>

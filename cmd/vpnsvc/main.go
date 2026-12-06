@@ -22,8 +22,10 @@ import (
 	"customvpnclient/internal/platform/windows/wfp"
 	"customvpnclient/internal/policy"
 	"customvpnclient/internal/profile"
+	"customvpnclient/internal/rules"
 	"customvpnclient/internal/session"
 	"customvpnclient/internal/store"
+	"customvpnclient/rules/presets"
 )
 
 // version is stamped by installer/build.ps1 (-X main.version).
@@ -32,6 +34,7 @@ var version = "0.1.0-dev"
 const usage = `usage: vpnsvc <command>
   install     register the service, the ovpn-dco driver and adapter (administrator)
   uninstall   remove the service, adapter and (if unshared) driver (administrator)
+  purge       delete the data folder: profiles, keys, rules, settings, logs (administrator)
   run         run the service (used by the service manager; in a console for debugging)
   --repair    remove stale filters and adapters and restore network state (administrator)`
 
@@ -52,6 +55,8 @@ func dispatch(cmd string) error {
 		return install()
 	case "uninstall":
 		return uninstall()
+	case "purge":
+		return purge()
 	case "--repair", "repair":
 		if !windows.IsAdmin() {
 			return fmt.Errorf("--repair needs administrator rights")
@@ -180,10 +185,18 @@ func run(ctx context.Context) error {
 	defer mgr.Disconnect() //nolint:errcheck
 	settings := &store.SettingsRepo{Store: st}
 	ipc.RegisterSession(router, rememberLast{Manager: mgr, settings: settings, log: log})
-	ipc.RegisterSettings(router, settings, guiAutostart().Set)
+	ipc.RegisterSettings(router, settings, guiAutostart().Set, windows.SetAutoStart)
+	// The start type follows keepRunning (off: on demand, the GUI starts it); also corrects an
+	// upgrade from a version that always started with Windows.
+	if s, err := settings.Get(); err != nil {
+		log.Error("settings unreadable; start type unchanged", "err", err)
+	} else if err := windows.SetAutoStart(s.KeepRunning); err != nil {
+		log.Error("set start type", "keepRunning", s.KeepRunning, "err", err)
+	}
 	logDir := filepath.Join(dataDir, "logs")
 	ipc.RegisterLogs(router, func() (string, error) { return logging.Export(logDir, 3<<20) }) // JSON escaping can double it; the IPC limit is 8 MiB
 	ipc.RegisterPolicy(router, policies, mgr.PolicyChanged)
+	ipc.RegisterPresets(router, &rules.Catalog{Embedded: presets.Files, Dir: filepath.Join(dataDir, "presets")}, policies, mgr.PolicyChanged)
 	ipc.RegisterProfile(router, profiles, mgr.PolicyChanged)
 	explainer := &policy.Explainer{
 		PolicyOf: func(id string) (policy.Policy, error) {

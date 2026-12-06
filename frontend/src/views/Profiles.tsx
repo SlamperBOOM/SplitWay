@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, message, on, type Policy, type Profile, type RuleList, type Status } from "../api";
+import { t } from "../i18n";
 
 interface Props {
   profiles: Profile[];
@@ -9,11 +10,8 @@ interface Props {
 }
 
 const protocolLabel = (p: Profile) => (p.protocol === "amneziawg" ? "AmneziaWG" : "OpenVPN");
-const modeLabel = { off: "Off (no split)", blacklist: "Blacklist", whitelist: "Whitelist" };
 // Inline forms and confirms hand focus back to a control that is still on the page once they close.
 const focusId = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
-
-const stateWord = { Connecting: "Connecting…", Connected: "Connected", Reconnecting: "Reconnecting…" } as const;
 
 export function Profiles({ profiles, status, visible, onChanged }: Props) {
   const [paste, setPaste] = useState("");
@@ -71,13 +69,42 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     const ok = await run(async () => {
       imported = await api.importProfile(content, source);
     });
-    if (ok && imported) setNote(`Imported “${imported.name}”.`);
+    if (ok && imported) setNote(t("profiles.imported", { name: imported.name }));
     return ok;
   };
 
+  // QR picture or clipboard import; an empty id means the user cancelled the file dialog.
+  const importFrom = async (fn: () => Promise<Profile>) => {
+    let imported: Profile | undefined;
+    const ok = await run(async () => {
+      imported = await fn();
+    });
+    if (ok && imported?.id) setNote(t("profiles.imported", { name: imported.name }));
+  };
+
+  // Ctrl+V outside a text field pastes a QR picture, or else a profile copied as text (US4).
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (!(e.ctrlKey && e.key.toLowerCase() === "v") || el.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      void importFrom(async () => {
+        try {
+          return await api.pasteQR();
+        } catch (err) {
+          if (/^NO_PICTURE/.test(err instanceof Error ? err.message : String(err))) return api.importClipboard();
+          throw err;
+        }
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const importFile = async (file: File) => {
     if (file.size > 1024 * 1024) {
-      setError("The file is larger than 1 MiB.");
+      setError(t("profiles.tooLarge"));
       return;
     }
     await importText(await file.text(), file.name);
@@ -87,8 +114,8 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     const pol = policies[p.policyId];
     if (!pol) return undefined;
     const list = lists[pol.mode === "whitelist" ? pol.whitelistListId : pol.blacklistListId];
-    const count = list ? `${list.rules.length} ${list.rules.length === 1 ? "rule" : "rules"} · ${list.name}` : "";
-    return { mode: modeLabel[pol.mode], detail: pol.mode === "off" ? "Everything through the VPN" : count, policy: pol.name };
+    const count = list ? `${t("count.rules", { n: list.rules.length })} · ${list.name}` : "";
+    return { mode: t(`mode.${pol.mode}`), detail: pol.mode === "off" ? t("profiles.everythingVpn") : count, policy: pol.name };
   };
 
   return (
@@ -96,9 +123,11 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
       <div className="screen-head">
         <div className="screen-title">
           <h1 id="profiles-title" tabIndex={-1}>
-            Profiles
+            {t("tab.profiles")}
           </h1>
-          <p className="muted">{profiles.length === 1 ? "1 profile" : `${profiles.length} profiles`} · one connects at a time</p>
+          <p className="muted">
+            {t("profiles.count", { n: profiles.length })} · {t("profiles.oneAtATime")}
+          </p>
         </div>
       </div>
 
@@ -111,15 +140,15 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
         <div className="banner error" role="alert">
           <span>{error}</span>
           <button className="link" onClick={() => setError(undefined)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
 
       {profiles.length === 0 ? (
         <div className="profiles-empty">
-          <h2>No profiles yet</h2>
-          <p className="muted">Import a configuration from your server below: an AmneziaWG or WireGuard .conf, an OpenVPN .ovpn, or an Amnezia vpn:// link.</p>
+          <h2>{t("common.noProfiles")}</h2>
+          <p className="muted">{t("profiles.emptyText")}</p>
         </div>
       ) : (
         <ul className="profile-list">
@@ -149,9 +178,9 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                         focusId(`rename-${p.id}`);
                       }}
                     >
-                      <input aria-label={`New name for ${p.name}`} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
+                      <input aria-label={t("profiles.newName", { name: p.name })} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
                       <button type="submit" disabled={!name.trim()}>
-                        Save
+                        {t("common.save")}
                       </button>
                       <button
                         type="button"
@@ -161,7 +190,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                           focusId(`rename-${p.id}`);
                         }}
                       >
-                        Cancel
+                        {t("common.cancel")}
                       </button>
                     </form>
                   ) : (
@@ -174,7 +203,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                   )}
                 </div>
                 {editing !== p.id && (
-                  <div className="p-rules" title={rules && `Policy “${rules.policy}”`}>
+                  <div className="p-rules" title={rules && t("profiles.policyTitle", { name: rules.policy })}>
                     {rules ? (
                       <>
                         <span>{rules.mode}</span>
@@ -185,49 +214,49 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                     )}
                   </div>
                 )}
-                <label className="switch-line" title="Block traffic that should use the VPN while the VPN is down">
+                <label className="switch-line" title={t("profiles.ksTitle")}>
                   <input
                     type="checkbox"
                     role="switch"
                     className="switch"
-                    aria-label={`Kill switch for ${p.name}`}
+                    aria-label={t("profiles.ksFor", { name: p.name })}
                     checked={p.killSwitch}
                     onChange={(e) => void run(() => api.updateProfile(p.id, p.name, e.target.checked))}
                   />
-                  Kill switch
+                  {t("status.killSwitch")}
                 </label>
                 <div className="p-act">
                   {running ? (
-                    <span className={`p-state lamp-text-${lamp}`}>{stateWord[s as keyof typeof stateWord]}</span>
+                    <span className={`p-state lamp-text-${lamp}`}>{t(`state.${s}`)}</span>
                   ) : (
-                    <button className="secondary" aria-label={`Connect ${p.name}`} onClick={() => void run(() => api.connect(p.id))} disabled={busy}>
-                      Connect
+                    <button className="secondary" aria-label={t("profiles.connectName", { name: p.name })} onClick={() => void run(() => api.connect(p.id))} disabled={busy}>
+                      {t("common.connect")}
                     </button>
                   )}
                   <button
                     id={`rename-${p.id}`}
                     className="link"
-                    aria-label={`Rename ${p.name}`}
+                    aria-label={t("profiles.renameName", { name: p.name })}
                     onClick={() => {
                       setDeleting(undefined);
                       setEditing(p.id);
                       setName(p.name);
                     }}
                   >
-                    Rename
+                    {t("profiles.rename")}
                   </button>
                   <button
                     id={`delete-${p.id}`}
                     className="link"
-                    aria-label={`Delete ${p.name}`}
+                    aria-label={t("profiles.deleteName", { name: p.name })}
                     disabled={running}
-                    title={running ? "Disconnect before deleting this profile" : undefined}
+                    title={running ? t("profiles.disconnectFirst") : undefined}
                     onClick={() => {
                       setEditing(undefined);
                       setDeleting(p.id);
                     }}
                   >
-                    Delete
+                    {t("profiles.delete")}
                   </button>
                 </div>
                 {deleting === p.id && (
@@ -240,19 +269,17 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                       focusId(`delete-${p.id}`);
                     }}
                   >
-                    <span>
-                      Delete “{p.name}”? Its keys and passwords are removed too. This cannot be undone.
-                    </span>
+                    <span>{t("profiles.confirmDelete", { name: p.name })}</span>
                     <button
                       onClick={() =>
-                        void run(() => api.deleteProfile(p.id), `Deleted “${p.name}”.`).then((ok) => {
+                        void run(() => api.deleteProfile(p.id), t("profiles.deleted", { name: p.name })).then((ok) => {
                           setDeleting(undefined);
                           // The row is gone after a delete, so focus goes to the screen's heading.
                           focusId(ok ? "profiles-title" : `delete-${p.id}`);
                         })
                       }
                     >
-                      Delete profile
+                      {t("profiles.deleteProfile")}
                     </button>
                     {/* Focus starts on the safe choice. */}
                     <button
@@ -263,7 +290,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                         focusId(`delete-${p.id}`);
                       }}
                     >
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                   </div>
                 )}
@@ -274,11 +301,11 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
       )}
 
       <section className="import-sheet" aria-labelledby="import-title">
-        <h2 id="import-title">Import a profile</h2>
+        <h2 id="import-title">{t("profiles.importTitle")}</h2>
         <div className="import-grid">
           <div className="import-file">
-            <button onClick={() => fileInput.current?.click()}>Choose file…</button>
-            <p className="muted">AmneziaWG or WireGuard .conf, OpenVPN .ovpn, Amnezia .vpn. Up to 1 MiB.</p>
+            <button onClick={() => fileInput.current?.click()}>{t("profiles.chooseFile")}</button>
+            <p className="muted">{t("profiles.fileHint")}</p>
             <input
               ref={fileInput}
               type="file"
@@ -290,6 +317,15 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                 if (f) void importFile(f);
               }}
             />
+            <div className="import-actions">
+              <button className="secondary" onClick={() => void importFrom(api.importQR)}>
+                {t("profiles.fromQR")}
+              </button>
+              <button className="secondary" onClick={() => void importFrom(api.pasteQR)}>
+                {t("profiles.pasteQR")}
+              </button>
+            </div>
+            <p className="muted">{t("profiles.qrHint")}</p>
           </div>
           <form
             className="import-paste"
@@ -298,10 +334,15 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
               void importText(paste.trim(), "").then((ok) => ok && setPaste(""));
             }}
           >
-            <textarea aria-label="Paste a vpn:// link or a whole config" placeholder="…or paste a vpn:// link or a whole config" value={paste} onChange={(e) => setPaste(e.target.value)} rows={3} />
-            <button type="submit" className="secondary" disabled={!paste.trim()}>
-              Import pasted
-            </button>
+            <textarea aria-label={t("profiles.pasteLabel")} placeholder={t("profiles.pastePlaceholder")} value={paste} onChange={(e) => setPaste(e.target.value)} rows={3} />
+            <div className="import-actions">
+              <button type="submit" className="secondary" disabled={!paste.trim()}>
+                {t("profiles.importPasted")}
+              </button>
+              <button type="button" className="secondary" onClick={() => void importFrom(api.importClipboard)}>
+                {t("profiles.fromClipboard")}
+              </button>
+            </div>
           </form>
         </div>
       </section>

@@ -34,7 +34,7 @@ func TestIPCSettings(t *testing.T) {
 	var calls []bool
 	var fail error
 	r := ipc.NewRouter()
-	ipc.RegisterSettings(r, repo, func(on bool) error { calls = append(calls, on); return fail })
+	ipc.RegisterSettings(r, repo, func(on bool) error { calls = append(calls, on); return fail }, func(bool) error { return nil })
 	c := serve(t, r)
 
 	var s store.Settings
@@ -59,6 +59,72 @@ func TestIPCSettings(t *testing.T) {
 	}
 	// lastProfileId is the service's to record, not the GUI's.
 	wantCode(t, call(t, c, "settings.set", map[string]string{"lastProfileId": "x"}, nil), ipc.CodeBadRequest)
+}
+
+// Feature 003 fields (contracts/ipc-additions.md): defaults, partial updates, bad values.
+func TestIPCSettingsFeature003(t *testing.T) {
+	repo := &store.SettingsRepo{Store: store.New(t.TempDir())}
+	r := ipc.NewRouter()
+	ipc.RegisterSettings(r, repo, func(bool) error { return nil }, func(bool) error { return nil })
+	c := serve(t, r)
+
+	var s store.Settings
+	if err := call(t, c, "settings.get", nil, &s); err != nil || s.MuteNotifications || s.Language != "system" || s.UpdateCheck != "unset" || s.SkippedVersion != "" || s.LastUpdateCheck != "" || s.PresetUpdates {
+		t.Fatalf("defaults = %+v, %v", s, err)
+	}
+	set := map[string]any{"muteNotifications": true, "language": "ru", "updateCheck": "on", "skippedVersion": "0.4.0", "lastUpdateCheck": "2026-12-05T10:00:00Z", "presetUpdates": true}
+	if err := call(t, c, "settings.set", set, &s); err != nil {
+		t.Fatal(err)
+	}
+	want := store.Settings{MuteNotifications: true, Language: "ru", UpdateCheck: "on", SkippedVersion: "0.4.0", LastUpdateCheck: "2026-12-05T10:00:00Z", PresetUpdates: true}
+	if s != want {
+		t.Fatalf("after set = %+v, want %+v", s, want)
+	}
+	// An omitted field keeps its value.
+	if err := call(t, c, "settings.set", map[string]any{"language": "en"}, &s); err != nil || s.Language != "en" || !s.MuteNotifications || s.UpdateCheck != "on" || s.SkippedVersion != "0.4.0" || !s.PresetUpdates {
+		t.Fatalf("partial set = %+v, %v", s, err)
+	}
+	// A bad value is BAD_REQUEST and changes nothing.
+	for _, bad := range []map[string]any{
+		{"language": "de"}, {"updateCheck": "weekly"}, {"skippedVersion": "v1"}, {"lastUpdateCheck": "now"},
+		{"language": "ru", "updateCheck": "never"},
+	} {
+		wantCode(t, call(t, c, "settings.set", bad, nil), ipc.CodeBadRequest)
+	}
+	if got, _ := repo.Get(); got != s {
+		t.Fatalf("after bad sets = %+v, want %+v", got, s)
+	}
+}
+
+// keepRunning (off by default) sets the service's start type before it is saved: automatic
+// when the VPN keeps running after Quit, manual when the GUI starts and stops the service.
+func TestIPCSettingsKeepRunning(t *testing.T) {
+	repo := &store.SettingsRepo{Store: store.New(t.TempDir())}
+	var calls []bool
+	var fail error
+	r := ipc.NewRouter()
+	ipc.RegisterSettings(r, repo, func(bool) error { return nil }, func(auto bool) error { calls = append(calls, auto); return fail })
+	c := serve(t, r)
+
+	var s store.Settings
+	if err := call(t, c, "settings.get", nil, &s); err != nil || s.KeepRunning {
+		t.Fatalf("default = %+v, %v; want keepRunning off", s, err)
+	}
+	if err := call(t, c, "settings.set", map[string]bool{"keepRunning": true}, &s); err != nil || !s.KeepRunning {
+		t.Fatalf("set = %+v, %v", s, err)
+	}
+	// Unchanged: the start type is not touched again.
+	if err := call(t, c, "settings.set", map[string]bool{"keepRunning": true, "connectOnStart": true}, &s); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || !calls[0] {
+		t.Fatalf("start type calls = %v, want [true]", calls)
+	}
+	fail = errors.New("access denied")
+	wantCode(t, call(t, c, "settings.set", map[string]bool{"keepRunning": false}, nil), ipc.CodeInternal)
+	if got, _ := repo.Get(); !got.KeepRunning {
+		t.Fatal("a failed start type change was saved")
+	}
 }
 
 func TestIPCLogsExport(t *testing.T) {

@@ -1,12 +1,11 @@
 package main
 
 import (
-	"context"
 	"embed"
-	"encoding/json"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"customvpnclient/internal/ipc"
 	"customvpnclient/internal/session"
 )
 
@@ -15,72 +14,88 @@ import (
 //go:embed icons/tray-*.ico
 var trayIcons embed.FS
 
-var trayLabels = map[session.State]string{
-	session.Disconnected: "Disconnected",
-	session.Connecting:   "Connecting…",
-	session.Connected:    "Connected",
-	session.Reconnecting: "Reconnecting…",
-	session.Failed:       "Connection failed",
+// Tray item actions; main.go maps them to VPN calls.
+const (
+	ActConnect         = "connect" // Arg: profile id
+	ActDisconnect      = "disconnect"
+	ActCancelReconnect = "cancelReconnect"
+	ActStartService    = "startService"
+	ActOpen            = "open"
+	ActQuit            = "quit"
+)
+
+// TrayItem is one menu entry: a separator, a submenu (Sub), or an item with an action.
+type TrayItem struct {
+	Label                        string
+	Action, Arg                  string
+	Disabled, Checked, Separator bool
+	Sub                          []TrayItem
 }
 
-// traySignal is what the tray should show next: the service's link is down, a session.state
-// event, or (both empty) ask the service for the current state.
-type traySignal struct {
-	down bool
-	ev   *session.StateEvent
+// TrayModel is everything the tray shows (US1): the icon look (icons/tray-<Look>.ico), the
+// tooltip and the menu.
+type TrayModel struct {
+	Look    string
+	Tooltip string
+	Items   []TrayItem
 }
 
-// setTray queues a signal, replacing one the tray has not taken yet. Only loop() calls it.
-func (v *VPN) setTray(s traySignal) {
-	if v.trayCh == nil { // no tray before ServiceStartup (tests)
-		return
-	}
-	select {
-	case <-v.trayCh:
-	default:
-	}
-	v.trayCh <- s
-}
+var separator = TrayItem{Separator: true}
 
-func (v *VPN) trayEvent(name string, data json.RawMessage) {
-	if name != "session.state" {
-		return
+// trayModel decides the tray from the cached service view. Pure, so every state is tested.
+func trayModel(link Link, st session.Status, profiles []ipc.ProfileInfo, lastProfileID, lang string) TrayModel {
+	tail := []TrayItem{{Label: tr(lang, "tray.open"), Action: ActOpen}, {Label: tr(lang, "tray.quit"), Action: ActQuit}}
+	if link.Starting && !link.Up {
+		s := tr(lang, "tray.starting")
+		return TrayModel{Look: "down", Tooltip: s, Items: append([]TrayItem{{Label: s, Disabled: true}, separator}, tail...)}
 	}
-	var ev session.StateEvent
-	if json.Unmarshal(data, &ev) == nil {
-		v.setTray(traySignal{ev: &ev})
+	if !link.Up {
+		down := tr(lang, "tray.serviceDown")
+		return TrayModel{Look: "down", Tooltip: down, Items: append([]TrayItem{
+			{Label: down, Disabled: true}, {Label: tr(lang, "tray.startService"), Action: ActStartService}, separator,
+		}, tail...)}
 	}
-}
-
-// trayLoop owns the tray icon. It runs apart from loop() because looking up the state or the
-// kill switch is a service call, and loop() must keep draining the pipe's events meanwhile.
-func (v *VPN) trayLoop(ctx context.Context) {
-	for {
-		var s traySignal
-		select {
-		case <-ctx.Done():
-			return
-		case s = <-v.trayCh:
-		}
-		if s.down {
-			v.showTray("down", "service not running")
-			continue
-		}
-		st := s.ev
-		if st == nil {
-			cur, err := v.Status()
-			if err != nil {
-				continue
+	name := func(id string) string {
+		for _, p := range profiles {
+			if p.ID == id {
+				return p.Name
 			}
-			st = &session.StateEvent{State: cur.State, ProfileID: cur.ProfileID}
 		}
-		v.showTray(v.trayLook(st), trayLabels[st.State])
+		return ""
 	}
+	state := tr(lang, "state."+string(st.State))
+	if state == "" {
+		state = tr(lang, "state.Disconnected")
+	}
+	if n := name(st.ProfileID); n != "" && st.State != session.Disconnected && st.State != "" {
+		state += " - " + n
+	}
+	m := TrayModel{Look: trayLook(st, profiles), Tooltip: state, Items: []TrayItem{{Label: state, Disabled: true}}}
+
+	running := st.State == session.Connecting || st.State == session.Connected || st.State == session.Reconnecting
+	current := lastProfileID
+	switch {
+	case running:
+		current = st.ProfileID
+		m.Items = append(m.Items, TrayItem{Label: tr(lang, "tray.disconnect"), Action: ActDisconnect})
+		if st.State == session.Reconnecting {
+			m.Items = append(m.Items, TrayItem{Label: tr(lang, "tray.cancelReconnect"), Action: ActCancelReconnect})
+		}
+	case name(lastProfileID) != "":
+		m.Items = append(m.Items, TrayItem{Label: tr(lang, "tray.connect", name(lastProfileID)), Action: ActConnect, Arg: lastProfileID})
+	}
+	var sub []TrayItem
+	for _, p := range profiles {
+		sub = append(sub, TrayItem{Label: p.Name, Action: ActConnect, Arg: p.ID, Checked: p.ID == current})
+	}
+	m.Items = append(m.Items, separator, TrayItem{Label: tr(lang, "tray.profiles"), Sub: sub, Disabled: len(sub) == 0}, separator)
+	m.Items = append(m.Items, tail...)
+	return m
 }
 
 // trayLook matches the lamp on the Status screen: green connected, yellow on the way, red
 // when the kill switch blocks traffic or the connection failed, and "off" for direct.
-func (v *VPN) trayLook(st *session.StateEvent) string {
+func trayLook(st session.Status, profiles []ipc.ProfileInfo) string {
 	switch st.State {
 	case session.Connected:
 		return "go"
@@ -89,31 +104,52 @@ func (v *VPN) trayLook(st *session.StateEvent) string {
 	case session.Failed:
 		return "blocked"
 	case session.Reconnecting:
-		if ps, err := v.ListProfiles(); err == nil {
-			for _, p := range ps {
-				if p.ID == st.ProfileID && p.KillSwitch {
-					return "blocked"
-				}
-			}
+		if killSwitch(profiles, st.ProfileID) {
+			return "blocked"
 		}
 		return "wait"
 	}
 	return "off"
 }
 
-func (v *VPN) showTray(look, label string) {
-	icon, err := trayIcons.ReadFile("icons/tray-" + look + ".ico")
-	if err != nil || v.tray == nil {
-		return
+func killSwitch(profiles []ipc.ProfileInfo, id string) bool {
+	for _, p := range profiles {
+		if p.ID == id {
+			return p.KillSwitch
+		}
 	}
-	v.tray.SetIcon(icon).SetDarkModeIcon(icon)
-	v.tray.SetTooltip("CustomVPNClient: " + label)
+	return false
 }
 
-// newTray makes the tray icon in its "off" look until the service reports a state.
-func newTray(app *application.App) *application.SystemTray {
-	icon, _ := trayIcons.ReadFile("icons/tray-off.ico")
-	tray := app.SystemTray.New().SetIcon(icon).SetDarkModeIcon(icon)
-	tray.SetTooltip("CustomVPNClient")
-	return tray
+// renderTray shows m: icon, tooltip and a rebuilt menu whose items call do.
+func renderTray(tray *application.SystemTray, menu *application.Menu, m TrayModel, do func(TrayItem)) {
+	if icon, err := trayIcons.ReadFile("icons/tray-" + m.Look + ".ico"); err == nil {
+		tray.SetIcon(icon).SetDarkModeIcon(icon)
+	}
+	tray.SetTooltip("CustomVPNClient: " + m.Tooltip)
+	menu.Clear()
+	addTrayItems(menu, m.Items, false, do)
+	menu.Update()
+}
+
+func addTrayItems(menu *application.Menu, items []TrayItem, checkable bool, do func(TrayItem)) {
+	for _, it := range items {
+		switch {
+		case it.Separator:
+			menu.AddSeparator()
+		case len(it.Sub) > 0:
+			addTrayItems(menu.AddSubmenu(it.Label), it.Sub, true, do)
+		default:
+			var mi *application.MenuItem
+			if checkable {
+				mi = menu.AddCheckbox(it.Label, it.Checked)
+			} else {
+				mi = menu.Add(it.Label)
+			}
+			mi.SetEnabled(!it.Disabled)
+			if it.Action != "" {
+				mi.OnClick(func(*application.Context) { go do(it) }) // VPN calls must not hold the UI thread
+			}
+		}
+	}
 }

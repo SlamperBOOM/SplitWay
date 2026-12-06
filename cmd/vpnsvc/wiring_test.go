@@ -34,7 +34,7 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 	if !slices.Equal(killed, []string{e.singBox, e.openVPN}) {
 		t.Errorf("killed %v; only the client's own engine paths may be killed (FR-003)", killed)
 	}
-	for _, alias := range []string{"cvpn-ovpn", "cvpn-awg", "OpenVPN Data Channel Offload"} {
+	for _, alias := range []string{"CustomVPNClient-OpenVPN", "CustomVPNClient-AmneziaWG", "OpenVPN Data Channel Offload"} {
 		if !slices.Contains(routes.removed, alias) {
 			t.Errorf("exit route on %s not removed", alias)
 		}

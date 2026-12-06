@@ -36,7 +36,7 @@ The user keeps the window closed. The tray icon shows the connection state at a 
 2. **Given** the session state changes, **When** the change is published, **Then** the tray icon and tooltip show the new state (Disconnected, Connecting, Connected, Reconnecting, Failed) within 1 second.
 3. **Given** a connected session, **When** the user picks another profile in the "Profiles" submenu, **Then** the client connects that profile (the old session ends first, FR-022 of 001).
 4. **Given** a connected session, **When** the connection drops, **Then** a notification says the connection was lost and, if the kill switch is on, that traffic is blocked until the VPN is back; a second notification reports the recovery.
-5. **Given** a connected session, **When** the user clicks "Quit", **Then** the client asks whether to disconnect or keep the VPN running without the window, and does what the user chose.
+5. **Given** a connected session, **When** the user clicks "Quit", **Then** the client disconnects and stops the service, unless "Keep VPN running after Quit" is on in Settings, in which case only the GUI closes and the VPN stays up (changed 2026-12-05 at the user's request: a setting instead of a question on every Quit). With the setting off the GUI starts the service when it opens.
 6. **Given** notifications are turned off in Settings, **When** the state changes, **Then** no notification appears but the icon still changes.
 7. **Given** the service is not reachable, **When** the user opens the tray menu, **Then** it says so and offers "Start service" instead of Connect.
 
@@ -77,7 +77,7 @@ The user picks Russian or English (default: Windows display language). Every GUI
 
 ### User Story 4 - Import from a QR code or the clipboard (Priority: P2)
 
-The user imports a profile from a QR code image (a screenshot or a photo saved as a file) or with one click from the clipboard. When the window gains focus and the clipboard holds something that looks like a profile, the client offers to import it.
+The user imports a profile from a QR code image (a screenshot or a photo saved as a file, or a picture on the clipboard, such as a Win+Shift+S snip of a QR shown on screen) or with one click from the clipboard. When the window gains focus and the clipboard holds something that looks like a profile, the client offers to import it.
 
 **Why this priority**: Providers and the Amnezia app hand out configs as QR codes and links; paste already works, so this is a small step.
 
@@ -89,6 +89,7 @@ The user imports a profile from a QR code image (a screenshot or a photo saved a
 2. **Given** an image without a readable QR code, **When** the user imports it, **Then** the client says no QR code was found and stores nothing.
 3. **Given** the clipboard holds a `vpn://` link or a config, **When** the window gains focus, **Then** a dismissible banner offers to import it; the clipboard content is not sent to the service until the user accepts.
 4. **Given** the user dismissed the banner for some clipboard content, **When** the window gains focus again with the same content, **Then** no banner appears.
+5. **Given** the clipboard holds a picture with a QR code of a supported profile (added 2026-12-05 at the user's request), **When** the user presses Ctrl+V on Profiles or chooses "Paste QR image", **Then** the profile is imported as from a file; a picture without a readable QR code gives the same message as a file.
 
 ---
 
@@ -230,12 +231,12 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 ### Functional Requirements
 
 - **FR-001** (US1): The tray icon MUST reflect the five session states and the "service not reachable" state; the tooltip MUST name the state and the profile.
-- **FR-002** (US1): The tray menu MUST offer Connect/Disconnect, Cancel reconnect (only while reconnecting), a Profiles submenu that connects the chosen profile, Open, and Quit; Quit while connected MUST ask whether to disconnect.
+- **FR-002** (US1): The tray menu MUST offer Connect/Disconnect, Cancel reconnect (only while reconnecting), a Profiles submenu that connects the chosen profile, Open, and Quit; Quit MUST stop the service (which disconnects) unless `keepRunning` is on. With `keepRunning` off the service starts on demand and the GUI starts it when it opens, without a UAC prompt; with it on the service starts with Windows.
 - **FR-003** (US1): The client MUST show Windows notifications for: connection lost, connection restored, connect failed, and kill switch blocking while reconnecting; a setting "Show notifications" (default on) turns them off.
 - **FR-004** (US2): The redesign MUST keep every v1 action, MUST meet WCAG 2.2 AA contrast in light and dark mode, and MUST be documented in `DESIGN.md`.
 - **FR-005** (US3): Every user-visible string in the GUI and tray MUST come from a translation table with English and Russian entries; the Russian table MUST be checked for completeness at build time.
 - **FR-006** (US3): Language choice is "system" (default), "en" or "ru", stored in settings; known service error codes MUST be translated in the GUI.
-- **FR-007** (US4): The GUI MUST decode QR codes from PNG and JPEG files up to 10 MB and import the decoded text through the existing `profile.import` method.
+- **FR-007** (US4): The GUI MUST decode QR codes from PNG and JPEG files up to 10 MB, and from a picture on the clipboard (CF_DIBV5/CF_DIB, up to 10 MB), and import the decoded text through the existing `profile.import` method.
 - **FR-008** (US4): The GUI MUST offer clipboard import only for text up to 1 MiB that looks like a supported profile; it MUST NOT send clipboard content anywhere before the user accepts.
 - **FR-009** (US5): Presets MUST be text files in the rule text format under `rules/presets/`, embedded in the service, each with id, name, description, recommended mode, version and source.
 - **FR-010** (US5): Applying a preset MUST tag its rules with the preset id so re-applying replaces only that preset's rules; user rules MUST NOT be changed.
@@ -256,7 +257,7 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 
 ### Key Entities
 
-- **Settings** (extended): `notifications` (bool, default true), `language` ("system" | "en" | "ru"), `updateCheck` ("unset" | "on" | "off"), `skippedVersion` (string), `lastUpdateCheck` (time), `presetUpdates` (bool, default false).
+- **Settings** (extended): `notifications` (bool, default true), `language` ("system" | "en" | "ru"), `updateCheck` ("unset" | "on" | "off"), `skippedVersion` (string), `lastUpdateCheck` (time), `presetUpdates` (bool, default false), `keepRunning` (bool, default false).
 - **Rule** (extended): `source` (preset id, empty for user rules).
 - **Preset**: id, name, description, mode hint (blacklist | whitelist), version (date), source note, rules.
 - **Profile** (extended): `failoverProfileId` (optional), `subscriptionId` (optional), new protocols `vless`, `vmess`, `trojan`, `shadowsocks`.

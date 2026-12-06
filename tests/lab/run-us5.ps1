@@ -26,7 +26,7 @@ $fwRule = 'CVPN-US5-server-down'
 # Processes that own the VPN sockets (feature 002): private openvpn.exe, and vpnsvc.exe for the
 # in-process AmneziaWG exit.
 $engineBins = @("$dest\engines\openvpn\openvpn.exe", "$dest\vpnsvc.exe")
-$ours = @('cvpn-tun', 'cvpn-awg', 'cvpn-ovpn')
+$ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Ip([string]$url, [string[]]$extra = @()) {
@@ -41,7 +41,7 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
 }
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
-    $tun = [bool](Get-NetAdapter -Name cvpn-tun -ErrorAction SilentlyContinue)
+    $tun = [bool](Get-NetAdapter -Name CustomVPNClient-Rules -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun"
 }
 function StopService {
@@ -63,7 +63,7 @@ function DropEngine([string]$protocol) {
     if ($protocol -eq 'openvpn') { Stop-Process -Name openvpn -Force -ErrorAction SilentlyContinue }
     # Disabling the Wintun adapter fails the device's reads, so it stops (the firewall rule on
     # vpnsvc.exe alone would surface as a silent server after 90 s).
-    else { Disable-NetAdapter -Name cvpn-awg -Confirm:$false -ErrorAction SilentlyContinue }
+    else { Disable-NetAdapter -Name CustomVPNClient-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue }
 }
 
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses; events are kept

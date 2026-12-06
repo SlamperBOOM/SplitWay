@@ -3,17 +3,22 @@
   against engines/engines.lock first. Installs the service and GUI into Program Files with every
   engine privately (feature 002): sing-box, the OpenVPN files, the ovpn-dco driver package,
   wintun.dll, the lock file and the licences. `vpnsvc install` registers the service (one source
-  for its recovery settings), adds the driver package and creates the cvpn-ovpn adapter; the
+  for its recovery settings), adds the driver package and creates the CustomVPNClient-OpenVPN adapter; the
   service is started and a Start menu shortcut added. No other program is installed.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
            UpgradeCode="6F0C2B1E-8D3A-4C57-9A41-2E7B5D9C1F38" Scope="perMachine" InstallerVersion="500">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer CustomVPNClient is already installed." />
+    <!-- Same-version upgrades too: a rebuilt package with an unchanged version was installed beside
+         the old one instead of replacing it. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer CustomVPNClient is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Made by tools/mkicon: Start menu shortcut and Add or Remove Programs. -->
     <Icon Id="AppIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <!-- The bundle passes the install page's choice; the MSI alone makes the shortcut. -->
+    <Property Id="DESKTOPSHORTCUT" Value="1" />
+    <StandardDirectory Id="DesktopFolder" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="CustomVPNClient">
@@ -36,6 +41,12 @@
         <File Id="vpnui.exe" Source="$(var.BinDir)\vpnui.exe" KeyPath="yes">
           <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="CustomVPNClient" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
         </File>
+      </Component>
+      <!-- On the public desktop when the install page's checkbox is ticked (DESKTOPSHORTCUT, from
+           the bundle). A component needs a key path; a file shortcut cannot be one. -->
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT = 1">
+        <Shortcut Id="DesktopShortcut" Name="CustomVPNClient" Target="[INSTALLFOLDER]vpnui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        <RegistryValue Root="HKLM" Key="Software\CustomVPNClient\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
       <Component Directory="EnginesDir">
         <File Source="$(var.EnginesDir)\engines.lock" KeyPath="yes" />
@@ -86,11 +97,21 @@
 
     <!-- Undoes InstallService if the install fails after it: a rolled-back setup left a registered
          service without files (002 lab run 8). Rollback runs before the files are removed. -->
+    <!-- A running GUI locked vpnui.exe: setup replaced it only at the next reboot and left a mix of
+         versions. End it before anything is removed or installed (it is a tray app: WM_CLOSE only
+         hides it). Immediate and before InstallInitialize: an action that writes the install script
+         before RemoveExistingProducts fails the upgrade with error 2613 (util:CloseApplication's
+         deferred part did). Runs as the user who started setup, who owns the GUI process. -->
+    <SetProperty Id="WixQuietExecCmdLine" Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM vpnui.exe" Before="CloseGui" Sequence="execute" />
+    <CustomAction Id="CloseGui" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
     <CustomAction Id="RollbackInstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="rollback" Impersonate="no" Return="ignore" />
     <CustomAction Id="InstallService" FileRef="vpnsvc.exe" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
     <!-- Also removes the "start with Windows" logon entry the service may have written. -->
     <CustomAction Id="UninstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- Only when the user ticked "delete my data" on the bundle's uninstall page (REMOVEUSERDATA). -->
+    <CustomAction Id="PurgeData" FileRef="vpnsvc.exe" ExeCommand="purge" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="CloseGui" Before="InstallInitialize" />
       <!-- Fresh installs only: on an upgrade the service predates this package and a rollback
            restores the old version, which still needs it. -->
       <Custom Action="RollbackInstallService" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
@@ -98,6 +119,7 @@
       <!-- Not while a newer version replaces this one: its `vpnsvc install` keeps the service, adapter,
            driver and logon entry; removing them here raced the new adapter creation (002 lab run 2). -->
       <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PurgeData" After="UninstallService" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND REMOVEUSERDATA=&quot;1&quot;" />
     </InstallExecuteSequence>
   </Package>
 </Wix>

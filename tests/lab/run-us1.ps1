@@ -33,8 +33,8 @@ function Trace([string]$extra) {
 function DefaultRoutes { (Get-NetRoute -DestinationPrefix '0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DestinationPrefix) via $($_.InterfaceAlias) m$($_.RouteMetric)" }) -join ' | ' }
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
-    $tun = [bool](Get-NetAdapter -Name cvpn-tun -ErrorAction SilentlyContinue)
-    $awg = [bool](Get-NetAdapter -Name cvpn-awg -ErrorAction SilentlyContinue)
+    $tun = [bool](Get-NetAdapter -Name CustomVPNClient-Rules -ErrorAction SilentlyContinue)
+    $awg = [bool](Get-NetAdapter -Name CustomVPNClient-AmneziaWG -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun, awg adapter $awg, default routes: $(DefaultRoutes)"
 }
 function StopService {
@@ -86,7 +86,7 @@ function EngineLogs([string]$protocol) {
         if (Test-Path $f) { Log "openvpn.log tail:`n$((Get-Content $f -Tail 25) -join "`n")" } else { Log 'no openvpn.log' }
     } else {
         $f = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
-        $out = if (Test-Path $f) { Get-Content $f -Tail 400 | Where-Object { "$_" -match 'amneziawg|cvpn-awg' } | Select-Object -Last 25 } else { @('no vpnsvc.log') }
+        $out = if (Test-Path $f) { Get-Content $f -Tail 400 | Where-Object { "$_" -match 'amneziawg|CustomVPNClient-AmneziaWG' } | Select-Object -Last 25 } else { @('no vpnsvc.log') }
         Log "amneziawg log tail:`n$($out -join "`n")"
     }
 }

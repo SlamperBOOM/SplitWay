@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { RuleFileTools } from "./Rules";
+import { PresetTools, RuleFileTools, presetName } from "./Rules";
 import { ModePlan } from "./ModePlan";
-import { api, message, on, type Applied, type Mode, type Policy as PolicyT, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { api, message, on, type Applied, type Mode, type Policy as PolicyT, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { errorText, t, type Key } from "../i18n";
 
 interface Props {
   profiles: Profile[];
@@ -10,31 +11,19 @@ interface Props {
   onOpenStatus: () => void;
 }
 
-const kinds: { kind: RuleKind; label: string; placeholder: string }[] = [
-  { kind: "domain", label: "Domain", placeholder: "example.com" },
-  { kind: "domainWildcard", label: "Subdomains", placeholder: "*.example.com" },
-  { kind: "ip", label: "IP address", placeholder: "203.0.113.7" },
-  { kind: "cidr", label: "IP range", placeholder: "203.0.113.0/24" },
-  {
-    kind: "app",
-    label: "Application",
-    placeholder: "C:\\Program Files\\App\\app.exe",
-  },
+const kinds: { kind: RuleKind; placeholder: string }[] = [
+  { kind: "domain", placeholder: "example.com" },
+  { kind: "domainWildcard", placeholder: "*.example.com" },
+  { kind: "ip", placeholder: "203.0.113.7" },
+  { kind: "cidr", placeholder: "203.0.113.0/24" },
+  { kind: "app", placeholder: "C:\\Program Files\\App\\app.exe" },
 ];
-const kindLabel = (k: RuleKind) => kinds.find((x) => x.kind === k)?.label ?? k;
+const kindLabel = (k: RuleKind) => t(`kind.${k}`);
 
-const modes: { mode: Mode; label: string; hint: string }[] = [
-  { mode: "off", label: "Off", hint: "Everything goes through the VPN." },
-  {
-    mode: "blacklist",
-    label: "Blacklist",
-    hint: "Listed targets go direct; everything else uses the VPN.",
-  },
-  {
-    mode: "whitelist",
-    label: "Whitelist",
-    hint: "Only listed targets use the VPN; everything else goes direct.",
-  },
+const modes: { mode: Mode; label: Key; hint: Key }[] = [
+  { mode: "off", label: "lever.off", hint: "lever.offHint" },
+  { mode: "blacklist", label: "mode.blacklist", hint: "lever.blacklistHint" },
+  { mode: "whitelist", label: "mode.whitelist", hint: "lever.whitelistHint" },
 ];
 
 type Which = "blacklist" | "whitelist";
@@ -58,6 +47,8 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [warning, setWarning] = useState<string>();
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [openPresets, setOpenPresets] = useState<string[]>([]); // preset groups shown expanded
   const levers = useRef<(HTMLButtonElement | null)[]>([]);
   // The table header sticks right under the toolbar, whose height changes with banners and hints.
   const barRef = useRef<HTMLDivElement>(null);
@@ -121,9 +112,13 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
   }, [list]);
 
   useEffect(() => {
+    void api.listPresets().then(setPresets, (e) => setError(message(e)));
+  }, []);
+
+  useEffect(() => {
     const offs = [
-      on<Applied>("policy.applied", (a) => setNote(`Applied to the connection in ${a.durationMs} ms (${a.ruleCount} rules).`)),
-      on<{ code: string; message: string }>("warning", (w) => setWarning(w.message)),
+      on<Applied>("policy.applied", (a) => setNote(t("policy.applied", { ms: a.durationMs, rules: t("count.rules", { n: a.ruleCount }) }))),
+      on<{ code: string; message: string }>("warning", (w) => setWarning(errorText(w.code, w.message))),
     ];
     return () => offs.forEach((off) => off());
   }, []);
@@ -133,8 +128,17 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     const rules = list?.rules ?? [];
     return q
       ? rules.filter((r) => r.value.toLowerCase().includes(q) || r.comment?.toLowerCase().includes(q) || kindLabel(r.kind).toLowerCase().includes(q))
-      : rules;
-  }, [list, query]);
+      : rules.filter((r) => !r.source || openPresets.includes(r.source)); // a preset's rules stay folded until asked for
+  }, [list, query, openPresets]);
+  // The presets in the list and how many rules each added, in list order.
+  const groups = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const r of list?.rules ?? []) if (r.source) n.set(r.source, (n.get(r.source) ?? 0) + 1);
+    return [...n].map(([id, count]) => {
+      const p = presets.find((x) => x.id === id);
+      return { id, count, name: p ? presetName(p) : id };
+    });
+  }, [list, presets]);
   // A list of thousands renders its first rows; the rest on request (search narrows it anyway).
   const [showAll, setShowAll] = useState(false);
   useEffect(() => setShowAll(false), [list?.id, query]);
@@ -145,7 +149,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     setError(undefined);
     try {
       await api.setProfilePolicy(selected.id, id);
-      setNote(connected ? "Reconnecting with the profile's new policy…" : undefined);
+      setNote(connected ? t("policy.reconnectNewPolicy") : undefined);
       onProfilesChanged();
     } catch (e) {
       setError(message(e));
@@ -174,7 +178,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
   const savePolicy = useCallback(
     async (p: PolicyT) => {
       setError(undefined);
-      setNote(connected ? "Reconnecting to apply the change…" : undefined);
+      setNote(connected ? t("policy.reconnectApply") : undefined);
       try {
         setPolicy(await api.savePolicy(p));
         setWarning(undefined);
@@ -220,10 +224,10 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     <div className="screen rules-screen">
       <div className="screen-head">
         <div className="screen-title">
-          <h1>Rules</h1>
+          <h1>{t("tab.rules")}</h1>
           {policy && (
             <div className="policy-line">
-              <label htmlFor="policy-select">Policy</label>
+              <label htmlFor="policy-select">{t("policy.policy")}</label>
               <select
                 id="policy-select"
                 value={policy.id}
@@ -238,18 +242,18 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     {p.name}
                   </option>
                 ))}
-                <option value="new">New policy with empty lists…</option>
-                <option value="copy">New policy sharing these lists…</option>
+                <option value="new">{t("policy.newEmptyOption")}</option>
+                <option value="copy">{t("policy.newSharedOption")}</option>
               </select>
               <span className="muted" title={usedBy.join(", ")}>
-                Used by {usedBy.join(", ")}
+                {t("policy.usedBy", { names: usedBy.join(", ") })}
               </span>
             </div>
           )}
         </div>
         {profiles.length > 1 && (
           <div className="head-field">
-            <label htmlFor="rules-profile">Profile</label>
+            <label htmlFor="rules-profile">{t("common.profile")}</label>
             <select id="rules-profile" value={selected.id} onChange={(e) => setProfileId(e.target.value)}>
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -272,13 +276,13 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
             if (e.key === "Escape") closeCreate();
           }}
         >
-          <label htmlFor="new-policy">{creating === "copy" ? "New policy sharing these lists" : "New policy with empty lists"}</label>
-          <input id="new-policy" value={newName} maxLength={64} placeholder="Name" onChange={(e) => setNewName(e.target.value)} autoFocus />
+          <label htmlFor="new-policy">{creating === "copy" ? t("policy.newShared") : t("policy.newEmpty")}</label>
+          <input id="new-policy" value={newName} maxLength={64} placeholder={t("policy.name")} onChange={(e) => setNewName(e.target.value)} autoFocus />
           <button type="submit" disabled={!newName.trim()}>
-            Create
+            {t("policy.create")}
           </button>
           <button type="button" className="link" onClick={closeCreate}>
-            Cancel
+            {t("common.cancel")}
           </button>
         </form>
       )}
@@ -286,7 +290,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
         <div className="banner warn" role="status">
           <span>{warning}</span>
           <button className="link" onClick={() => setWarning(undefined)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -294,7 +298,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
         <div className="banner error" role="alert">
           <span>{error}</span>
           <button className="link" onClick={() => setError(undefined)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -315,14 +319,14 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     })
                   }
                 />
-                Keep the local network (printers, NAS, router) reachable
+                {t("policy.localNetwork")}
               </label>
               {/* One fixed slot for the apply notes, so the plan and levers never move under the cursor. */}
               <p className={note ? "plan-note now" : "plan-note"} role="status">
-                {note ?? "Mode and local-network changes reconnect an active connection; rule edits apply live."}
+                {note ?? t("policy.planNote")}
               </p>
             </div>
-            <div className="levers" role="radiogroup" aria-label="Mode">
+            <div className="levers" role="radiogroup" aria-label={t("policy.mode")}>
               {modes.map((m, i) => {
                 const on = policy.mode === m.mode;
                 return (
@@ -346,8 +350,8 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     <span className="lever-n" aria-hidden="true">
                       {i + 1}
                     </span>
-                    <span className="lever-label">{m.label}</span>
-                    <span className="lever-hint">{m.hint}</span>
+                    <span className="lever-label">{t(m.label)}</span>
+                    <span className="lever-hint">{t(m.hint)}</span>
                   </button>
                 );
               })}
@@ -357,7 +361,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
           <div
             className="list-tabs"
             role="tablist"
-            aria-label="Rule lists"
+            aria-label={t("policy.ruleLists")}
             onKeyDown={(e) => {
               // Two tabs: any arrow key moves to the other one (WAI-ARIA tabs, automatic activation).
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
@@ -378,8 +382,8 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                 className="list-tab"
                 onClick={() => setWhich(w)}
               >
-                {w === "blacklist" ? "Blacklist rules" : "Whitelist rules"}
-                {policy.mode === w && <span className="in-use">in use</span>}
+                {w === "blacklist" ? t("policy.blacklistRules") : t("policy.whitelistRules")}
+                {policy.mode === w && <span className="in-use">{t("policy.inUse")}</span>}
               </button>
             ))}
           </div>
@@ -391,21 +395,22 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                   <div className="rule-search">
                     <input
                       type="search"
-                      aria-label="Search rules"
-                      placeholder={`Search ${list.rules.length} ${list.rules.length === 1 ? "rule" : "rules"}`}
+                      aria-label={t("policy.search")}
+                      placeholder={t("policy.searchN", { n: list.rules.length })}
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                     />
                     <span className="count" aria-live="polite">
-                      {query.trim() ? `${shown.length} of ${list.rules.length}` : `${list.rules.length} ${list.rules.length === 1 ? "rule" : "rules"}`}
+                      {query.trim() ? t("policy.matchCount", { shown: shown.length, total: list.rules.length }) : t("count.rules", { n: list.rules.length })}
                     </span>
                     {sharedWith.length > 0 && (
-                      <span className="shared" title={`Edits apply to the policy ${sharedWith.map((p) => `“${p.name}”`).join(", ")} too.`}>
-                        Shared with {sharedWith.map((p) => `“${p.name}”`).join(", ")}
+                      <span className="shared" title={t("policy.sharedTitle", { names: sharedWith.map((p) => `“${p.name}”`).join(", ") })}>
+                        {t("policy.sharedWith", { names: sharedWith.map((p) => `“${p.name}”`).join(", ") })}
                       </span>
                     )}
                   </div>
                   <RuleFileTools list={list} onImported={loadList} onError={setError} />
+                  <PresetTools list={list} which={which} presets={presets} onApplied={setList} onError={setError} />
                 </div>
                 <form
                   className="add-rule"
@@ -426,15 +431,15 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                     });
                   }}
                 >
-                  <select aria-label="Rule type" value={kind} onChange={(e) => setKind(e.target.value as RuleKind)}>
+                  <select aria-label={t("policy.ruleType")} value={kind} onChange={(e) => setKind(e.target.value as RuleKind)}>
                     {kinds.map((k) => (
                       <option key={k.kind} value={k.kind}>
-                        {k.label}
+                        {kindLabel(k.kind)}
                       </option>
                     ))}
                   </select>
                   <input
-                    aria-label="Target"
+                    aria-label={t("policy.target")}
                     aria-describedby={kind === "app" || kind === "domain" || kind === "domainWildcard" ? "kind-hint" : undefined}
                     className="grow"
                     placeholder={meta.placeholder}
@@ -452,51 +457,75 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                           .catch((e) => setError(message(e)))
                       }
                     >
-                      Browse…
+                      {t("policy.browse")}
                     </button>
                   )}
                   <input
-                    aria-label="Comment"
+                    aria-label={t("policy.comment")}
                     className="comment"
-                    placeholder="Comment (optional)"
+                    placeholder={t("policy.commentPlaceholder")}
                     maxLength={200}
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
                   />
                   <button type="submit" disabled={!value.trim()}>
-                    Add
+                    {t("policy.add")}
                   </button>
                 </form>
                 {/* Shown while the add row has focus; the target field reads it as its description. */}
                 {kind === "app" ? (
                   <p className="rule-hint" id="kind-hint">
-                    An application rule also covers every program in the same folder and its subfolders, but not programs it starts from elsewhere, such as
-                    system tools. A program directly in a top-level folder or under Windows is matched alone.
+                    {t("policy.appHint")}
                   </p>
                 ) : kind === "domain" || kind === "domainWildcard" ? (
                   <p className="rule-hint" id="kind-hint">
-                    Domain rules work by the addresses the name resolves to; other sites on the same address follow the same rule.
+                    {t("policy.domainHint")}
                   </p>
                 ) : null}
               </div>
 
               {list.rules.length === 0 && which === "whitelist" && policy.mode === "whitelist" ? (
                 <div className="banner warn" role="status">
-                  <span>The whitelist is empty: no traffic uses the VPN until you add rules.</span>
+                  <span>{t("policy.whitelistEmpty")}</span>
                 </div>
               ) : list.rules.length === 0 ? (
-                <p className="rule-empty">No rules in this list yet. Add one above or import a text file.</p>
-              ) : shown.length === 0 ? (
-                <p className="rule-empty">No rules match “{query.trim()}”.</p>
+                <p className="rule-empty">{t("policy.noRules")}</p>
+              ) : null}
+              {list.rules.length > 0 && groups.length > 0 && !query.trim() && (
+                <ul className="preset-groups">
+                  {groups.map((g) => {
+                    const open = openPresets.includes(g.id);
+                    return (
+                      <li key={g.id}>
+                        <span className="preset-badge">{t("presets.badge")}</span>
+                        <span className="grow">{t("presets.inList", { rules: t("count.rules", { n: g.count }), name: g.name })}</span>
+                        <button className="link" aria-expanded={open} onClick={() => setOpenPresets(open ? openPresets.filter((x) => x !== g.id) : [...openPresets, g.id])}>
+                          {open ? t("presets.hide") : t("presets.show")}
+                        </button>
+                        <button
+                          className="link quiet"
+                          onClick={() =>
+                            void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => ok && setNote(t("presets.removed", { name: g.name })))
+                          }
+                        >
+                          {t("presets.remove")}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {list.rules.length === 0 ? null : shown.length === 0 ? (
+                query.trim() && <p className="rule-empty">{t("policy.noMatch", { q: query.trim() })}</p>
               ) : (
                 <table className="rule-table">
                   <thead>
                     <tr>
-                      <th scope="col">Type</th>
-                      <th scope="col">Target</th>
-                      <th scope="col">Comment</th>
+                      <th scope="col">{t("policy.type")}</th>
+                      <th scope="col">{t("policy.target")}</th>
+                      <th scope="col">{t("policy.comment")}</th>
                       <th scope="col">
-                        <span className="sr-only">Actions</span>
+                        <span className="sr-only">{t("policy.actions")}</span>
                       </th>
                     </tr>
                   </thead>
@@ -507,23 +536,25 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                         <td className="r-value">
                           {r.value}
                           {missing.includes(r.value) && (
-                            <span className="r-missing" title="This program no longer exists at this path.">
+                            <span className="r-missing" title={t("policy.missingTitle")}>
                               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                                 <path d="M8 1.5 15 14H1z" />
                                 <path d="M8 6v4M8 11.5v1" />
                               </svg>
-                              File not found
+                              {t("policy.fileNotFound")}
                             </span>
                           )}
                         </td>
-                        <td className="r-comment">{r.comment}</td>
+                        <td className="r-comment">
+                          {r.source && <span className="preset-badge">{t("presets.badge")}</span>} {r.comment}
+                        </td>
                         <td className="r-act">
                           <button
                             className="link quiet"
-                            aria-label={`Remove ${r.value}`}
+                            aria-label={t("policy.removeName", { value: r.value })}
                             onClick={() => void saveRules(list.rules.filter((x) => ruleKey(x) !== ruleKey(r)))}
                           >
-                            Remove
+                            {t("policy.remove")}
                           </button>
                         </td>
                       </tr>
@@ -533,7 +564,7 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
               )}
               {rows.length < shown.length && (
                 <p className="rule-more">
-                  Showing the first {ROW_CAP} of {shown.length} rules.{" "}
+                  {t("policy.showingFirst", { cap: ROW_CAP, n: shown.length })}{" "}
                   <button
                     type="button"
                     className="link"
@@ -543,16 +574,16 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
                       requestAnimationFrame(() => document.querySelector<HTMLElement>(`.rule-table tbody tr:nth-child(${ROW_CAP + 1}) button`)?.focus());
                     }}
                   >
-                    Show all
+                    {t("policy.showAll")}
                   </button>
                 </p>
               )}
             </div>
           )}
           <p className="screen-foot">
-            To see where a site, IP address or app goes with these rules, check it on Status.{" "}
+            {t("policy.checkOnStatus")}{" "}
             <button className="link" onClick={onOpenStatus}>
-              Open Status
+              {t("policy.openStatus")}
             </button>
           </p>
         </>

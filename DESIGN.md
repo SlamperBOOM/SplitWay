@@ -153,7 +153,7 @@ components:
 
 **Creative North Star: "The Track Plan"**
 
-The window is a railway drafting sheet. This PC sits at the left as an ink block; a set of points (a yellow switch disc) splits its line into a VPN track and a Direct track; every target the user checks lands as a station on the track it actually takes, captioned with the rule that put it there. State is read the way a signalman reads a panel: lamps in fixed cells, track weight and colour, never a power button, shield or "Protected" gradient.
+The window is a railway drafting sheet. This PC sits at the left as an ink block; a set of points (a yellow switch disc) splits its line into a VPN track and a Direct track; a target the user checks is answered in one sentence under the plan: the track it takes and the rule that put it there (checked targets were once drawn on the tracks as stations; the user found that noise and they were removed). State is read the way a signalman reads a panel: lamps in fixed cells, track weight and colour, never a power button, shield or "Protected" gradient.
 
 The mode is Operate: a dense, quiet 960x640 desktop tool in the Windows 11 idiom. One grotesque (Segoe UI Variable) with tabular figures, no web fonts. The sheet is flat; depth comes from the ink top bar over a pale ground and from white sheets ruled off with hairlines. Colour is signal, not decoration: green means the VPN carries traffic, yellow means the points or a waiting state, red means blocked or failed. Dark theme follows Windows through `prefers-color-scheme`: the ground turns to ink and the tracks to light lines; the focus ring turns switch-yellow.
 
@@ -171,7 +171,7 @@ Scope of this record: the window shell, the Status screen, the app and tray icon
 A near-neutral drafting palette (warm grey ground, near-black ink) with three railway signal colours used only to report state. Dark-theme values live in the sidecar and in `frontend/src/styles.css`.
 
 ### Primary
-- **Plan Ink** (plan-ink): tracks at rest, rules, the This PC block, primary button fill, station ticks, the light-theme focus ring. The voice of the sheet.
+- **Plan Ink** (plan-ink): tracks at rest, rules, the This PC block, primary button fill, the light-theme focus ring. The voice of the sheet.
 
 ### Secondary
 - **Signal Green** (signal-green): the VPN track and its lamp when connected, the state-bar lamp when connected, the service dot when running, kill-switch "On" lamp. **Signal Green Text** (signal-green-text) is the text-safe variant.
@@ -183,7 +183,7 @@ A near-neutral drafting palette (warm grey ground, near-black ink) with three ra
 ### Neutral
 - **Drafting Ground** (drafting-ground): window background behind sheets.
 - **Sheet White** (sheet-white): state bar, setup-screen head bands, setup sheets (mode sheet, rule sheet, profile list, import sheet, settings groups), inputs, secondary buttons, the done banner.
-- **Pencil Ink** (pencil-ink): secondary text, track notes, station rule captions, summary labels, placeholders.
+- **Pencil Ink** (pencil-ink): secondary text, track notes, summary labels, placeholders.
 - **Sheet Rule** (sheet-rule): 1px dividers between sheet regions and list rows.
 - **Idle Grey** (idle-grey): the dashed idle track, hollow lamp rings, input borders, scrollbars.
 - **Bar Ink / Bar Text / Bar Muted**: the top bar and its tab labels. Bar Ink is also the box of the thrown lever's digit and the track of a switch that is on, because it stays dark in both themes and the yellow mark reads on it.
@@ -207,8 +207,8 @@ A near-neutral drafting palette (warm grey ground, near-black ink) with three ra
 - **Headline** (700, 22px, 1.2, -0.01em): the session state in the state bar ("Connected"), and the empty-state heading.
 - **Title** (700, 16px): track titles ("VPN", "Direct") at the track ends. The brand in the top bar is 700 at 15px.
 - **Body** (400, 14px, 1.45): all UI copy, banners, check result (max 90ch), controls.
-- **Station** (600, 13px): station names and the This PC label in the plan; track notes use 13px at 400.
-- **Label** (400, 12px): summary-row labels, station rule captions, service status, tags.
+- **Station** (600, 13px): the This PC label in the plan; track notes use 13px at 400.
+- **Label** (400, 12px): summary-row labels, service status, tags.
 
 On the setup screens the screen title in the head band uses the Headline style. Lever labels and profile names step up to 700 / 15px; sheet headings (Import a profile, Startup, Diagnostics) are 16px; the empty-state heading is 18px. Second-line text (protocol · server, the rule list, row hints, the rule count) is 13px in pencil ink; lever hints, the add-row kind hint and the plan's apply note are 12.5px.
 
@@ -229,7 +229,7 @@ Below 760px the setup screens fold: the mode sheet puts the levers under the pla
 
 **The Fixed Slot Rule.** A note that answers a control inside a plan sheet gets a reserved slot that is always there: the Status check result (40px minimum), the apply-note line under the mode plan. The plan and its controls never move when the note arrives. (Screen-level banners and notes above the sheets still come and go.)
 
-Inside the plan, positions are geometric constants: the points at x=156, VPN track at y=82, Direct at y=210, a minimum 118px between stations, and the track ends (lamp, title, note) taking 27% of the width clamped to 170..250px. Stations on the VPN track hang their labels above it; Direct-track labels sit below.
+Inside the plan, positions are geometric constants: the points at x=156, VPN track at y=82, Direct at y=210, and the track ends (lamp, title, note) taking 27% of the width clamped to 170..250px.
 
 ## Elevation & Depth
 
@@ -242,7 +242,7 @@ Flat. There are no drop shadows anywhere. Depth is tonal: the ink top bar sits o
 
 Square-ish controls: buttons, inputs, selects, banners and tags all use a 4px radius. Lamps are circles (16px in the state bar, 10px inline, r=9 at track ends) with a 2px ring. Top-bar tabs are square with no radius. Tracks are open SVG paths: a cubic curve from the points to each track, then a straight run to the lamp. Two small exceptions to the 4px corner: the switch is a pill (34x20, 10px radius, 1.5px frame) and the lever digit box and the "File not found" chip use 3px. Levers themselves are square cells ruled off by sheet rules inside their sheet.
 
-Line vocabulary: the plan's tracks and the summary rules are either a hairline (1.5px) or a heavy track (6px); the This PC lead-in is heavy. Supporting strokes sit outside that pair by function: control and divider borders are 1px, station ticks 2.5px (4px when selected), the waiting track 3px dashed, tab underlines 3px.
+Line vocabulary: the plan's tracks and the summary rules are either a hairline (1.5px) or a heavy track (6px); the This PC lead-in is heavy. Supporting strokes sit outside that pair by function: control and divider borders are 1px, the waiting track 3px dashed, tab underlines 3px.
 
 ### Named Rules
 **The Two Weights Rule.** A track is either hairline or heavy, nothing in between, and the heavy one is the route that carries everything else. The waiting dashed track is the only exception, because it is a moving signal, not a route.
@@ -290,7 +290,7 @@ A band between the check result and the summary row (`TrafficChart.tsx`): a 190p
 A definition list in five equal columns between two ink hairlines: 12px pencil-ink labels over 600-weight values, ellipsised. A small lamp marks the kill switch. Empty values show an em dash.
 
 ### Track Plan (signature)
-The SVG plan described in Layout. Track looks: **go** (green, heavy, green lamp), **wait** (ink 3px dashed 10/6, marching at 0.8s linear, yellow lamp), **blocked** (red line, red lamp, red note), **idle** (grey dashed 8/6, hollow lamp), **ink** (plain ink at rest). Stations are keyboard-reachable buttons (Enter/Space) with a tick across the track, a 600-weight name and a 12px rule caption, both clipped by measuring in the plan's own font with a tooltip for the full text; the selected station thickens its tick and underlines its name. When a track has more checks than fit, a "+N" link before the first station pages back through earlier ones and wraps to the newest. New stations fade in over 0.45s on the shared ease `cubic-bezier(0.16, 1, 0.3, 1)`. A screen-reader paragraph states both tracks and where the points are set. With no checks, the plan shows a one-line hint in pencil ink.
+The SVG plan described in Layout. Track looks: **go** (green, heavy, green lamp), **wait** (ink 3px dashed 10/6, marching at 0.8s linear, yellow lamp), **blocked** (red line, red lamp, red note), **idle** (grey dashed 8/6, hollow lamp), **ink** (plain ink at rest). Track notes are clipped by measuring in the plan's own font, with a tooltip for the full text. A screen-reader paragraph states both tracks and where the points are set. Checked targets are not drawn on the plan; the check form below it answers in a sentence (accepting a bare domain, an address, an app or any pasted link).
 
 ### App and Tray Icon
 The plan in miniature on a plan-ink tile (13/64 corner radius, 1px pencil-ink rim so it holds on a dark taskbar): a light stem from the left, the yellow points with an ink ring, the heavy track up and away, and the thin track below starting after a gap. Two drawings: 64-grid for 32px and up, a 16-grid redraw with straight runs on whole pixels for 24px and down. The tray icon uses the 16-grid drawing and follows the Status lamp: **go** (green heavy track), **wait** (yellow, connecting or reconnecting), **blocked** (red, kill switch holding traffic or connection failed), **off** (points set for Direct: the lower track heavy in bar text, the upper thin grey), **down** (service not reachable: every line thin idle grey, the points unlit). Its tooltip names the state, so colour is never the only signal. Sources and the generator are in `tools/mkicon` (`go run ./tools/mkicon`).
@@ -341,7 +341,7 @@ The native confirm() and prompt() are gone; confirmation and naming happen in pl
 Quiet text, no illustration. No profiles: an 18px "No profiles yet" heading with one line saying what to import, above the import sheet; on Rules the same heading says rules belong to a profile's policy and offers Open Profiles as a primary button. An empty rule list is a pencil-ink line in the sheet ("No rules in this list yet. Add one above or import a text file."), and a search with no match says so with the query. An empty whitelist in whitelist mode is a warn banner, because it changes where traffic goes.
 
 ### Motion
-State transitions only: switch 0.2s, tab underline 0.2s, track colour and weight 0.3s, station fade 0.45s, the marching dashes on a waiting track. `prefers-reduced-motion: reduce` turns all animation and transitions off.
+State transitions only: switch 0.2s, tab underline 0.2s, track colour and weight 0.3s, the marching dashes on a waiting track. `prefers-reduced-motion: reduce` turns all animation and transitions off.
 
 ## Do's and Don'ts
 

@@ -91,10 +91,18 @@ func (p *RulesExplainParams) Validate() error {
 // ExplainFunc is policy.Explainer.Explain in production.
 type ExplainFunc func(ctx context.Context, profileID string, t rules.Target) (policy.Explanation, error)
 
-// RegisterExplain adds rules.explain (FR-013). The target is normalized like a rule of its kind.
+// RegisterExplain adds rules.explain (FR-013). The target is normalized like a rule of its kind;
+// a domain may be a whole link, which is checked by its host (an address host as kind ip).
 func RegisterExplain(r *Router, explain ExplainFunc) {
 	Register(r, "rules.explain", func(ctx context.Context, p RulesExplainParams) (policy.Explanation, error) {
-		n, err := rules.Normalize(rules.Rule{Kind: rules.Kind(p.Target.Kind), Value: p.Target.Value})
+		kind, value := rules.Kind(p.Target.Kind), p.Target.Value
+		if kind == rules.Domain {
+			value = rules.HostOf(value)
+			if _, err := netip.ParseAddr(value); err == nil {
+				kind = rules.IP
+			}
+		}
+		n, err := rules.Normalize(rules.Rule{Kind: kind, Value: value})
 		if err != nil {
 			return policy.Explanation{}, Errorf(CodeRuleInvalid, "%s: %v", p.Target.Kind, err)
 		}
@@ -114,6 +122,7 @@ func RegisterExplain(r *Router, explain ExplainFunc) {
 		case err != nil:
 			return e, policyErr(err)
 		}
+		e.Target = n.Value
 		return e, nil
 	})
 }

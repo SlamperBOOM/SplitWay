@@ -1,6 +1,7 @@
 // Typed wrapper over the Go bridge (cmd/vpnui/service.go). Every call is a typed request the
 // privileged service validates; the GUI never touches secrets beyond sending import content.
 import { Call, Events } from "@wailsio/runtime";
+import { errorText, t } from "./i18n";
 
 export type Protocol = "amneziawg" | "openvpn";
 export type State = "Disconnected" | "Connecting" | "Connected" | "Reconnecting" | "Failed";
@@ -47,6 +48,26 @@ export interface Rule {
   kind: RuleKind;
   value: string;
   comment?: string;
+  source?: string; // id of the preset that added it; absent for the user's own rules
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  nameRu?: string;
+  description: string;
+  descriptionRu?: string;
+  mode: "blacklist" | "whitelist";
+  version: string; // YYYY-MM-DD
+  source: string;
+  ruleCount: number;
+}
+
+export interface PresetApplied {
+  list: RuleList;
+  added: number;
+  skipped: number;
+  removed: number;
 }
 
 export interface RuleList {
@@ -68,6 +89,7 @@ export interface ImportResult {
 }
 
 export interface Explanation {
+  target?: string; // what the service checked, e.g. the host of a pasted link
   action: "tunnel" | "bypass";
   matchedRule?: Rule;
   resolvedIPs?: string[];
@@ -77,11 +99,19 @@ export interface Explanation {
 export interface Settings {
   startWithWindows: boolean;
   connectOnStart: boolean;
+  muteNotifications: boolean;
+  language: "system" | "en" | "ru";
+  updateCheck: "unset" | "on" | "off";
+  skippedVersion: string; // "" or X.Y.Z
+  lastUpdateCheck: string; // "" or RFC 3339
+  presetUpdates: boolean;
+  keepRunning: boolean; // Quit leaves the service and the VPN running
 }
 
 export interface Link {
   up: boolean;
   reason?: string;
+  starting?: boolean; // the GUI asked Windows to start the service less than 30 s ago
 }
 
 const call = <T>(method: string, ...args: unknown[]): Promise<T> => Call.ByName(`main.VPN.${method}`, ...args) as Promise<T>;
@@ -90,6 +120,11 @@ export const api = {
   link: () => call<Link>("Link"),
   listProfiles: async () => (await call<Profile[] | null>("ListProfiles")) ?? [],
   importProfile: (content: string, sourceName: string) => call<Profile>("ImportProfile", content, sourceName),
+  importQR: () => call<Profile>("ImportQR"), // id "" = the user cancelled the file dialog
+  pasteQR: () => call<Profile>("PasteQR"),
+  clipboardOffer: () => call<boolean>("ClipboardOffer"),
+  dismissClipboard: () => call<void>("DismissClipboard"),
+  importClipboard: () => call<Profile>("ImportClipboard"),
   updateProfile: (id: string, name: string, killSwitch: boolean) => call<Profile>("UpdateProfile", id, name, killSwitch),
   deleteProfile: (id: string) => call<void>("DeleteProfile", id),
   connect: (id: string) => call<void>("Connect", id),
@@ -110,6 +145,8 @@ export const api = {
   setProfilePolicy: (profileId: string, policyId: string) => call<Profile>("SetProfilePolicy", profileId, policyId),
   importRules: (listId: string, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", listId, content, mode),
   exportRules: (listId: string) => call<string>("ExportRules", listId),
+  listPresets: async () => (await call<Preset[] | null>("ListPresets")) ?? [],
+  applyPreset: (listId: string, presetId: string) => call<PresetApplied>("ApplyPreset", listId, presetId),
   explain: (profileId: string, kind: "domain" | "ip" | "app", value: string) => call<Explanation>("Explain", profileId, kind, value),
   openTextFile: () => call<string>("OpenTextFile"),
   saveTextFile: (content: string, filename: string) => call<boolean>("SaveTextFile", content, filename),
@@ -124,14 +161,15 @@ export function on<T>(name: "session.state" | "session.traffic" | "service.link"
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 
-/** Strips the "CODE: " prefix the bridge errors carry, for display. */
+/** The display text of a bridge error "CODE: message": translated by its code where known. */
 export function message(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
-  return text.replace(/^[A-Z_]+: /, "");
+  const m = /^([A-Z_]+): ([\s\S]*)$/.exec(text);
+  return m ? errorText(m[1], m[2]) : text;
 }
 
 export function formatBytes(n: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  const units = t("unit.bytes").split(" ");
   let i = 0;
   while (n >= 1024 && i < units.length - 1) {
     n /= 1024;

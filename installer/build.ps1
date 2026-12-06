@@ -2,7 +2,8 @@
 # (service, GUI, and every engine privately: sing-box, OpenVPN files, ovpn-dco, wintun.dll).
 # Every engine file is verified against engines\engines.lock first; a mismatch stops the build.
 # Needs: Go, Node (frontend), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
-# (`wix extension add -g WixToolset.Bal.wixext/5.0.2`), and the engines fetched with
+# and Util extensions (`wix extension add -g WixToolset.Bal.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`),
+# and the engines fetched with
 # `go run ./tools/fetchengines`.
 param([string]$Version = "0.2.0")
 $ErrorActionPreference = "Stop"
@@ -46,7 +47,7 @@ try {
 $bal = Join-Path $env:USERPROFILE ".wix\extensions\WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll"
 if (-not (Test-Path $bal)) { throw "missing the WiX Bal extension (run: wix extension add -g WixToolset.Bal.wixext/5.0.2)" }
 $msi = Join-Path $bin "CustomVPNClient.msi"
-wix build -arch x64 -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
+wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
     -o $msi (Join-Path $PSScriptRoot "CustomVPNClient.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
 wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" `

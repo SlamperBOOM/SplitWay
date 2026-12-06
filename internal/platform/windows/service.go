@@ -151,3 +151,88 @@ func DeleteServiceIfExists(name string) (bool, error) {
 	}
 	return true, s.Delete()
 }
+
+// serviceDACL is the default service DACL with start and stop (RP, WP) added for interactive
+// users (IU): with "keep running" off the GUI stops the service on Quit and starts it again
+// without an elevation prompt. They can already disconnect over the pipe, which has the same
+// ACL, so stopping the service grants nothing new.
+const serviceDACL = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+
+// GrantGUIControl sets serviceDACL on the service (vpnsvc install, also on upgrades).
+func GrantGUIControl() error {
+	sd, err := win.SecurityDescriptorFromString(serviceDACL)
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return withService(func(s *mgr.Service) error {
+		return win.SetSecurityInfo(s.Handle, win.SE_SERVICE, win.DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	})
+}
+
+// SetAutoStart makes the service start with Windows (true) or only on demand (false).
+func SetAutoStart(auto bool) error {
+	t := uint32(win.SERVICE_DEMAND_START)
+	if auto {
+		t = win.SERVICE_AUTO_START
+	}
+	return withService(func(s *mgr.Service) error {
+		return win.ChangeServiceConfig(s.Handle, win.SERVICE_NO_CHANGE, t, win.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil)
+	})
+}
+
+func withService(f func(*mgr.Service) error) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect() //nolint:errcheck
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return f(s)
+}
+
+// StartFromGUI starts the service with the rights GrantGUIControl gives a signed-in user; a
+// running service is not an error.
+func StartFromGUI() error {
+	return userService(win.SERVICE_START, func(h win.Handle) error {
+		if err := win.StartService(h, 0, nil); err != nil && !errors.Is(err, win.ERROR_SERVICE_ALREADY_RUNNING) {
+			return err
+		}
+		return nil
+	})
+}
+
+// StopFromGUI asks the service to stop and returns at once; the service disconnects first.
+// A stopped service is not an error.
+func StopFromGUI() error {
+	return userService(win.SERVICE_STOP, func(h win.Handle) error {
+		var st win.SERVICE_STATUS
+		if err := win.ControlService(h, win.SERVICE_CONTROL_STOP, &st); err != nil && !errors.Is(err, win.ERROR_SERVICE_NOT_ACTIVE) {
+			return err
+		}
+		return nil
+	})
+}
+
+// userService opens the service with only the access asked for (mgr.Connect needs administrator).
+func userService(access uint32, f func(win.Handle) error) error {
+	m, err := win.OpenSCManager(nil, nil, win.SC_MANAGER_CONNECT)
+	if err != nil {
+		return err
+	}
+	defer win.CloseServiceHandle(m) //nolint:errcheck
+	name, _ := win.UTF16PtrFromString(ServiceName)
+	h, err := win.OpenService(m, name, access)
+	if err != nil {
+		return err
+	}
+	defer win.CloseServiceHandle(h) //nolint:errcheck
+	return f(h)
+}

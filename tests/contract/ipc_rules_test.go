@@ -95,6 +95,13 @@ func TestIPCRulesExplain(t *testing.T) {
 	if got.Domain != "bank.example" || e.Action != rules.Bypass || e.MatchedRule == nil || len(e.ResolvedIPs) != 1 || e.SharedIPWarning == "" {
 		t.Fatalf("target %+v, explanation %+v", got, e)
 	}
+	// A pasted link is checked by its host; a link to an address is checked as that address.
+	if err := call(t, c, "rules.explain", map[string]any{"profileId": "known", "target": map[string]string{"kind": "domain", "value": "https://WWW.Bank.Example/login?next=/"}}, &e); err != nil || got.Domain != "www.bank.example" || e.Target != "www.bank.example" {
+		t.Fatalf("link target %+v, explanation %+v, %v", got, e, err)
+	}
+	if err := call(t, c, "rules.explain", map[string]any{"profileId": "known", "target": map[string]string{"kind": "domain", "value": "http://[2001:db8::7]:8080/"}}, &e); err != nil || got.IP != netip.MustParseAddr("2001:db8::7") || e.Target != "2001:db8::7" {
+		t.Fatalf("address link target %+v, explanation %+v, %v", got, e, err)
+	}
 	if err := call(t, c, "rules.explain", map[string]any{"profileId": "known", "target": map[string]string{"kind": "app", "value": "C:/Games/Game/game.exe"}}, &e); err != nil || got.App != `C:\Games\Game\game.exe` {
 		t.Fatalf("app target %+v %v", got, err)
 	}

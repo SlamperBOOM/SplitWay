@@ -1,0 +1,131 @@
+package main
+
+import (
+	"fmt"
+
+	"golang.org/x/sys/windows"
+)
+
+// Tray, notification and dialog strings (US3). The window's strings are in frontend/src/i18n.ts.
+// i18n_test.go checks both tables have the same keys and no empty values.
+var trEN = map[string]string{
+	"state.Disconnected": "Disconnected",
+	"state.Connecting":   "Connecting…",
+	"state.Connected":    "Connected",
+	"state.Reconnecting": "Reconnecting…",
+	"state.Failed":       "Connection failed",
+
+	"tray.serviceDown":     "Service not reachable",
+	"tray.starting":        "Starting the VPN service…",
+	"tray.startService":    "Start service",
+	"tray.disconnect":      "Disconnect",
+	"tray.cancelReconnect": "Cancel reconnect",
+	"tray.connect":         "Connect %s",
+	"tray.profiles":        "Profiles",
+	"tray.open":            "Open",
+	"tray.quit":            "Quit",
+	"tray.failed":          "%s failed",
+
+	"note.lost":          "Connection lost",
+	"note.reconnecting":  "Reconnecting…",
+	"note.blocked":       " The kill switch is on: traffic is blocked until the VPN is back.",
+	"note.restored":      "Connection restored",
+	"note.restoredBody":  "The VPN is back.",
+	"note.failed":        "Connect failed",
+	"note.failedDefault": "The VPN could not connect.",
+
+	"dialog.chooseApp":   "Choose an application",
+	"dialog.programs":    "Programs (*.exe)",
+	"dialog.importRules": "Import rules",
+	"dialog.textFiles":   "Text files (*.txt)",
+	"dialog.allFiles":    "All files",
+	"dialog.qrImage":     "Choose a picture with a QR code",
+	"dialog.pictures":    "Pictures (*.png, *.jpg)",
+
+	// Session errors that reach a notification; other codes keep the service message.
+	"err.AUTH_FAILED":         "The server rejected the login: check the key, user name or password.",
+	"err.SERVER_UNREACHABLE":  "The server does not answer. Check the internet connection and the server address.",
+	"err.ENGINE_START_FAILED": "The VPN engine could not start. Export the logs for details.",
+	"err.POLICY_APPLY_FAILED": "The routing rules could not be applied. Export the logs for details.",
+	"err.VERIFY_FAILED":       "The connection was set up, but traffic does not pass through it.",
+	"err.INTERNAL":            "Internal service error. Export the logs for details.",
+}
+
+var trRU = map[string]string{
+	"state.Disconnected": "Отключено",
+	"state.Connecting":   "Подключение…",
+	"state.Connected":    "Подключено",
+	"state.Reconnecting": "Переподключение…",
+	"state.Failed":       "Не удалось подключиться",
+
+	"tray.serviceDown":     "Служба недоступна",
+	"tray.starting":        "Запускаю службу VPN…",
+	"tray.startService":    "Запустить службу",
+	"tray.disconnect":      "Отключить",
+	"tray.cancelReconnect": "Прекратить попытки",
+	"tray.connect":         "Подключить %s",
+	"tray.profiles":        "Профили",
+	"tray.open":            "Открыть",
+	"tray.quit":            "Выход",
+	"tray.failed":          "Не удалось: %s",
+
+	"note.lost":          "Подключение потеряно",
+	"note.reconnecting":  "Переподключаюсь…",
+	"note.blocked":       " Kill switch включён: трафик заблокирован, пока VPN не вернётся.",
+	"note.restored":      "Подключение восстановлено",
+	"note.restoredBody":  "VPN снова работает.",
+	"note.failed":        "Не удалось подключиться",
+	"note.failedDefault": "VPN не смог подключиться.",
+
+	"dialog.chooseApp":   "Выберите программу",
+	"dialog.programs":    "Программы (*.exe)",
+	"dialog.importRules": "Импорт правил",
+	"dialog.textFiles":   "Текстовые файлы (*.txt)",
+	"dialog.allFiles":    "Все файлы",
+	"dialog.qrImage":     "Выберите картинку с QR-кодом",
+	"dialog.pictures":    "Картинки (*.png, *.jpg)",
+
+	"err.AUTH_FAILED":         "Сервер отклонил вход: проверьте ключ, имя пользователя или пароль.",
+	"err.SERVER_UNREACHABLE":  "Сервер не отвечает. Проверьте подключение к интернету и адрес сервера.",
+	"err.ENGINE_START_FAILED": "Не удалось запустить движок VPN. Подробности — в журналах.",
+	"err.POLICY_APPLY_FAILED": "Не удалось применить правила маршрутизации. Подробности — в журналах.",
+	"err.VERIFY_FAILED":       "Подключение установлено, но трафик через него не проходит.",
+	"err.INTERNAL":            "Внутренняя ошибка службы. Подробности — в журналах.",
+}
+
+// tr returns the string for key in lang ("en" or "ru"), formatted with args.
+func tr(lang, key string, args ...any) string {
+	s := trEN[key]
+	if lang == "ru" {
+		s = trRU[key]
+	}
+	if len(args) > 0 {
+		return fmt.Sprintf(s, args...)
+	}
+	return s
+}
+
+// errText is the text of a session error: translated for a known code in Russian, else the
+// service message (English is the service's own language).
+func errText(lang, code, msg string) string {
+	if lang == "ru" {
+		if s, ok := trRU["err."+code]; ok {
+			return s
+		}
+	}
+	return msg
+}
+
+var getUserDefaultUILanguage = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetUserDefaultUILanguage")
+
+// uiLang resolves the language setting ("system", "en", "ru", or "" before the service answered).
+func uiLang(setting string) string {
+	switch setting {
+	case "en", "ru":
+		return setting
+	}
+	if id, _, _ := getUserDefaultUILanguage.Call(); id&0x3ff == 0x19 { // primary language LANG_RUSSIAN
+		return "ru"
+	}
+	return "en"
+}

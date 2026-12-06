@@ -15,7 +15,7 @@ import (
 )
 
 // TunName is the alias of the data-plane TUN adapter (also used by the WFP planner).
-const TunName = "cvpn-tun"
+const TunName = "CustomVPNClient-Rules"
 
 // TUN addresses. System DNS is left alone: strict_route makes sing-box block DNS sent around
 // the TUN on Windows (research R1); verified by quickstart V8.

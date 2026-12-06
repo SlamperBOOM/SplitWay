@@ -290,7 +290,7 @@ func TestAdapterEnsuresOwnAdapter(t *testing.T) {
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed || !strings.Contains(err.Error(), "cvpn-ovpn") {
+	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed || !strings.Contains(err.Error(), "CustomVPNClient-OpenVPN") {
 		t.Fatalf("err = %v, want ENGINE_START_FAILED naming the adapter", err)
 	}
 	if started {
@@ -315,7 +315,7 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 	a.Verify = func(string) error { return nil }
 	var args []string
 	a.runTapctl = func(_ context.Context, _ string, x ...string) error { args = x; return nil }
-	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name cvpn-ovpn" {
+	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name CustomVPNClient-OpenVPN" {
 		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
 	}
 	args = nil

@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+
+	"customvpnclient/internal/ipc"
+	"customvpnclient/internal/session"
+	"customvpnclient/internal/store"
+)
+
+// Snapshot is the GUI's latest view of the service (T009), kept from the service's events and
+// from the results of the GUI's own calls. The tray and the notifications are drawn from it, so
+// neither has to call the service while the pipe is busy delivering events.
+type Snapshot struct {
+	Link     Link
+	Status   session.Status
+	Profiles []ipc.ProfileInfo
+	Settings store.Settings
+}
+
+// OnChange registers f; it is called with the snapshots before and after every change except
+// traffic counters, on the goroutine that made the change.
+func (v *VPN) OnChange(f func(prev, next Snapshot)) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.listeners = append(v.listeners, f)
+}
+
+// Snapshot returns the current view.
+func (v *VPN) Snapshot() Snapshot {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.snap
+}
+
+// change applies f to the snapshot and tells the listeners if anything changed. f must replace
+// Profiles, not edit it in place, so prev keeps the old list.
+func (v *VPN) change(f func(*Snapshot)) {
+	v.mu.Lock()
+	prev := v.snap
+	f(&v.snap)
+	next := v.snap
+	ls := slices.Clone(v.listeners)
+	v.mu.Unlock()
+	if reflect.DeepEqual(prev, next) {
+		return
+	}
+	for _, l := range ls {
+		l(prev, next)
+	}
+}
+
+// event keeps the snapshot in step with a service event.
+func (v *VPN) event(name string, data json.RawMessage) {
+	switch name {
+	case "session.state":
+		var ev session.StateEvent
+		if json.Unmarshal(data, &ev) != nil {
+			return
+		}
+		v.change(func(s *Snapshot) {
+			if ev.State != s.Status.State {
+				s.Status.BytesUp, s.Status.BytesDown = 0, 0
+			}
+			s.Status.State, s.Status.ProfileID, s.Status.Attempt, s.Status.LastError = ev.State, ev.ProfileID, ev.Attempt, ev.Error
+		})
+	case "session.traffic": // every second while connected: no listener cares, so none is called
+		var ev session.TrafficEvent
+		if json.Unmarshal(data, &ev) == nil {
+			v.mu.Lock()
+			v.snap.Status.BytesUp, v.snap.Status.BytesDown = ev.BytesUp, ev.BytesDown
+			v.mu.Unlock()
+		}
+	}
+}
+
+// refresh reads the session, profiles and settings from the service. It must not run on the
+// goroutine that drains the pipe's events (loop): the answers arrive behind them.
+func (v *VPN) refresh() {
+	st, err := v.Status()
+	if err != nil {
+		return
+	}
+	ps, err := v.ListProfiles()
+	if err != nil {
+		return
+	}
+	set, err := v.GetSettings()
+	if err != nil {
+		return
+	}
+	v.change(func(s *Snapshot) { s.Status, s.Profiles, s.Settings = st, ps, set })
+}
+
+// refreshProfiles follows a profile change made from the GUI.
+func (v *VPN) refreshProfiles() {
+	if ps, err := v.ListProfiles(); err == nil {
+		v.change(func(s *Snapshot) { s.Profiles = ps })
+	}
+}

@@ -136,7 +136,7 @@ func TestAdapterStartFails(t *testing.T) {
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
-	f.upErr = errors.New("create adapter cvpn-awg: access denied")
+	f.upErr = errors.New("create adapter CustomVPNClient-AmneziaWG: access denied")
 	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed {
 		t.Fatalf("err = %v, want ENGINE_START_FAILED", err)
 	}

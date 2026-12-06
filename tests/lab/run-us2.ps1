@@ -36,7 +36,7 @@ function Expect([string]$what, [string]$got, [string]$want, [string]$label) {
 }
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
-    $tun = [bool](Get-NetAdapter -Name cvpn-tun -ErrorAction SilentlyContinue)
+    $tun = [bool](Get-NetAdapter -Name CustomVPNClient-Rules -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun"
 }
 function StopService {

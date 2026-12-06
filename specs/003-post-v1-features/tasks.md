@@ -11,12 +11,12 @@ description: "Task list for feature 003: post-v1 features"
 
 **Tests**: Required by Constitution Principle IV for share-link, preset and backup parsing, rule changes, filter planning (`wfp.Plan`), the MTU formula, the tray model and failover: write them first and see them fail. Lab runs in the VM are the acceptance tests for stories that touch the network.
 
-**Organization**: One phase per user story, in priority order. Stories are independent except US3 after US2 (same files) and US11 after US10. Before starting a story, run `/speckit-clarify` on it; the open points are in plan.md "Decisions".
+**Organization**: One phase per user story, in priority order. Stories are independent except US3 after US2 (same files), US11 after US10, and US13 after US14 (driver check and error display). Before starting a story, run `/speckit-clarify` on it; the open points are in plan.md "Decisions".
 
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: Can run in parallel (different files, no dependencies)
-- **[Story]**: US1-US11 from spec.md
+- **[Story]**: US1-US14 from spec.md (US12-US14 added 2026-12-05; their spec entries are T119, T125, T135)
 - Paths are relative to the repository root. Lab bundles go to `D:\Projects\Vibecoded\CustomVPNClient-lab\run\<name>\`; the user runs them in VM `CVPN-Lab` and the agent reads `CustomVPNClient-lab\results\`. Never copy lab configs, real IPs or keys into the repo; tests use 203.0.113.x, 198.51.100.x, 192.0.2.x and fake keys.
 
 ---
@@ -25,9 +25,11 @@ description: "Task list for feature 003: post-v1 features"
 
 **Purpose**: Dependency checks and the shared documents every story writes into.
 
-- [ ] T001 [P] Check `github.com/makiuchi-d/gozxing` (licence Apache-2.0, latest tag date, pure Go, decodes a QR from a 12-megapixel JPEG in under 2 s on this machine) with a throwaway test in `spikes/s5-qr/main_test.go`; record the result in the dependency table of `specs/003-post-v1-features/plan.md`, or name a replacement there
-- [ ] T002 [P] Check that Wails v3 `pkg/services/notifications` shows a Windows toast for the unpackaged `vpnui.exe` (no MSIX identity) with a throwaway app in `spikes/s6-notify/main.go`; record in plan.md Decision D1 whether US1 uses it or falls back to the tray balloon
-- [ ] T003 [P] Write `specs/003-post-v1-features/contracts/ipc-additions.md`: new settings fields (`muteNotifications` bool default false, `language` "system"|"en"|"ru", `updateCheck` "unset"|"on"|"off", `skippedVersion` semver string or empty, `lastUpdateCheck` RFC 3339, `presetUpdates` bool default false); methods `rules.presets.list`, `rules.presets.apply`, `rules.presets.update`, `profile.latency`, `backup.export`, `backup.import`, `subscription.add|list|refresh|delete`; `profile.update` gains `failoverProfileId`; events `session.failover {from,to}` and `subscription.updated`; error codes `PRESET_INVALID`, `BACKUP_PASSWORD`, `BACKUP_DAMAGED`, `BACKUP_TOO_LARGE`, `SUBSCRIPTION_FETCH_FAILED`
+- [X] T001 [P] Check `github.com/makiuchi-d/gozxing` (licence Apache-2.0, latest tag date, pure Go, decodes a QR from a 12-megapixel JPEG in under 2 s on this machine) with a throwaway test in `spikes/s5-qr/main_test.go`; record the result in the dependency table of `specs/003-post-v1-features/plan.md`, or name a replacement there
+  - *Status:* gozxing v0.1.1 is MIT (not Apache-2.0), pure Go; decodes a 384-byte config from a 4000x3000 JPEG in 0.46 s; recorded in plan.md
+- [X] T002 [P] Check that Wails v3 `pkg/services/notifications` shows a Windows toast for the unpackaged `vpnui.exe` (no MSIX identity) with a throwaway app in `spikes/s6-notify/main.go`; record in plan.md Decision D1 whether US1 uses it or falls back to the tray balloon
+  - *Status:* toast from an unpackaged exe reached the Action Center history (spikes/s6-notify/run-s6.ps1); US1 uses the Wails service, recorded in plan.md D1
+- [X] T003 [P] Write `specs/003-post-v1-features/contracts/ipc-additions.md`: new settings fields (`muteNotifications` bool default false, `language` "system"|"en"|"ru", `updateCheck` "unset"|"on"|"off", `skippedVersion` semver string or empty, `lastUpdateCheck` RFC 3339, `presetUpdates` bool default false); methods `rules.presets.list`, `rules.presets.apply`, `rules.presets.update`, `profile.latency`, `backup.export`, `backup.import`, `subscription.add|list|refresh|delete`; `profile.update` gains `failoverProfileId`; events `session.failover {from,to}` and `subscription.updated`; error codes `PRESET_INVALID`, `BACKUP_PASSWORD`, `BACKUP_DAMAGED`, `BACKUP_TOO_LARGE`, `SUBSCRIPTION_FETCH_FAILED`
 - [X] T004 [P] Create `specs/003-post-v1-features/quickstart.md` with one validation row per story (Q1 tray .. Q11 subscriptions, taken from each story's Independent Test) and an empty "Results" section
 
 ---
@@ -36,11 +38,13 @@ description: "Task list for feature 003: post-v1 features"
 
 **Purpose**: Settings fields and a status cache in the GUI backend that several stories share.
 
-- [ ] T005 Write failing tests in `internal/store/settings_test.go`: a stored v1 settings document loads with the new fields at their defaults (`muteNotifications` false, `language` "system", `updateCheck` "unset", `presetUpdates` false); unknown `language` or `updateCheck` values are rejected by validation
-- [ ] T006 Add the fields to `store.Settings` in `internal/store/settings.go` (keep `settingsVersion` 1: every field is optional with a zero-value default) and a `Validate` method until T005 passes
-- [ ] T007 Write failing contract tests in `tests/contract/ipc_settings_test.go` for `settings.set` with each new field (omitted field keeps its value, bad enum gives `BAD_REQUEST`), then extend `SettingsParams` and the handler in `internal/ipc/handlers_settings.go` until they pass
-- [ ] T008 Mirror the new settings fields in `frontend/src/api.ts` (`Settings` type) and in `cmd/vpnui/service.go` (`SetSettings` passes them through)
-- [ ] T009 Add a status cache to the `VPN` service in `cmd/vpnui/service.go`: keep the latest `Link`, `session.Status`, profile list and settings, update them from the events already received in `loop` (`session.state`, `session.traffic`, `service.link`) and after profile and settings calls, and call registered `onChange` listeners; test in `cmd/vpnui/service_test.go` that a `session.state` event updates the cache and notifies a listener once
+- [X] T005 Write failing tests in `internal/store/settings_test.go`: a stored v1 settings document loads with the new fields at their defaults (`muteNotifications` false, `language` "system", `updateCheck` "unset", `presetUpdates` false); unknown `language` or `updateCheck` values are rejected by validation
+- [X] T006 Add the fields to `store.Settings` in `internal/store/settings.go` (keep `settingsVersion` 1: every field is optional with a zero-value default) and a `Validate` method until T005 passes
+- [X] T007 Write failing contract tests in `tests/contract/ipc_settings_test.go` for `settings.set` with each new field (omitted field keeps its value, bad enum gives `BAD_REQUEST`), then extend `SettingsParams` and the handler in `internal/ipc/handlers_settings.go` until they pass
+- [X] T008 Mirror the new settings fields in `frontend/src/api.ts` (`Settings` type) and in `cmd/vpnui/service.go` (`SetSettings` passes them through)
+  - *Status:* SetSettings already passes ipc.SettingsParams through, so only api.ts changed
+- [X] T009 Add a status cache to the `VPN` service in `cmd/vpnui/service.go`: keep the latest `Link`, `session.Status`, profile list and settings, update them from the events already received in `loop` (`session.state`, `session.traffic`, `service.link`) and after profile and settings calls, and call registered `onChange` listeners; test in `cmd/vpnui/service_test.go` that a `session.state` event updates the cache and notifies a listener once
+  - *Status:* cmd/vpnui/cache.go: Snapshot, OnChange, event, refresh; traffic updates do not call listeners
 
 **Checkpoint**: settings and GUI status cache ready; stories can start.
 
@@ -54,21 +58,29 @@ description: "Task list for feature 003: post-v1 features"
 
 ### Tests for User Story 1
 
-- [ ] T010 [P] [US1] Write failing tests in `cmd/vpnui/tray_test.go` for a pure `trayModel(link Link, st session.Status, profiles []profile.Profile, lastProfileID string, lang string) TrayModel`: icon per state (Disconnected, Connecting, Connected, Reconnecting, Failed, service down); tooltip "<state> - <profile name>"; items: state line (disabled), "Connect <last profile>" when disconnected and a last profile exists, "Disconnect" when connecting/connected/reconnecting, "Cancel reconnect" only when Reconnecting, "Profiles" submenu with the current profile checked, "Open", "Quit"; service down shows "Service not reachable" and "Start service" and no Connect
-- [ ] T011 [P] [US1] Write failing tests in `cmd/vpnui/notify_test.go` for a pure `notification(prev, next StateEvent, killSwitch bool, muted bool) (Note, bool)`: Connected→Reconnecting gives "connection lost" (with "traffic is blocked until the VPN is back" when the kill switch is on); Reconnecting→Connected gives "connection restored"; →Failed gives "connect failed" with the error message; repeated Reconnecting attempts give nothing; muted gives nothing; user-initiated Disconnect gives nothing
+- [X] T010 [P] [US1] Write failing tests in `cmd/vpnui/tray_test.go` for a pure `trayModel(link Link, st session.Status, profiles []profile.Profile, lastProfileID string, lang string) TrayModel`: icon per state (Disconnected, Connecting, Connected, Reconnecting, Failed, service down); tooltip "<state> - <profile name>"; items: state line (disabled), "Connect <last profile>" when disconnected and a last profile exists, "Disconnect" when connecting/connected/reconnecting, "Cancel reconnect" only when Reconnecting, "Profiles" submenu with the current profile checked, "Open", "Quit"; service down shows "Service not reachable" and "Start service" and no Connect
+  - *Status:* trayModel takes []ipc.ProfileInfo (what the cache holds) and no lang yet: T036 adds it
+- [X] T011 [P] [US1] Write failing tests in `cmd/vpnui/notify_test.go` for a pure `notification(prev, next StateEvent, killSwitch bool, muted bool) (Note, bool)`: Connected→Reconnecting gives "connection lost" (with "traffic is blocked until the VPN is back" when the kill switch is on); Reconnecting→Connected gives "connection restored"; →Failed gives "connect failed" with the error message; repeated Reconnecting attempts give nothing; muted gives nothing; user-initiated Disconnect gives nothing
+  - *Status:* notification takes session.Status (prev, next) from the cache
 
 ### Implementation for User Story 1
 
 - [X] T012 [P] [US1] Draw tray icons for the five states plus "service down", light and dark variants, 32x32 PNG, in `cmd/vpnui/icons/` with an `embed.go` exposing them; replace the `wails/pkg/icons` default icons
   - *Status:* done ahead of US1, with deviations: multi-size ICO (16-32 px) instead of one 32x32 PNG, one tile drawing for both taskbar themes instead of light/dark variants, five looks (go, wait, blocked, off, down) that T013 maps the six states onto; sources and generator in `tools/mkicon`, files embedded by `cmd/vpnui/tray.go`. The app icon (exe, shortcut, installer) came with it. `tray.go` already switches icon and tooltip on `session.state`; T009/T013/T014 replace that wiring with the status cache and `trayModel`, and the tooltip still lacks the profile name (FR-001)
-- [ ] T013 [US1] Implement `trayModel` in `cmd/vpnui/tray.go` until T010 passes
-- [ ] T014 [US1] Render the model in `cmd/vpnui/main.go`: build the Wails menu from `TrayModel`, rebuild it and call `SetIcon`/`SetDarkModeIcon`/`SetTooltip` from a status-cache listener (T009); wire items to `VPN.Connect`, `Disconnect`, `CancelReconnect`, `StartService`, window show, and profile switching (Connect of the chosen profile)
-- [ ] T015 [US1] Implement the Quit question in `cmd/vpnui/main.go`: when the state is not Disconnected, a dialog offers "Disconnect and quit", "Keep VPN running" (quits the GUI only) and "Cancel"
-- [ ] T016 [US1] Implement `notification` in `cmd/vpnui/notify.go` until T011 passes and show notes through the mechanism chosen in T002 from a status-cache listener; read `muteNotifications` from the cached settings
-- [ ] T017 [US1] Add the "Show notifications" switch (inverse of `muteNotifications`) to `frontend/src/views/Settings.tsx`
-- [ ] T018 [US1] Write `tests/lab/run-tray.ps1`: installs nothing, connects a profile over the pipe, blocks the engine binary in Windows Firewall for 30 s (as `tests/lab/run-us5.ps1` does), unblocks, disconnects, and prints a checklist of what the tester must see (icon colours, two notifications, menu items per state) with prompts to type y/n into the results file; bundle it into `CustomVPNClient-lab\run\tray\`
-- [ ] T019 [US1] Run Q1 in the VM with the user, fix defects, record results in `specs/003-post-v1-features/quickstart.md`
-- [ ] T020 [P] [US1] Document the tray menu, notifications and the Quit choice in `docs/user-guide.md`
+- [X] T013 [US1] Implement `trayModel` in `cmd/vpnui/tray.go` until T010 passes
+- [X] T014 [US1] Render the model in `cmd/vpnui/main.go`: build the Wails menu from `TrayModel`, rebuild it and call `SetIcon`/`SetDarkModeIcon`/`SetTooltip` from a status-cache listener (T009); wire items to `VPN.Connect`, `Disconnect`, `CancelReconnect`, `StartService`, window show, and profile switching (Connect of the chosen profile)
+- [X] T015 [US1] Implement the Quit question in `cmd/vpnui/main.go`: when the state is not Disconnected, a dialog offers "Disconnect and quit", "Keep VPN running" (quits the GUI only) and "Cancel"
+  - *Status:* Wails question dialog; its custom buttons need TaskDialog, so tools/mkicon now writes a Common Controls v6 manifest into the syso. Replaced by T117 (no question; a setting decides)
+- [X] T016 [US1] Implement `notification` in `cmd/vpnui/notify.go` until T011 passes and show notes through the mechanism chosen in T002 from a status-cache listener; read `muteNotifications` from the cached settings
+- [X] T017 [US1] Add the "Show notifications" switch (inverse of `muteNotifications`) to `frontend/src/views/Settings.tsx`
+- [X] T018 [US1] Write `tests/lab/run-tray.ps1`: installs nothing, connects a profile over the pipe, blocks the engine binary in Windows Firewall for 30 s (as `tests/lab/run-us5.ps1` does), unblocks, disconnects, and prints a checklist of what the tester must see (icon colours, two notifications, menu items per state) with prompts to type y/n into the results file; bundle it into `CustomVPNClient-lab\run\tray\`
+  - *Status:* bundle CustomVPNClient-lab\run\tray; needs 0.3.0 installed (run\upgrade first)
+- [X] T019 [US1] Run Q1 in the VM with the user, fix defects, record results in `specs/003-post-v1-features/quickstart.md`
+  - *Status:* run\003 (run-upgrade, run-tray, reboot part) passed 2026-12-06 after three fixes (MSI error 2613, Quit read a stale keepRunning, a lab check); results in quickstart.md "Q1 and the installer fixes". Switching profiles from the tray checked by the user by hand
+- [X] T020 [P] [US1] Document the tray menu, notifications and the Quit choice in `docs/user-guide.md`
+- [X] T117 [US1] Setting "Keep VPN running after Quit" (`keepRunning`, default off; added 2026-12-05 at the user's request): `store.Settings.KeepRunning`; `settings.set` changes the service start type first (automatic on, manual off) and the service applies the stored value at start; `vpnsvc install` sets a service DACL that lets interactive users start and stop it; vpnui starts the service when it opens and, with the setting off, stops it on Quit (no question); "Start service" in the tray works without UAC (falls back to it on access denied); switch in Settings > Startup; contract, user guide and run-tray.ps1 updated
+  - *Status:* tests TestIPCSettingsKeepRunning, TestServiceDACL; VM check in run\tray (T019)
+- [X] T142 [US1] Service-down state with progress (added 2026-12-06: the user saw only a bare "Start service" button and could not tell whether anything happened): while the GUI starts the service itself (at launch with `keepRunning` off) and for up to 30 s after a click on "Start service" (window banner or tray), show "Starting the VPN service..." with a spinner instead of the button, in `frontend/src/App.tsx` and as a disabled tray item; then the error if the service is still down. The button shows only when the service stays down (stopped from outside, start failed). Carry the starting flag in the status cache (`cmd/vpnui/cache.go`, `Link`) with a test in `cmd/vpnui/service_test.go`; mock state in `frontend/src/dev/wails-mock.ts`
 
 **Checkpoint**: tray works on its own; shippable as 0.3.0.
 
@@ -113,12 +125,12 @@ description: "Task list for feature 003: post-v1 features"
 
 **Independent Test**: quickstart Q3: Russian selected, every screen, tray menu, a failed connect and a notification show no English except names, codes and paths.
 
-- [ ] T032 [US3] Create `frontend/src/i18n.ts`: `en` table with every literal string from `frontend/src/App.tsx` and `frontend/src/views/*.tsx`, `ru: Record<keyof typeof en, string>` (so `tsc` fails on a missing key, FR-005), `t(key, vars?)`, and a `useLang()` hook that resolves "system" from `navigator.language`
-- [ ] T033 [US3] Replace the literals in `frontend/src/App.tsx` and `frontend/src/views/*.tsx` with `t()` calls
-- [ ] T034 [US3] Fill the `ru` table in `frontend/src/i18n.ts` (natural Russian, VPN terms as Russian users know them: «раздельное туннелирование», «kill switch» kept in Latin)
-- [ ] T035 [US3] Map known error codes to translated texts in `frontend/src/i18n.ts` and use it in `message()` in `frontend/src/api.ts`: codes from `internal/ipc/envelope.go` (`BAD_REQUEST` .. `INTERNAL`), `internal/session/manager.go` (`POLICY_APPLY_FAILED`, `VERIFY_FAILED`, `WHITELIST_EMPTY`) and T003's new codes; unknown codes show the service message
-- [ ] T036 [US3] Write a failing test in `cmd/vpnui/i18n_test.go` that the `en` and `ru` maps have the same keys and no empty values, then implement `cmd/vpnui/i18n.go` (tray and notification strings; "system" from `GetUserDefaultUILanguage`) and use it in `cmd/vpnui/tray.go` and `cmd/vpnui/notify.go`
-- [ ] T037 [US3] Add the language selector to `frontend/src/views/Settings.tsx`; on save the window re-renders and the tray rebuilds through the status-cache listener (T009)
+- [X] T032 [US3] Create `frontend/src/i18n.ts`: `en` table with every literal string from `frontend/src/App.tsx` and `frontend/src/views/*.tsx`, `ru: Record<keyof typeof en, string>` (so `tsc` fails on a missing key, FR-005), `t(key, vars?)`, and a `useLang()` hook that resolves "system" from `navigator.language`
+- [X] T033 [US3] Replace the literals in `frontend/src/App.tsx` and `frontend/src/views/*.tsx` with `t()` calls
+- [X] T034 [US3] Fill the `ru` table in `frontend/src/i18n.ts` (natural Russian, VPN terms as Russian users know them: «раздельное туннелирование», «kill switch» kept in Latin)
+- [X] T035 [US3] Map known error codes to translated texts in `frontend/src/i18n.ts` and use it in `message()` in `frontend/src/api.ts`: codes from `internal/ipc/envelope.go` (`BAD_REQUEST` .. `INTERNAL`), `internal/session/manager.go` (`POLICY_APPLY_FAILED`, `VERIFY_FAILED`, `WHITELIST_EMPTY`) and T003's new codes; unknown codes show the service message
+- [X] T036 [US3] Write a failing test in `cmd/vpnui/i18n_test.go` that the `en` and `ru` maps have the same keys and no empty values, then implement `cmd/vpnui/i18n.go` (tray and notification strings; "system" from `GetUserDefaultUILanguage`) and use it in `cmd/vpnui/tray.go` and `cmd/vpnui/notify.go`
+- [X] T037 [US3] Add the language selector to `frontend/src/views/Settings.tsx`; on save the window re-renders and the tray rebuilds through the status-cache listener (T009)
 - [ ] T038 [US3] Run Q3 and record results in `specs/003-post-v1-features/quickstart.md`
 
 ---
@@ -127,19 +139,23 @@ description: "Task list for feature 003: post-v1 features"
 
 **Goal**: QR image import and a clipboard offer; `vpn://` and paste import already exist.
 
-**Independent Test**: quickstart Q4: import from a PNG with a QR of a `vpn://` link; copy a `.conf` and accept the clipboard banner.
+**Independent Test**: quickstart Q4: import from a PNG with a QR of a `vpn://` link; snip a QR shown on screen with Win+Shift+S and paste it on Profiles; copy a `.conf` and accept the clipboard banner.
 
 ### Tests for User Story 4
 
-- [ ] T039 [P] [US4] Write failing tests in `cmd/vpnui/qr_test.go`: QR images generated in the test with the gozxing writer (fake-key AWG config and a fake `vpn://` link) decode to the exact text from PNG and JPEG; a blank image gives "no QR code found"; a file over 10 MB is refused before decoding; a 4000x3000 image decodes in under 2 s (SC-002)
-- [ ] T040 [P] [US4] Write failing tests in `cmd/vpnui/clipboard_test.go` for `looksLikeProfile(text string) bool`: true for `vpn://…`, text with `[Interface]`, text with a `client` line and a `remote` line; false for empty, non-UTF-8, over 1 MiB, ordinary prose, and share links of unsupported protocols
+- [X] T039 [P] [US4] Write failing tests in `cmd/vpnui/qr_test.go`: QR images generated in the test with the gozxing writer (fake-key AWG config and a fake `vpn://` link) decode to the exact text from PNG and JPEG; a blank image gives "no QR code found"; a file over 10 MB is refused before decoding; a 4000x3000 image decodes in under 2 s (SC-002)
+- [X] T040 [P] [US4] Write failing tests in `cmd/vpnui/clipboard_test.go` for `looksLikeProfile(text string) bool`: true for `vpn://…`, text with `[Interface]`, text with a `client` line and a `remote` line; false for empty, non-UTF-8, over 1 MiB, ordinary prose, and share links of unsupported protocols
+
+- [X] T115 [P] [US4] Write failing tests in `cmd/vpnui/qrclip_test.go` for `imageFromDIB(b []byte) (image.Image, error)`: a 32-bit BITMAPV5HEADER (BI_BITFIELDS) and a 24-bit BITMAPINFOHEADER (BI_RGB, bottom-up, row padding) built in the test from a gozxing QR decode to the same text; a top-down (negative height) bitmap works; truncated data, unsupported bit depths and a picture over 10 MB give an error, never a panic (added 2026-12-05: user request "paste a QR from the clipboard")
 
 ### Implementation for User Story 4
 
-- [ ] T041 [US4] Implement `decodeQRFile(path string) (string, error)` in `cmd/vpnui/qr.go` until T039 passes, and `VPN.ImportQR()` that opens a native file dialog filtered to PNG/JPEG and passes the decoded text to `ImportProfile`
-- [ ] T042 [US4] Implement `looksLikeProfile` in `cmd/vpnui/clipboard.go` until T040 passes, plus `VPN.ClipboardOffer() (bool, error)` (reads clipboard text, skips content whose SHA-256 was dismissed, kept in memory only), `VPN.DismissClipboard()` and `VPN.ImportClipboard()`
-- [ ] T043 [US4] Add "Import from QR image" and "Import from clipboard" to the import area of `frontend/src/views/Profiles.tsx`, and a dismissible offer banner in `frontend/src/App.tsx` checked on window focus; bindings in `frontend/src/api.ts`; strings through `t()` if US3 shipped
-- [ ] T044 [US4] Run Q4 (no VM needed), record in `specs/003-post-v1-features/quickstart.md`, document in `docs/user-guide.md`
+- [X] T041 [US4] Implement `decodeQRFile(path string) (string, error)` in `cmd/vpnui/qr.go` until T039 passes, and `VPN.ImportQR()` that opens a native file dialog filtered to PNG/JPEG and passes the decoded text to `ImportProfile`
+- [X] T042 [US4] Implement `looksLikeProfile` in `cmd/vpnui/clipboard.go` until T040 passes, plus `VPN.ClipboardOffer() (bool, error)` (reads clipboard text, skips content whose SHA-256 was dismissed, kept in memory only), `VPN.DismissClipboard()` and `VPN.ImportClipboard()`
+- [X] T116 [US4] Implement `imageFromDIB` and `VPN.PasteQR() (profile.Profile, error)` in `cmd/vpnui/qrclip.go` until T115 passes: read `CF_DIBV5`, else `CF_DIB`, with `OpenClipboard`/`GetClipboardData`/`GlobalLock` (the Wails clipboard API is text only), decode with the code from T041; "no picture on the clipboard" when there is none
+- [X] T043 [US4] Add "Import from QR image", "Paste QR image" (also Ctrl+V on Profiles when the clipboard holds a picture and focus is not in a text field, T116) and "Import from clipboard" to the import area of `frontend/src/views/Profiles.tsx`, and a dismissible offer banner in `frontend/src/App.tsx` checked on window focus; bindings in `frontend/src/api.ts`; strings through `t()` if US3 shipped
+  - *Status (T039-T043, T115, T116):* `cmd/vpnui/qr.go` (size and pixel caps before decoding), `clipboard.go`, `qrclip.go` (24/32-bit DIB, V4/V5 headers, BI_RGB and BI_BITFIELDS); Ctrl+V outside a text field tries a QR picture first, then a profile copied as text; error codes `QR_NOT_FOUND`, `IMAGE_TOO_LARGE`, `IMAGE_UNREADABLE`, `NO_PICTURE`, `NO_PROFILE_TEXT`, `CLIPBOARD_BUSY` translated in `i18n.ts`. Checked in the mock; found on the way: gozxing failed to decode a test link made of one short string repeated, so the tests use a varied fake link. User guide updated
+- [ ] T044 [US4] Run Q4 (no VM needed; include a Win+Shift+S snip), record in `specs/003-post-v1-features/quickstart.md`, document in `docs/user-guide.md`
 
 ---
 
@@ -151,22 +167,29 @@ description: "Task list for feature 003: post-v1 features"
 
 ### Tests for User Story 5
 
-- [ ] T045 [P] [US5] Write failing tests in `internal/rules/rule_test.go`: `Rule.Source` round-trips through JSON with `omitempty`; `Key()` ignores `Source` (a preset rule and a user rule with the same value are duplicates); `List.Validate` still enforces `MaxRules` (5000) over user and preset rules together
-- [ ] T046 [P] [US5] Write failing tests in `internal/rules/preset_test.go`: header parsing requires `# id:`, `# name:`, `# mode:` (blacklist|whitelist), `# version:` (YYYY-MM-DD), `# source:`; a preset with an invalid rule line is rejected with the line number; `ApplyPreset(list, preset)` removes rules whose `Source` is the preset id, adds the preset's rules with `Source` set, skips rules whose key matches a user rule, and returns an error with the list unchanged when the result would exceed 5000 rules; every embedded preset in `rules/presets` parses
-- [ ] T047 [P] [US5] Write failing tests in `tools/presets/main_test.go`: RIPE delegated-stats lines for country RU produce IPv4 prefixes; adjacent and contained prefixes aggregate (netipx); output is sorted and stable; `index.json` lists id, version and SHA-256 per file
+- [X] T045 [P] [US5] Write failing tests in `internal/rules/rule_test.go`: `Rule.Source` round-trips through JSON with `omitempty`; `Key()` ignores `Source` (a preset rule and a user rule with the same value are duplicates); `List.Validate` still enforces `MaxRules` (5000) over user and preset rules together
+  - *Status:* limits split after T052 (plan D5): `MaxRules` 5000 counts own rules, `MaxListRules` 20000 the whole list; tests cover both
+- [X] T046 [P] [US5] Write failing tests in `internal/rules/preset_test.go`: header parsing requires `# id:`, `# name:`, `# mode:` (blacklist|whitelist), `# version:` (YYYY-MM-DD), `# source:`; a preset with an invalid rule line is rejected with the line number; `ApplyPreset(list, preset)` removes rules whose `Source` is the preset id, adds the preset's rules with `Source` set, skips rules whose key matches a user rule, and returns an error with the list unchanged when the result would exceed 5000 rules; every embedded preset in `rules/presets` parses
+  - *Status:* over-limit check uses `MaxListRules` (20000); headers also take `name-ru`, `description-ru`
+- [X] T047 [P] [US5] Write failing tests in `tools/presets/main_test.go`: RIPE delegated-stats lines for country RU produce IPv4 prefixes; adjacent and contained prefixes aggregate (netipx); output is sorted and stable; `index.json` lists id, version and SHA-256 per file
 
 ### Implementation for User Story 5
 
-- [ ] T048 [US5] Add `Source string \`json:"source,omitempty"\`` to `rules.Rule` in `internal/rules/rule.go` until T045 passes; make `rules.ExportText` in `internal/rules/textformat.go` export preset rules like user rules (the source is not exported; documented)
-- [ ] T049 [US5] Implement preset parsing and `ApplyPreset` in `internal/rules/preset.go` until T046 passes
+- [X] T048 [US5] Add `Source string \`json:"source,omitempty"\`` to `rules.Rule` in `internal/rules/rule.go` until T045 passes; make `rules.ExportText` in `internal/rules/textformat.go` export preset rules like user rules (the source is not exported; documented)
+- [X] T049 [US5] Implement preset parsing and `ApplyPreset` in `internal/rules/preset.go` until T046 passes
 - [ ] T050 [US5] Write curated sources `tools/presets/src/ru-direct.txt` (Russian banks, government services, marketplaces, mail, maps, media; `*.ru`, `*.su`, `*.xn--p1ai` wildcards) and `tools/presets/src/blocked-in-ru.txt` (services blocked or slowed in Russia, with their CDN domains); ask the user to review both lists
-- [ ] T051 [US5] Implement the generator `tools/presets/main.go` until T047 passes: downloads RIPE `delegated-ripencc-extended-latest` (run by a developer, never by the client), writes `rules/presets/ru-direct.txt`, `rules/presets/ru-ip.txt`, `rules/presets/blocked-in-ru.txt` with headers and `rules/presets/index.json`; add `rules/presets/embed.go` (package `presets`, `//go:embed *.txt index.json`)
-- [ ] T052 [US5] Run the generator; if `ru-ip.txt` has more than 4,000 rules, measure a 20,000-rule list (rule-set compile time in `internal/engine/singbox/ruleset.go` benchmark, and browsing in the lab) against spec SC-003 and record the decision on the limit in plan.md D5; change `MaxRules` handling only if the measurement allows it
-- [ ] T053 [US5] Write failing contract tests in `tests/contract/ipc_presets_test.go` for `rules.presets.list` (id, name, description, mode, version, rule count) and `rules.presets.apply {listId, presetId}` (adds, re-apply replaces, over limit gives `RULE_INVALID` and no change, a connected session receives `policy.applied`), then implement `internal/ipc/handlers_presets.go` and register it in `cmd/vpnsvc/wiring.go` (calls `Manager.PolicyChanged` after save)
-- [ ] T054 [US5] Add the preset picker to `frontend/src/views/Rules.tsx` (name, description, mode hint, rule count, version; a warning when the mode hint differs from the list's mode) and show preset rules grouped and collapsed with a badge and "Remove preset"; bindings in `cmd/vpnui/service.go` and `frontend/src/api.ts`
+  - *Status:* both lists written; waiting for the user's review
+- [X] T051 [US5] Implement the generator `tools/presets/main.go` until T047 passes: downloads RIPE `delegated-ripencc-extended-latest` (run by a developer, never by the client), writes `rules/presets/ru-direct.txt`, `rules/presets/ru-ip.txt`, `rules/presets/blocked-in-ru.txt` with headers and `rules/presets/index.json`; add `rules/presets/embed.go` (package `presets`, `//go:embed *.txt index.json`)
+- [X] T052 [US5] Run the generator; if `ru-ip.txt` has more than 4,000 rules, measure a 20,000-rule list (rule-set compile time in `internal/engine/singbox/ruleset.go` benchmark, and browsing in the lab) against spec SC-003 and record the decision on the limit in plan.md D5; change `MaxRules` handling only if the measurement allows it
+  - *Status:* `ru-ip` = 8698 prefixes. 20000 rules: BuildPlan 3 ms, rule-set write 6 ms (541 KB), sing-box load+match < 0.35 s. Decision in plan.md D5; lab browsing check left for T056
+- [X] T053 [US5] Write failing contract tests in `tests/contract/ipc_presets_test.go` for `rules.presets.list` (id, name, description, mode, version, rule count) and `rules.presets.apply {listId, presetId}` (adds, re-apply replaces, over limit gives `RULE_INVALID` and no change, a connected session receives `policy.applied`), then implement `internal/ipc/handlers_presets.go` and register it in `cmd/vpnsvc/wiring.go` (calls `Manager.PolicyChanged` after save)
+  - *Status:* registered in `cmd/vpnsvc/main.go` next to the other routers; result is `{list, added, skipped, removed}`
+- [X] T054 [US5] Add the preset picker to `frontend/src/views/Rules.tsx` (name, description, mode hint, rule count, version; a warning when the mode hint differs from the list's mode) and show preset rules grouped and collapsed with a badge and "Remove preset"; bindings in `cmd/vpnui/service.go` and `frontend/src/api.ts`
+  - *Status:* picker and folded preset groups live in the Rules tab (`frontend/src/views/Rules.tsx` `PresetTools`, groups in `Policy.tsx`); checked in the mock in Russian
 - [ ] T055 [US5] Optional updates: write failing tests in `internal/rules/preset_test.go` that an update older than or equal to the embedded version, or with an invalid line, is rejected; implement `rules.presets.update {presetId, content}` in `internal/ipc/handlers_presets.go` storing accepted files in `%ProgramData%\CustomVPNClient\presets\`; implement the fetch in `cmd/vpnui/presets_update.go` (only when `presetUpdates` is on; `rules/presets/index.json` and changed files from the raw GitHub URL of `releaseRepo`, see T061) and an offer in `frontend/src/views/Rules.tsx` that re-applies only after confirmation
+  - *Status:* service side done (`Catalog.Update`, `rules.presets.update`, contract tests). GUI fetch and offer wait for T061 (`releaseRepo`)
 - [ ] T056 [US5] Write `tests/lab/run-presets.ps1` (blacklist with `ru-direct`: a listed site shows the own address, another the VPN address; applying while connected takes effect without reconnect), bundle to `CustomVPNClient-lab\run\presets\`, run Q5 with the user and record results
-- [ ] T057 [P] [US5] Document presets, their sources and the shared-IP limit in `docs/user-guide.md`
+- [X] T057 [P] [US5] Document presets, their sources and the shared-IP limit in `docs/user-guide.md`
 
 ---
 
@@ -301,7 +324,92 @@ description: "Task list for feature 003: post-v1 features"
 
 ---
 
-## Phase 14: Polish and cross-cutting
+## Phase 14: User Story 12 - Bypassed applications fall back to IPv4 (Priority: P2)
+
+**Goal**: An application rule in blacklist mode works on a profile whose exit has IPv6 while the physical network has none. Added 2026-12-05 at the user's request: Spotify lost its connection with an app rule (`C:\Users\...\AppData\Roaming\Spotify\SpotifyLauncher.exe`) but worked with domain rules; League of Legends worked with an app rule. Cause: names are resolved by the Windows DNS client, not by the application, so a bypassed application gets AAAA answers from the VPN resolver; its IPv6 connection is accepted by the TUN and then fails on the physical network, so the application never falls back to IPv4. Domain rules already get A records only (`internal/engine/singbox/dns.go`).
+
+**Independent Test**: quickstart Q12: OpenVPN profile with an IPv6 exit, blacklist with an app rule for a copy of `curl.exe`; `curl -6` to a dual-stack site fails within 2 s, plain `curl` to the same site succeeds and shows the own address.
+
+### Specification and finished work
+
+- [X] T118 [US12] Accept the quoted path that Explorer's "Copy as path" produces for an app rule: `normalizeAppPath` in `internal/rules/normalize.go` trims surrounding `"` (Windows file names never contain them); test case in `internal/rules/rule_test.go` (added 2026-12-05 at the user's request)
+  - *Status:* unit tests pass; text import uses the same function
+- [ ] T119 [US12] Add User Story 12 (bypassed applications use IPv4 only; whole-folder scope reminder; quoted paths) with its functional requirements to `specs/003-post-v1-features/spec.md` and row Q12 to `specs/003-post-v1-features/quickstart.md`
+
+### Tests for User Story 12
+
+- [ ] T120 [P] [US12] Write failing tests in `internal/engine/singbox/route_blacklist_test.go`: blacklist plan with one app rule and an exit with `HasIPv6` gives the route rule `{"action": "reject", "ip_version": 6, "rule_set": ["cvpn-apps"]}` after `hijack-dns` and before the `bypass` route rule; `RuleSetFiles` returns `cvpn-apps.json` holding only the `process_path_regex` items (same regex as `appRegex`); no reject rule when the exit has no IPv6 (all IPv6 is already rejected), in whitelist mode, or in mode off; an IPv6 CIDR rule (`2001:db8::/32`) stays in `cvpn-route` and is still bypassed, not rejected; a plan without app rules still writes an empty `cvpn-apps.json` so a live edit only rewrites files; add a golden case `ovpn-blacklist-ipv6-app` in `internal/engine/singbox/compile_test.go`
+
+### Implementation for User Story 12
+
+- [ ] T121 [US12] Implement until T120 passes: `AppSetTag = "cvpn-apps"` in `internal/engine/singbox/ruleset.go` (written by `RuleSetFiles`, deleted by `RemoveRuleSets`); in `internal/engine/singbox/route.go` `listRoute` gains the reject rule for blacklist mode when the exit has IPv6 (pass `x.HasIPv6` from `Compile` in `internal/engine/singbox/compile.go`); confirm in the pinned sing-box docs that `reject` with the default method answers TCP with RST and UDP with ICMP unreachable, so the application falls back at once; regenerate goldens with `go test ./internal/engine/singbox/ -update` and check `TestCompileAcceptedBySingBox` still passes
+- [ ] T122 [US12] Lab: extend `tests/lab/run-us2.ps1` (app rule targets are copies of `curl.exe` under `C:\cvpn-us2`) with an IPv6 case on the OpenVPN lab profile: `curl.exe -6` to a dual-stack site fails within 2 s, plain `curl.exe` succeeds and shows the own address, other traffic still shows the VPN address; bundle to `CustomVPNClient-lab\run\us2\`, run Q12, record results; then ask the user to retry Spotify with the app rule instead of domain rules
+- [ ] T123 [P] [US12] Document app rules in `docs/user-guide.md`: a rule covers the exe's whole folder and subfolders (except under `C:\Windows` and first-level folders), quoted paths are accepted, bypassed applications use IPv4 only, and traffic a program sends through Windows services (`svchost.exe`: Store, BITS) is not matched by its exe rule
+
+**Checkpoint**: app rules in blacklist mode work on IPv6 exits; shippable in a 0.3.x patch.
+
+---
+
+## Phase 15: User Story 13 - Choose protocols at install, with the adapters explained (Priority: P2)
+
+**Goal**: The installer asks which protocols to support. Only the OpenVPN choice installs the ovpn-dco driver and creates the permanent `CustomVPNClient-OpenVPN` adapter, and the installer says so before it happens: today the adapter appears silently and the user cannot tell where it came from. The choice can be changed later with Modify. Added 2026-12-05 at the user's request.
+
+**Independent Test**: quickstart Q13: install with OpenVPN unchecked (no driver, no `CustomVPNClient-OpenVPN`, OpenVPN profile shows "not installed", AmneziaWG connects); Modify to add OpenVPN (adapter appears, OpenVPN connects); Modify to remove it (adapter and driver gone); an upgrade leaves no `cvpn-ovpn`.
+
+### Specification and finished work
+
+- [X] T124 [US13] Give the adapters names that say which program they belong to (added 2026-12-05 at the user's request): `CustomVPNClient-Rules` (sing-box TUN, `singbox.TunName`), `CustomVPNClient-OpenVPN` (`openvpn.DCOAdapter`), `CustomVPNClient-AmneziaWG` (`awg.TunnelName`); the 0.1.x service name `AmneziaWGTunnel$cvpn-awg` stays literal in `cmd/vpnsvc/wiring.go`; `vpnsvc install` deletes the pre-0.3.0 adapter `cvpn-ovpn` (`openvpn.OldDCOAdapter`), because a major upgrade skips the old uninstall; goldens, lab scripts, `docs/user-guide.md` and the `.wxs` comment updated
+  - *Status:* unit tests pass; not yet run in the VM (`tests/lab/run-upgrade.ps1` must show no `cvpn-ovpn` after upgrade, covered by T134)
+- [ ] T125 [US13] Add User Story 13 with functional requirements to `specs/003-post-v1-features/spec.md` and row Q13 to `specs/003-post-v1-features/quickstart.md`; run `/speckit-clarify` on: OpenVPN checked or unchecked on a fresh install; whether AmneziaWG can be unchecked at all (it installs nothing permanent); what an upgrade from 0.2.x selects (proposal: OpenVPN on, since it was installed)
+  - *Decided 2026-12-05:* OpenVPN unchecked on a fresh install; AmneziaWG can be unchecked (its profiles then show "not installed" like OpenVPN's). Proposed, not yet confirmed: Install stays disabled until at least one protocol is checked. Upgrade from 0.2.x: no special handling, the app has no users yet; without a stored choice the bundle shows the fresh-install defaults
+- [ ] T126 [US13] Write `specs/003-post-v1-features/contracts/installer-protocols.md`: Burn variable `SupportOpenVPN` (numeric, `bal:Overridable`), MSI property `OPENVPN`, registry values `HKLM\Software\CustomVPNClient\Installer` `OpenVPN` and `AmneziaWG` (DWORD 0/1, with MSI properties `OPENVPN` and `AMNEZIAWG`, written by the MSI, read by the bundle on Modify/upgrade and by the service), `vpnsvc install --openvpn=0|1`, the `protocols` field and the error code `PROTOCOL_NOT_INSTALLED`; add the IPC parts to `specs/003-post-v1-features/contracts/ipc-additions.md`
+
+### Tests for User Story 13
+
+- [ ] T127 [P] [US13] Write failing tests in `cmd/vpnsvc/install_test.go` for a pure decision function `openVPNSteps(want, driverInstalled, adapterPresent, oldAdapterPresent, otherDcoAdapters bool) []string`: want on gives install driver, delete `cvpn-ovpn` if present, create `CustomVPNClient-OpenVPN` if missing; want off with the adapter present gives delete adapter, then remove driver only when no other ovpn-dco adapter exists (002 FR-006); want off with nothing installed gives no steps
+- [ ] T128 [P] [US13] Write failing contract tests in `tests/contract/` (new file `ipc_protocols_test.go`): the service reports the installed protocols (`["awg"]`, `["openvpn"]` or `["awg","openvpn"]`); `session.connect` with a profile whose protocol is not installed (OpenVPN or AmneziaWG) fails with `PROTOCOL_NOT_INSTALLED` and starts no engine
+
+### Implementation for User Story 13
+
+- [ ] T129 [US13] Implement `vpnsvc install --openvpn=0|1` until T127 passes: flag parsing in `cmd/vpnsvc/main.go`; `install` in `cmd/vpnsvc/install.go` runs the steps from `openVPNSteps`; move the adapter and driver removal out of `uninstall` into one function used by both
+- [ ] T130 [US13] Installer: in `installer/Bundle.wxs` add variables `SupportOpenVPN` (default 0) and `SupportAmneziaWG` (default 1), a `util:RegistrySearch` that presets it from the registry value on Modify and upgrade, and `MsiProperty OPENVPN`; in `installer/theme.xml` add "AmneziaWG" and "OpenVPN" checkboxes with an explanation to the Install and Modify pages (text: OpenVPN needs the ovpn-dco network driver and a permanent network adapter "CustomVPNClient-OpenVPN"; it is listed in Network Connections and carries traffic only while an OpenVPN profile is connected; AmneziaWG and the rules adapter "CustomVPNClient-Rules" appear only while connected), and an "Apply changes" button on Modify that runs Repair; in `installer/CustomVPNClient.wxs` pass `install --openvpn=[OPENVPN]`, run `InstallService` also on repair (`NOT Installed OR REINSTALL`; install is idempotent), and write the registry value; check the layout at 100% and 150% scaling
+- [ ] T131 [US13] Service: read the registry value in `cmd/vpnsvc/wiring.go`; the OpenVPN and AmneziaWG engines fail with `PROTOCOL_NOT_INSTALLED` (new code in `internal/engine/adapter.go`) when their value is 0; report `protocols` through IPC (`internal/ipc/`) until T128 passes
+- [ ] T132 [US13] GUI: `protocols` and the error code in `frontend/src/api.ts`; on `frontend/src/views/Profiles.tsx` a profile whose protocol is not installed shows "OpenVPN is not installed" (or "AmneziaWG ...") with Connect disabled and the hint "Add it in Windows Settings > Apps > CustomVPNClient > Modify" (import stays allowed); the tray menu in `cmd/vpnui/tray.go` disables such profiles; strings through `t()` if US3 shipped
+- [ ] T133 [P] [US13] Add a "Network adapters" section to `docs/user-guide.md`: what each of the three adapters is, when it exists, why the OpenVPN adapter is permanent (ovpn-dco adapters are devices created with `tapctl`, while Wintun adapters vanish with the process that made them), that it is safe to ignore, and how to add or remove OpenVPN with Modify
+- [ ] T134 [US13] Lab: extend `tests/lab/run-installer.ps1` with (a) fresh install with `SupportOpenVPN=0`: no ovpn-dco driver package, no `CustomVPNClient-OpenVPN`, OpenVPN connect gives `PROTOCOL_NOT_INSTALLED`, AmneziaWG connects; (b) Modify to 1: adapter and driver present, OpenVPN connects; (c) Modify back to 0: adapter and driver gone; and `tests/lab/run-upgrade.ps1` with: after the upgrade `cvpn-ovpn` is gone; screenshots of the Install and Modify pages; bundle to `CustomVPNClient-lab\run\installer\`, run Q13, record results
+
+**Checkpoint**: nothing permanent is added to the network configuration without the user choosing it.
+
+---
+
+## Phase 16: User Story 14 - OpenVPN adapter restored on connect, with a notice (Priority: P2)
+
+**Goal**: If the user deletes `CustomVPNClient-OpenVPN` (or it was never created), connecting creates it again and tells the user why it reappeared. If the ovpn-dco driver itself is gone, connecting fails with an error that points to Modify or Repair. Added 2026-12-05 at the user's request. `ensureAdapter` in `internal/engine/openvpn/adapter.go` already recreates a missing adapter, silently.
+
+**Independent Test**: quickstart Q14: delete the adapter, connect an OpenVPN profile: it connects, the adapter is back, a notification explains it; remove the driver package: connect fails with `DRIVER_MISSING` and the repair hint; Repair restores both.
+
+### Specification
+
+- [ ] T135 [US14] Add User Story 14 with functional requirements to `specs/003-post-v1-features/spec.md` and row Q14 to `specs/003-post-v1-features/quickstart.md`; run `/speckit-clarify` on whether the notice shows when notifications are muted
+  - *Decided 2026-12-05:* no; with `muteNotifications` on, the recreation is only logged and shown inline on Status
+
+### Tests for User Story 14
+
+- [ ] T136 [P] [US14] Write failing tests in `internal/engine/openvpn/adapter_test.go`: adapter missing gives `tapctl create`, a wait until `tapctl list` shows it (bounded, 15 s like `cmd/vpnsvc/install.go`) and a "recreated" result from `Start`; adapter present gives no create and no notice; driver missing (fake `DriverInstalled` returns false) gives engine error `DRIVER_MISSING` whose message names Modify/Repair, and `tapctl` is never called
+- [ ] T137 [P] [US14] Write failing tests in `cmd/vpnui/notify_test.go` for the notice: an `ADAPTER_RECREATED` notice gives the notification "Network adapter restored" with the body naming `CustomVPNClient-OpenVPN` and why OpenVPN needs it; behaviour with `muteNotifications` as decided in T135; and a contract test in `tests/contract/` that the `session.notice` event reaches an IPC subscriber
+
+### Implementation for User Story 14
+
+- [ ] T138 [US14] Driver check: `DcoDriverInstalled(inf string) bool` in `internal/platform/windows/dcodriver.go` built on `findPublishedDriver` over `%windir%\INF` (content comparison, no localized `pnputil` output); `DRIVER_MISSING` in `internal/engine/adapter.go`; the OpenVPN `Adapter` gets `DriverInstalled func() bool` wired in `cmd/vpnsvc/wiring.go`; `ensureAdapter` waits for the new adapter; until T136 passes
+- [ ] T139 [US14] Notice path: the OpenVPN adapter reports the recreation to the session manager (`internal/session/manager.go`), which logs it and emits the IPC event `session.notice {code: "ADAPTER_RECREATED", adapter}`; register the event in `internal/ipc/` and document it in `specs/003-post-v1-features/contracts/ipc-additions.md`
+- [ ] T140 [US14] GUI: `cmd/vpnui/notify.go` shows the notice until T137 passes; `frontend/src/views/Status.tsx` shows the same text inline once, and maps `DRIVER_MISSING` to "The OpenVPN driver is missing. Repair the installation: Windows Settings > Apps > CustomVPNClient > Modify > Repair"; types in `frontend/src/api.ts`; strings through `t()` if US3 shipped
+- [ ] T141 [US14] Lab: write `tests/lab/run-adapter.ps1`: delete `CustomVPNClient-OpenVPN` with the installed `tapctl.exe delete`, connect the OpenVPN lab profile, check the adapter is back, the notice is in `vpnsvc.log` and the toast is in the Action Center history; then delete the adapter and the driver package (`pnputil /delete-driver oemNN.inf /uninstall /force`), connect, check `DRIVER_MISSING`; run Repair and connect again; bundle to `CustomVPNClient-lab\run\adapter\`, run Q14, record results
+
+**Checkpoint**: a deleted adapter never breaks OpenVPN silently.
+
+---
+
+## Phase 17: Polish and cross-cutting
 
 - [ ] T110 [P] Update `docs/user-guide.md` for every shipped story and, if US3 shipped, add `docs/user-guide.ru.md`
 - [ ] T111 [P] Update the feature list and requirements in `README.md`
@@ -317,8 +425,8 @@ description: "Task list for feature 003: post-v1 features"
 
 - Phase 1 (Setup): none; T001 gates US4, T002 gates US1 notifications, T003 gates every story that adds IPC
 - Phase 2 (Foundational): after Phase 1; blocks every story
-- Phases 3-13: after Phase 2, in any order except the story dependencies below
-- Phase 14: after the stories you ship
+- Phases 3-16: after Phase 2, in any order except the story dependencies below
+- Phase 17: after the stories you ship
 
 ### User story dependencies
 
@@ -333,6 +441,9 @@ description: "Task list for feature 003: post-v1 features"
 - **US9 Backup**: Phase 2
 - **US10 Proxy protocols**: Phase 2; lab run needs proxy links from the user
 - **US11 Subscriptions**: after US10; lab run needs a test subscription from the user
+- **US12 App rules on IPv6 exits**: none; lab run needs the OpenVPN lab profile with an IPv6 exit
+- **US13 Protocol choice at install**: after US14 (reuses `DcoDriverInstalled` and the error display); installer pages after US2 style
+- **US14 Adapter self-heal**: US1 notifications (shipped)
 
 ### Within each story
 
@@ -359,7 +470,10 @@ T063 mtu_test.go | T064 plan_test.go DHCP | T065 dcodriver_test.go | T071 hygien
 # US8, US9, US10 tests: different packages
 T075 + T076 + T077 | T086 + T087 | T094 + T096
 
-# Across stories (different files): US4, US7 and US9 can run in parallel after Phase 2
+# US12-US14 tests: different packages
+T120 route_blacklist_test.go | T127 install_test.go | T128 ipc_protocols_test.go | T136 openvpn adapter_test.go | T137 notify_test.go
+
+# Across stories (different files): US4, US7 and US9 can run in parallel after Phase 2; US12 and US14 can run in parallel
 ```
 
 ## Implementation Strategy
@@ -376,6 +490,8 @@ T075 + T076 + T077 | T086 + T087 | T094 + T096
 3. US8 latency/failover, US9 backup: release 0.6.0
 4. US10 proxy protocols, then US11 subscriptions: release 0.7.0
 
+5. US12 app rules on IPv6 exits and US14 adapter self-heal: next 0.3.x patch; US13 protocol choice: with the next installer change
+
 Each release: `tools/check.ps1 -Race`, installer build, `run-t106.ps1` regression in the VM.
 
 ### Blocked on the user
@@ -386,3 +502,5 @@ Each release: `tools/check.ps1 -Race`, installer build, `run-t106.ps1` regressio
 - T061: creating the GitHub repository and the release process
 - T070: installing MinGW-w64
 - T101, T109: proxy links and a test subscription
+- T125, T135: answering the clarify questions
+- T122, T134, T141: lab runs; T122 also retrying Spotify with an app rule

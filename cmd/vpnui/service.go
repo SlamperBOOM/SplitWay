@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -11,6 +12,7 @@ import (
 	win "golang.org/x/sys/windows"
 
 	"customvpnclient/internal/ipc"
+	"customvpnclient/internal/platform/windows"
 	"customvpnclient/internal/policy"
 	"customvpnclient/internal/profile"
 	"customvpnclient/internal/rules"
@@ -25,36 +27,74 @@ var clientVersion = "0.1.0-dev"
 type Link struct {
 	Up     bool   `json:"up"`
 	Reason string `json:"reason,omitempty"` // SERVICE_NOT_RUNNING, INSUFFICIENT_RIGHTS, or a message
+	// Starting: the GUI asked Windows to start the service less than startWait ago (T142).
+	Starting bool `json:"starting,omitempty"`
 }
+
+// startWait is how long a start asked by the GUI shows as "Starting the VPN service…".
+const startWait = 30 * time.Second
 
 // VPN is the Wails service the frontend calls as main.VPN.<Method>. It holds no secrets and
 // does nothing privileged: every action is a typed request to vpnsvc (Constitution V).
 type VPN struct {
 	app  *application.App
 	pipe string
-	tray *application.SystemTray // set by main before Run
 
-	trayCh chan traySignal
-
-	mu   sync.Mutex
-	c    *ipc.Client
-	link Link
+	mu            sync.Mutex
+	c             *ipc.Client
+	snap          Snapshot
+	listeners     []func(prev, next Snapshot)
+	startingUntil time.Time
+	dismissed     map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
 }
 
 // ServiceStartup keeps a pipe connection open in the background.
 func (v *VPN) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	v.app = application.Get()
-	v.trayCh = make(chan traySignal, 1)
-	go v.trayLoop(ctx)
+	// With keepRunning off the service starts on demand: the GUI starts it (no UAC prompt, see
+	// windows.GrantGUIControl). Already running is not an error.
+	go func() {
+		if err := v.startService(windows.StartFromGUI, time.Now()); err != nil {
+			log.Printf("start service: %v", err)
+		}
+	}()
 	go v.loop(ctx)
 	return nil
+}
+
+// startService runs start and shows the down link as starting until the pipe answers, start
+// fails, or startWait passes.
+func (v *VPN) startService(start func() error, now time.Time) error {
+	v.mu.Lock()
+	v.startingUntil = now.Add(startWait)
+	v.mu.Unlock()
+	if l := v.Snapshot().Link; !l.Up {
+		v.setLink(v.downLink(l.Reason, now))
+	}
+	err := start()
+	if err != nil {
+		v.mu.Lock()
+		v.startingUntil = time.Time{}
+		v.mu.Unlock()
+		if l := v.Snapshot().Link; !l.Up {
+			v.setLink(v.downLink(l.Reason, now))
+		}
+	}
+	return err
+}
+
+// downLink is the link while the pipe does not answer.
+func (v *VPN) downLink(reason string, now time.Time) Link {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return Link{Reason: reason, Starting: now.Before(v.startingUntil)}
 }
 
 func (v *VPN) loop(ctx context.Context) {
 	for ctx.Err() == nil {
 		c, err := v.dial(ctx)
 		if err != nil {
-			v.setLink(Link{Reason: reason(err)})
+			v.setLink(v.downLink(reason(err), time.Now()))
 			select {
 			case <-ctx.Done():
 				return
@@ -66,10 +106,10 @@ func (v *VPN) loop(ctx context.Context) {
 		v.c = c
 		v.mu.Unlock()
 		v.setLink(Link{Up: true})
-		v.setTray(traySignal{})     // ask for the current state
+		go v.refresh()
 		for e := range c.Events() { // closed when the service goes away
 			v.app.Event.Emit(e.Name, e.Data) // json.RawMessage: forwarded to the frontend as is
-			v.trayEvent(e.Name, e.Data)
+			v.event(e.Name, e.Data)
 		}
 		v.mu.Lock()
 		v.c = nil
@@ -103,24 +143,17 @@ func reason(err error) string {
 }
 
 func (v *VPN) setLink(l Link) {
-	v.mu.Lock()
-	changed := l != v.link
-	v.link = l
-	v.mu.Unlock()
-	if changed {
+	if v.Snapshot().Link != l && v.app != nil {
 		v.app.Event.Emit("service.link", l)
-		if !l.Up {
-			v.setTray(traySignal{down: true})
-		}
 	}
+	v.change(func(s *Snapshot) { s.Link = l })
 }
 
+// lang is the language of dialogs and notes, from the cached settings.
+func (v *VPN) lang() string { return uiLang(v.Snapshot().Settings.Language) }
+
 // Link reports whether the service is reachable.
-func (v *VPN) Link() Link {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.link
-}
+func (v *VPN) Link() Link { return v.Snapshot().Link }
 
 func (v *VPN) call(method string, params, result any) error {
 	v.mu.Lock()
@@ -144,6 +177,7 @@ func (v *VPN) ListProfiles() ([]ipc.ProfileInfo, error) {
 func (v *VPN) ImportProfile(content, sourceName string) (profile.Profile, error) {
 	var r ipc.ProfileResult
 	err := v.call("profile.import", ipc.ProfileImportParams{Content: content, SourceName: sourceName}, &r)
+	v.refreshProfiles()
 	return r.Profile, err
 }
 
@@ -151,17 +185,26 @@ func (v *VPN) ImportProfile(content, sourceName string) (profile.Profile, error)
 func (v *VPN) UpdateProfile(id, name string, killSwitch bool) (profile.Profile, error) {
 	var r ipc.ProfileResult
 	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: id, Name: &name, KillSwitch: &killSwitch}, &r)
+	v.refreshProfiles()
 	return r.Profile, err
 }
 
 // DeleteProfile removes a profile and its secrets.
 func (v *VPN) DeleteProfile(id string) error {
-	return v.call("profile.delete", ipc.IDParams{ID: id}, nil)
+	err := v.call("profile.delete", ipc.IDParams{ID: id}, nil)
+	v.refreshProfiles()
+	return err
 }
 
 // Connect starts a session; progress arrives as session.state events.
 func (v *VPN) Connect(profileID string) error {
-	return v.call("session.connect", ipc.ConnectParams{ProfileID: profileID}, nil)
+	if err := v.call("session.connect", ipc.ConnectParams{ProfileID: profileID}, nil); err != nil {
+		return err
+	}
+	if set, err := v.GetSettings(); err == nil { // the service recorded it as the last profile
+		v.change(func(s *Snapshot) { s.Settings = set })
+	}
+	return nil
 }
 
 // Disconnect ends the session.
@@ -203,8 +246,9 @@ func (v *VPN) SaveRuleList(l rules.List) (rules.List, error) {
 
 // PickExecutable lets the user choose a program for an application rule; "" if cancelled.
 func (v *VPN) PickExecutable() (string, error) {
-	return v.app.Dialog.OpenFile().SetTitle("Choose an application").CanChooseFiles(true).
-		AddFilter("Programs (*.exe)", "*.exe").PromptForSingleSelection()
+	l := v.lang()
+	return v.app.Dialog.OpenFile().SetTitle(tr(l, "dialog.chooseApp")).CanChooseFiles(true).
+		AddFilter(tr(l, "dialog.programs"), "*.exe").PromptForSingleSelection()
 }
 
 // MissingPaths returns the paths that no longer exist, so the GUI can flag stale app rules.
@@ -218,13 +262,18 @@ func (v *VPN) MissingPaths(paths []string) []string {
 	return missing
 }
 
-// StartService asks Windows to start the service; the UAC prompt grants the rights the GUI
-// does not have.
+// StartService asks Windows to start the service. A service installed before the GUI had
+// start rights needs the UAC prompt.
 func (v *VPN) StartService() error {
-	verb, _ := win.UTF16PtrFromString("runas")
-	file, _ := win.UTF16PtrFromString("sc.exe")
-	args, _ := win.UTF16PtrFromString("start CustomVPNClient")
-	return win.ShellExecute(0, verb, file, args, nil, win.SW_HIDE)
+	return v.startService(func() error {
+		if err := windows.StartFromGUI(); !errors.Is(err, win.ERROR_ACCESS_DENIED) {
+			return err
+		}
+		verb, _ := win.UTF16PtrFromString("runas")
+		file, _ := win.UTF16PtrFromString("sc.exe")
+		args, _ := win.UTF16PtrFromString("start CustomVPNClient")
+		return win.ShellExecute(0, verb, file, args, nil, win.SW_HIDE)
+	}, time.Now())
 }
 
 // ListPolicies returns every routing policy.
@@ -262,7 +311,20 @@ func (v *VPN) CreatePolicy(name, shareFrom string) (policy.Policy, error) {
 func (v *VPN) SetProfilePolicy(profileID, policyID string) (profile.Profile, error) {
 	var r ipc.ProfileResult
 	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: profileID, PolicyID: &policyID}, &r)
+	v.refreshProfiles()
 	return r.Profile, err
+}
+
+// ListPresets returns the rule presets the service offers (US5).
+func (v *VPN) ListPresets() ([]ipc.PresetInfo, error) {
+	var ps []ipc.PresetInfo
+	return ps, v.call("rules.presets.list", nil, &ps)
+}
+
+// ApplyPreset adds a preset to a rule list, replacing its earlier rules; applied live.
+func (v *VPN) ApplyPreset(listID, presetID string) (ipc.PresetApplyResult, error) {
+	var r ipc.PresetApplyResult
+	return r, v.call("rules.presets.apply", ipc.PresetApplyParams{ListID: listID, PresetID: presetID}, &r)
 }
 
 // ImportRules adds (mode "append") or replaces (mode "replace") a list's rules from text.
@@ -285,8 +347,9 @@ func (v *VPN) Explain(profileID, kind, value string) (policy.Explanation, error)
 
 // OpenTextFile lets the user pick a rule list file and returns its content; "" if cancelled.
 func (v *VPN) OpenTextFile() (string, error) {
-	path, err := v.app.Dialog.OpenFile().SetTitle("Import rules").CanChooseFiles(true).
-		AddFilter("Text files (*.txt)", "*.txt").AddFilter("All files", "*.*").PromptForSingleSelection()
+	l := v.lang()
+	path, err := v.app.Dialog.OpenFile().SetTitle(tr(l, "dialog.importRules")).CanChooseFiles(true).
+		AddFilter(tr(l, "dialog.textFiles"), "*.txt").AddFilter(tr(l, "dialog.allFiles"), "*.*").PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", err
 	}
@@ -296,7 +359,7 @@ func (v *VPN) OpenTextFile() (string, error) {
 
 // SaveTextFile asks where to save content; false if cancelled.
 func (v *VPN) SaveTextFile(content, filename string) (bool, error) {
-	path, err := v.app.Dialog.SaveFile().SetFilename(filename).AddFilter("Text files (*.txt)", "*.txt").PromptForSingleSelection()
+	path, err := v.app.Dialog.SaveFile().SetFilename(filename).AddFilter(tr(v.lang(), "dialog.textFiles"), "*.txt").PromptForSingleSelection()
 	if err != nil || path == "" {
 		return false, err
 	}
@@ -311,8 +374,12 @@ func (v *VPN) GetSettings() (store.Settings, error) {
 
 // SetSettings changes the fields present in change.
 func (v *VPN) SetSettings(change ipc.SettingsParams) (store.Settings, error) {
-	var s store.Settings
-	return s, v.call("settings.set", change, &s)
+	var set store.Settings
+	if err := v.call("settings.set", change, &set); err != nil {
+		return set, err
+	}
+	v.change(func(s *Snapshot) { s.Settings = set })
+	return set, nil
 }
 
 // ExportLogs returns the redacted service logs.

@@ -96,8 +96,9 @@ func (s *serverLookup) lookup(ctx context.Context, host string) ([]netip.Addr, e
 	return ips, nil
 }
 
-// legacyAWGService is the per-tunnel service amneziawg.exe created for 0.1.x connections.
-const legacyAWGService = "AmneziaWGTunnel$" + awg.TunnelName
+// legacyAWGService is the per-tunnel service amneziawg.exe created for 0.1.x connections, named
+// after the adapter alias of that time.
+const legacyAWGService = "AmneziaWGTunnel$cvpn-awg"
 
 // staleExits removes what a crashed session or the previous version can leave (002
 // contracts/vpnsvc-install.md): engine processes started from the client's own paths only, the

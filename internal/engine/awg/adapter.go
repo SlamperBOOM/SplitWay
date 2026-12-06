@@ -17,7 +17,7 @@ import (
 )
 
 // TunnelName is the alias of the Wintun adapter the in-process device creates.
-const TunnelName = "cvpn-awg"
+const TunnelName = "CustomVPNClient-AmneziaWG"
 
 // Adapter runs AmneziaWG inside the service on amneziawg-go as an Interface exit (feature 002,
 // research R1). The socket to the server belongs to the service process, so the WFP permit

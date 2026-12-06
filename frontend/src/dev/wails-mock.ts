@@ -1,8 +1,8 @@
 // Stand-in for @wailsio/runtime under `vite --mode mock` (vite.config.ts), so the GUI can be
 // designed and checked in a browser without the Go bridge and the service. Never in a build.
 // The URL picks the scene: ?state=Connected|Disconnected|Connecting|Reconnecting|Failed
-// &mode=blacklist|whitelist|off &ks=0 (kill switch off) &link=down &profiles=0 &long=1
-// &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules)
+// &mode=blacklist|whitelist|off &ks=0 (kill switch off) &link=down|starting &profiles=0 &long=1
+// &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
 const q = new URLSearchParams(location.search);
@@ -66,7 +66,7 @@ const lists: Record<
   {
     id: string;
     name: string;
-    rules: { kind: string; value: string; comment?: string }[];
+    rules: { kind: string; value: string; comment?: string; source?: string }[];
   }
 > = {
   l1: {
@@ -116,8 +116,39 @@ const lists: Record<
 
 const direct = ["gosuslugi.ru", "sberbank.ru", "ozon.ru"];
 
+const presets = [
+  {
+    id: "ru-direct",
+    name: "Russian services direct",
+    nameRu: "Российские сервисы напрямую",
+    description: "Banks, government and shops that refuse foreign addresses.",
+    descriptionRu: "Банки, госуслуги и магазины, которые не пускают с зарубежных адресов.",
+    mode: "blacklist",
+    version: "2026-12-06",
+    source: "curated",
+    ruleCount: 3,
+  },
+  {
+    id: "blocked-in-ru",
+    name: "Sites blocked in Russia",
+    nameRu: "Сайты, заблокированные в России",
+    description: "Sites to send through the VPN.",
+    mode: "whitelist",
+    version: "2026-12-06",
+    source: "curated",
+    ruleCount: 3,
+  },
+];
+const presetRules = direct;
+
 const handlers: Record<string, (...a: any[]) => unknown> = {
-  Link: () => (q.get("link") === "down" ? { up: false, reason: "SERVICE_STOPPED" } : { up: true }),
+  Link: () =>
+    q.get("link") === "down"
+      ? { up: false, reason: "SERVICE_NOT_RUNNING" }
+      : q.get("link") === "starting"
+        ? { up: false, reason: "SERVICE_NOT_RUNNING", starting: true }
+        : { up: true },
+  StartService: () => setTimeout(() => emit("service.link", { up: false, reason: "SERVICE_NOT_RUNNING", starting: true }), 5),
   ListProfiles: () => profiles,
   Status: () => ({
     state,
@@ -150,11 +181,20 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     ),
   ExportLogs: () => "",
   SaveTextFile: () => true,
-  GetSettings: () => ({ startWithWindows: true, connectOnStart: false }),
-  Explain: (_p: string, kind: string, value: string) => {
+  GetSettings: () => ({ ...settings }),
+  SetSettings: (change: Record<string, unknown>) => ({ ...Object.assign(settings, change) }),
+  Explain: (_p: string, kind: string, link: string) => {
+    // Like the service: a link is checked by its host.
+    let value = link;
+    try {
+      if (kind === "domain") value = new URL(link.includes("://") ? link : `http://${link}`).hostname;
+    } catch {
+      /* not a link: checked as typed */
+    }
     const listed = direct.some((d) => value.endsWith(d)) || kind === "ip";
     const bypass = policy.mode === "whitelist" ? !listed : policy.mode === "blacklist" && listed;
     return {
+      target: value,
       action: bypass ? "bypass" : "tunnel",
       matchedRule:
         listed && policy.mode !== "off"
@@ -176,6 +216,25 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       { line: 9, message: 'invalid CIDR "10.0.0.0/33"' },
     ],
   }),
+  ListPresets: () => presets,
+  ApplyPreset: (listId: string, presetId: string) => {
+    const l = lists[listId];
+    const kept = l.rules.filter((r) => r.source !== presetId);
+    const added = presetRules.map((value) => ({ kind: "domain", value, source: presetId }));
+    lists[listId] = { ...l, rules: [...kept, ...added] };
+    return { list: lists[listId], added: added.length, skipped: 0, removed: l.rules.length - kept.length };
+  },
+  // ?clip=1: the clipboard holds a profile; ?qr=none: the picture has no QR code.
+  ClipboardOffer: () => q.get("clip") === "1",
+  DismissClipboard: () => null,
+  ImportClipboard: () => profiles[0],
+  ImportQR: () => {
+    if (q.get("qr") === "none") throw new Error("QR_NOT_FOUND: No QR code found in the picture");
+    return profiles[0];
+  },
+  PasteQR: () => {
+    throw new Error("NO_PICTURE: There is no picture on the clipboard");
+  },
   PickExecutable: () => "C:\\Program Files\\Telegram Desktop\\Telegram.exe",
 };
 
@@ -190,7 +249,7 @@ void (async () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
     input.form?.requestSubmit();
-    while (input.value) await tick(); // the field clears once the station lands
+    while (input.value) await tick(); // the field clears once the check is answered
   }
 })();
 // ?tab= opens a section once the shell has rendered.
@@ -231,8 +290,10 @@ if (steps.length)
       await new Promise((r) => setTimeout(r, 100));
     }
   })();
-// Screenshots of placed stations should not catch them mid-fade.
+// Screenshots should not catch anything mid-animation.
 if (checks.length || steps.length) document.head.insertAdjacentHTML("beforeend", "<style>*{animation:none!important}</style>");
+
+const settings = { startWithWindows: true, connectOnStart: false, muteNotifications: false, language: q.get("lang") ?? "system", updateCheck: "unset", skippedVersion: "", lastUpdateCheck: "", presetUpdates: false, keepRunning: false };
 
 export const Call = {
   ByName: async (name: string, ...args: unknown[]) => {

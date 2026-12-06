@@ -4,10 +4,10 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 
 | ID | Story | Validation |
 |----|-------|------------|
-| Q1 | US1 Tray | With two profiles imported and the window hidden, connect, switch profile and disconnect using only the tray; simulate a server outage and observe the icon and notifications. |
+| Q1 | US1 Tray | With two profiles imported and the window hidden, connect, switch profile and disconnect using only the tray; simulate a server outage and observe the icon and notifications; Quit with "Keep VPN running after Quit" on (VPN stays) and off (service stops, opening the app starts it without UAC). |
 | Q2 | US2 Redesign | Walk through every screen in light and dark mode at 100% and 150% scaling; every action from v1 is still reachable, and `DESIGN.md` describes the shipped system. |
 | Q3 | US3 Russian | Switch the language to Russian, walk through every screen, the tray menu, a failed connect and a notification; no English text remains except names, codes and paths. |
-| Q4 | US4 QR and clipboard | Import a profile from a PNG with a QR of a `vpn://` link, then copy a `.conf` text and accept the clipboard offer. |
+| Q4 | US4 QR and clipboard | Import a profile from a PNG with a QR of a `vpn://` link; snip a QR shown on screen with Win+Shift+S and paste it on Profiles; then copy a `.conf` text and accept the clipboard offer. |
 | Q5 | US5 Rule presets | Apply the "Russian sites directly" preset to the blacklist of a profile, connect, and confirm a listed Russian site shows the own address while another site shows the VPN address. |
 | Q6 | US6 Update notifications | With a fake release feed returning a newer version, see the offer, skip it, restart, see nothing; change the feed to an even newer version, see the offer again. |
 | Q7 | US7 Reliability | In the lab VM, set the NIC MTU to 1492 and connect an AmneziaWG profile without an `MTU` line; a 50 MB download and a TLS handshake to a large site succeed. |
@@ -37,3 +37,48 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 - **DESIGN.md:** describes the shell, Status, the speed chart, the setup screens, the icons and the tray.
 - **Review:** the `impeccable-finish-reviewer` agent's verdict was ship, for Status and again for the setup screens.
 - **Open:** a pass in the installed app on a real Windows 11 machine at 150% scaling.
+
+### Q1 and the installer fixes: passed in the VM, 2026-12-06
+
+- **Bundle:** `run\003\run-003.ps1` (setup 0.3.0, `run-upgrade.ps1`, `run-tray.ps1`, then a
+  reboot with "Keep VPN running after Quit" on and `-AfterReboot`).
+- **Upgrade:** 0.2.0 to 0.3.0 over a running window, and a rebuilt 0.3.0 over 0.3.0: exit 0, the
+  window closed, no file waiting for a reboot, one visible entry in Apps (the MSI's is hidden),
+  data kept. Uninstall keeping and deleting the data, the desktop shortcut and the uninstall
+  page's checkbox passed.
+- **Tray:** icon, tooltip and menu per state, one notification for the lost connection (kill
+  switch on) and one for the restored one, none for a connect or disconnect the user made.
+- **Quit:** with `keepRunning` on the app closed and the VPN stayed connected; off, the service
+  stopped and opening the app started it without a UAC prompt; "Start service" in the tray
+  needed no UAC prompt either. After a reboot with `keepRunning` on the service ran 40 s after
+  boot without the app and connected.
+- **Defects found and fixed:** every upgrade failed with MSI error 2613 (closing the app had been
+  moved before `RemoveExistingProducts`); Quit read `keepRunning` from the GUI's cache and stopped
+  the service after the setting was changed elsewhere (now asks the service).
+- **By hand:** the user switched profiles from the tray's Profiles submenu; it works.
+- **Follow-up:** T142, a
+  "Starting the VPN service..." state instead of the bare "Start service" button.
+
+### Fixes from the user's testing of 0.2.x, 2026-12-05 (0.3.0, passed in the VM 2026-12-06)
+
+- **Setup over a running app:** setup did not close a running `vpnui.exe`; Windows replaced the
+  locked file only at the next reboot, and the install was left half old, half new until a full
+  uninstall. Setup now ends the window and tray app before it removes the old version
+  (an immediate `taskkill` through WixQuietExec before `InstallInitialize`; the first try,
+  `util:CloseApplication` moved before `RemoveExistingProducts`, wrote its deferred part into the
+  script first and failed every upgrade with MSI error 2613), allows same-version
+  upgrades (a rebuilt package with an unchanged version was installed beside the old one), and
+  offers **Launch** at the end. Check: `run\003\run-003.ps1` (runs `run-upgrade.ps1`).
+- **Uninstall and the user's data:** the uninstall page now has an unticked checkbox "Also delete
+  my profiles, keys, rules, settings and logs" (custom copy of the WiX hyperlink theme,
+  `installer/theme.xml`); ticked, the MSI runs `vpnsvc purge` after removing the service.
+  Check: `run-upgrade.ps1` steps 3-5.
+- **Desktop shortcut** (user request): the install page has a ticked checkbox "Create a desktop
+  shortcut" (`DesktopShortcut` -> `DESKTOPSHORTCUT`, a conditioned component on the public
+  desktop). Check: `run-upgrade.ps1`.
+- **Check where a site goes:** a pasted link (`https://www.example.com/page/`) was rejected as an
+  invalid hostname. `rules.explain` now checks a link by its host (`rules.HostOf`: scheme, path,
+  port, user info and brackets dropped, Unicode domains to punycode; an address host is checked
+  as an IP) and returns the checked `target`. Checked targets are no longer drawn as stations on
+  the plan; the answer is the sentence under the form. Tests: `internal/rules/hostof_test.go`,
+  `tests/contract/ipc_rules_test.go`; seen in the mock.

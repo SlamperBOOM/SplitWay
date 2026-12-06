@@ -1,16 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, formatBytes, message, on, type ErrorInfo, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
-import { TrackPlan, type Station, type Track } from "./TrackPlan";
+import { api, formatBytes, message, on, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
+import { errorText, t } from "../i18n";
+import { TrackPlan, type Track } from "./TrackPlan";
 import { TrafficChart } from "./TrafficChart";
 
-const labels: Record<SessionStatus["state"], string> = {
-  Disconnected: "Disconnected",
-  Connecting: "Connecting…",
-  Connected: "Connected",
-  Reconnecting: "Reconnecting…",
-  Failed: "Connection failed",
-};
-const modeLabel = { off: "Off (no split)", blacklist: "Blacklist", whitelist: "Whitelist" };
 const protocolLabel = (p: Profile) => (p.protocol === "amneziawg" ? "AmneziaWG" : "OpenVPN");
 
 const duration = (since?: string) => {
@@ -20,8 +13,18 @@ const duration = (since?: string) => {
   return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
 };
 
-// IPv4, IPv6 and CIDR look like addresses; a path to an .exe is an app; the rest is a domain.
-const kindOf = (v: string): Station["kind"] => (/^[\d.]+(\/\d+)?$|^[0-9a-f:]+:[0-9a-f:]*(\/\d+)?$/i.test(v) ? "ip" : /[\\/].*\.exe$/i.test(v) ? "app" : "domain");
+type Kind = "domain" | "ip" | "app";
+// The latest check, shown as a sentence under the form.
+interface Checked {
+  value: string;
+  kind: Kind;
+  result: Explanation;
+}
+
+// IPv4, IPv6 and CIDR look like addresses; a path to an .exe is an app; the rest, links included
+// (the service checks a link by its host), is a domain.
+const kindOf = (v: string): Kind =>
+  /^[\d.]+(\/\d+)?$|^[0-9a-f:]+:[0-9a-f:]*(\/\d+)?$/i.test(v) ? "ip" : !v.includes("://") && /[\\/].*\.exe$/i.test(v) ? "app" : "domain";
 
 interface Props {
   status: SessionStatus;
@@ -32,8 +35,6 @@ interface Props {
   onOpenProfiles: () => void;
 }
 
-let nextStation = 1;
-
 export function Status({ status, profiles, error, visible, onDismissError, onOpenProfiles }: Props) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -41,8 +42,7 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   const [chosen, setChosen] = useState<string>();
   const [policy, setPolicy] = useState<Policy>();
   const [list, setList] = useState<RuleList>();
-  const [stations, setStations] = useState<Station[]>([]);
-  const [selectedStation, setSelectedStation] = useState<number>();
+  const [shown, setShown] = useState<Checked>();
   const [target, setTarget] = useState("");
   const [checkError, setCheckError] = useState<string>();
   const [, tick] = useState(0);
@@ -53,13 +53,14 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   const running = s === "Connecting" || s === "Connected" || s === "Reconnecting";
   const onActive = running && selected?.id === status.profileId;
   const shownError = actionError ?? error;
+  const lastError = status.lastError && errorText(status.lastError.code, status.lastError.message);
 
   useEffect(() => setBusy(false), [s]);
-  useEffect(() => on<ErrorInfo>("warning", (w) => setWarning(w.message)), []);
+  useEffect(() => on<ErrorInfo>("warning", (w) => setWarning(errorText(w.code, w.message))), []);
   useEffect(() => {
     if (s !== "Connected") return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
   }, [s]);
 
   // The plan describes the running session's profile, else the picked one; refetch when Status comes back into view.
@@ -104,10 +105,8 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
     const kind = kindOf(value);
     try {
       const result = await api.explain(selected.id, kind, value);
-      const id = nextStation++;
-      // Re-checking a target moves it to the end instead of adding a second station.
-      setStations((all) => [...all.filter((x) => x.value !== value), { id, value, kind, result }].slice(-12));
-      setSelectedStation(id);
+      // A link to an address comes back as that address: show it as one.
+      setShown({ value: result.target ?? value, kind: kind === "domain" && result.target ? kindOf(result.target) : kind, result });
       setTarget("");
     } catch (e) {
       setCheckError(message(e));
@@ -117,69 +116,68 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   if (profiles.length === 0) {
     return (
       <div className="status-empty">
-        <h1>No profiles yet</h1>
-        <p>Import a configuration from your server (.conf, .ovpn or a vpn:// link) to connect.</p>
-        <button onClick={onOpenProfiles}>Import a profile</button>
+        <h1>{t("common.noProfiles")}</h1>
+        <p>{t("status.emptyText")}</p>
+        <button onClick={onOpenProfiles}>{t("status.importProfile")}</button>
       </div>
     );
   }
 
   // Tracks: the heavy one carries "everything else"; listed rules ride the other.
   const mode = policy?.mode ?? "blacklist";
-  const rules = list ? `${list.rules.length} ${list.rules.length === 1 ? "rule" : "rules"} · ${list.name}` : "Listed rules";
-  const local = policy?.allowLocalNetwork ? " + local network" : "";
+  const rules = list ? `${t("count.rules", { n: list.rules.length })} · ${list.name}` : t("plan.listedRules");
+  const local = policy?.allowLocalNetwork ? t("plan.plusLocal") : "";
   const killSwitch = (running ? active : selected)?.killSwitch ?? true;
   const blocked = s === "Reconnecting" && killSwitch;
   const vpnUp = s === "Connected" || blocked;
 
-  const vpn: Track = { title: "VPN", note: "", look: "idle", heavy: false };
-  const direct: Track = { title: "Direct", note: "", look: "ink", heavy: false };
+  const vpn: Track = { title: t("plan.vpn"), note: "", look: "idle", heavy: false };
+  const direct: Track = { title: t("plan.direct"), note: "", look: "ink", heavy: false };
   const policyNotes = () => {
-    if (mode === "whitelist") return { v: rules, d: `Everything else${local}` };
-    if (mode === "off") return { v: "Everything", d: policy?.allowLocalNetwork ? "Local network only" : "Nothing" };
-    return { v: "Everything else", d: `${rules}${local}` };
+    if (mode === "whitelist") return { v: rules, d: `${t("plan.everythingElse")}${local}` };
+    if (mode === "off") return { v: t("plan.everything"), d: policy?.allowLocalNetwork ? t("plan.localOnly") : t("plan.nothing") };
+    return { v: t("plan.everythingElse"), d: `${rules}${local}` };
   };
   const n = policyNotes();
   if (s === "Connected") {
     Object.assign(vpn, { note: n.v, look: "go", heavy: mode !== "whitelist" });
     Object.assign(direct, { note: n.d, heavy: mode === "whitelist" });
   } else if (s === "Connecting") {
-    Object.assign(vpn, { note: "Connecting…", look: "wait" });
+    Object.assign(vpn, { note: t("state.Connecting"), look: "wait" });
     Object.assign(direct, { note: n.d });
   } else if (blocked) {
-    Object.assign(vpn, { note: "Blocked until reconnected", look: "blocked", heavy: mode !== "whitelist" });
+    Object.assign(vpn, { note: t("status.blockedNote"), look: "blocked", heavy: mode !== "whitelist" });
     Object.assign(direct, { note: n.d });
   } else if (s === "Reconnecting") {
-    Object.assign(vpn, { note: "Down, reconnecting", look: "wait" });
-    Object.assign(direct, { note: "Everything, until reconnected", heavy: true });
+    Object.assign(vpn, { note: t("status.downReconnecting"), look: "wait" });
+    Object.assign(direct, { note: t("status.everythingUntil"), heavy: true });
   } else {
-    Object.assign(vpn, { note: "Not connected" });
-    Object.assign(direct, { note: "Everything", heavy: true });
+    Object.assign(vpn, { note: t("status.notConnected") });
+    Object.assign(direct, { note: t("plan.everything"), heavy: true });
   }
-  if (mode === "off" && direct.note === "Nothing") direct.look = "idle";
+  if (mode === "off" && direct.note === t("plan.nothing")) direct.look = "idle";
 
   const lamp = running ? (s === "Connected" ? "go" : blocked ? "blocked" : "wait") : s === "Failed" ? "blocked" : "off";
   const subtitle = (() => {
     if (s === "Reconnecting") {
-      const why = status.lastError ? `: ${status.lastError.message}` : "";
-      return `Attempt ${status.attempt}${why}`;
+      const why = lastError ? `: ${lastError}` : "";
+      return `${t("status.attempt", { n: status.attempt })}${why}`;
     }
     if (running && active) return `${active.name} · ${protocolLabel(active)}${s === "Connected" ? ` · ${duration(status.startedAt)}` : ""}`;
-    if (s === "Failed" && status.lastError) return status.lastError.message;
-    return "Traffic goes directly, not through the VPN";
+    if (s === "Failed" && lastError) return lastError;
+    return t("status.directNow");
   })();
-  const shown = stations.find((x) => x.id === selectedStation);
 
   return (
     <div className="status">
       <div className="state-bar">
         <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
         <div className="state-text" aria-live="polite">
-          <h1>{labels[s]}</h1>
+          <h1>{t(`state.${s}`)}</h1>
           <p title={subtitle}>{subtitle}</p>
         </div>
         <div className="state-actions">
-          <select aria-label="Profile" value={selected?.id} onChange={(e) => setChosen(e.target.value)} disabled={busy}>
+          <select aria-label={t("common.profile")} value={selected?.id} onChange={(e) => setChosen(e.target.value)} disabled={busy}>
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} · {protocolLabel(p)}
@@ -188,7 +186,7 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
           </select>
           {!onActive && selected && (
             <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || s === "Connecting" || s === "Reconnecting"}>
-              Connect
+              {t("common.connect")}
             </button>
           )}
           {running && (
@@ -197,7 +195,7 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
               onClick={() => void act(() => (s === "Reconnecting" ? api.cancelReconnect() : api.disconnect()))}
               disabled={busy}
             >
-              {s === "Reconnecting" ? "Stop reconnecting" : s === "Connecting" ? "Cancel" : "Disconnect"}
+              {s === "Reconnecting" ? t("status.stopReconnecting") : s === "Connecting" ? t("common.cancel") : t("common.disconnect")}
             </button>
           )}
         </div>
@@ -205,19 +203,19 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
 
       {blocked && (
         <div className="banner warn" role="status">
-          <span>Kill switch is on: traffic that should use the VPN is blocked until it is back. Listed direct targets still work.</span>
+          <span>{t("status.ksBlocked")}</span>
         </div>
       )}
       {s === "Reconnecting" && !killSwitch && (
         <div className="banner warn" role="status">
-          <span>Kill switch is off: all traffic goes around the VPN until it is back.</span>
+          <span>{t("status.ksOff")}</span>
         </div>
       )}
       {warning && (
         <div className="banner warn" role="status">
           <span>{warning}</span>
           <button className="link" onClick={() => setWarning(undefined)}>
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -231,12 +229,12 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
               onDismissError();
             }}
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
 
-      <TrackPlan vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} stations={stations} selected={selectedStation} onSelect={setSelectedStation} />
+      <TrackPlan vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />
 
       <form
         className="check"
@@ -246,9 +244,9 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         }}
       >
         <label className="sr-only" htmlFor="check-target">
-          Site, IP address or application to check
+          {t("status.checkLabel")}
         </label>
-        <input id="check-target" placeholder="Check where a site or IP goes, e.g. youtube.com" value={target} onChange={(e) => setTarget(e.target.value)} />
+        <input id="check-target" placeholder={t("status.checkPlaceholder")} value={target} onChange={(e) => setTarget(e.target.value)} />
         <button
           type="button"
           className="secondary"
@@ -259,32 +257,30 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
               .catch((e) => setCheckError(message(e)))
           }
         >
-          Choose app…
+          {t("status.chooseApp")}
         </button>
         <button type="submit" className="secondary" disabled={!target.trim()}>
-          Check
+          {t("status.check")}
         </button>
-        {stations.length > 0 && (
-          <button type="button" className="link" onClick={() => setStations([])}>
-            Clear plan
-          </button>
-        )}
       </form>
       <div className="check-result" role="status">
         {checkError && <p className="err">{checkError}</p>}
         {shown && !checkError && (
           <p>
-            <strong>{shown.kind === "app" ? shown.value.split(/[\\/]/).pop() : shown.value}</strong> {shown.result.action === "tunnel" ? "uses the VPN" : "goes direct"}
+            <strong>{shown.kind === "app" ? shown.value.split(/[\\/]/).pop() : shown.value}</strong>{" "}
+            {shown.result.action === "tunnel" ? t("status.usesVpn") : t("status.goesDirect")}
             {shown.result.matchedRule ? (
               <>
-                {" "}
-                because of the rule <strong className="rule">{shown.result.matchedRule.value}</strong>
+                {` ${t("status.becauseRule")} `}
+                <strong className="rule">{shown.result.matchedRule.value}</strong>
                 {shown.result.matchedRule.comment && ` (${shown.result.matchedRule.comment})`}.
               </>
             ) : (
-              " because no rule matches."
+              ` ${t("status.noRule")}`
             )}
-            {shown.kind === "domain" && <span className="muted"> Resolves to {shown.result.resolvedIPs?.length ? shown.result.resolvedIPs.join(", ") : "no address (lookup failed)"}.</span>}
+            {shown.kind === "domain" && (
+              <span className="muted"> {t("status.resolvesTo", { ips: shown.result.resolvedIPs?.length ? shown.result.resolvedIPs.join(", ") : t("status.lookupFailed") })}</span>
+            )}
             {shown.result.sharedIPWarning && <span className="warn-text"> {shown.result.sharedIPWarning}</span>}
           </p>
         )}
@@ -294,26 +290,26 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
 
       <dl className="summary">
         <div>
-          <dt>Mode</dt>
-          <dd>{policy ? modeLabel[policy.mode] : "—"}</dd>
+          <dt>{t("status.mode")}</dt>
+          <dd>{policy ? t(`mode.${policy.mode}`) : "—"}</dd>
         </div>
         <div>
-          <dt>Rule set</dt>
-          <dd title={list && `${list.name}, ${list.rules.length} rules`}>{list && mode !== "off" ? `${list.rules.length} · ${list.name}` : "—"}</dd>
+          <dt>{t("status.ruleSet")}</dt>
+          <dd title={list && `${list.name}, ${t("count.rules", { n: list.rules.length })}`}>{list && mode !== "off" ? `${list.rules.length} · ${list.name}` : "—"}</dd>
         </div>
         <div>
-          <dt>Kill switch</dt>
+          <dt>{t("status.killSwitch")}</dt>
           <dd>
             <span className={`lamp small lamp-${killSwitch ? "go" : "off"}`} aria-hidden="true" />
-            {killSwitch ? "On" : "Off"}
+            {killSwitch ? t("common.on") : t("common.off")}
           </dd>
         </div>
         <div>
-          <dt>Received</dt>
+          <dt>{t("status.received")}</dt>
           <dd>{s === "Connected" ? formatBytes(status.bytesDown) : "—"}</dd>
         </div>
         <div>
-          <dt>Sent</dt>
+          <dt>{t("status.sent")}</dt>
           <dd>{s === "Connected" ? formatBytes(status.bytesUp) : "—"}</dd>
         </div>
       </dl>

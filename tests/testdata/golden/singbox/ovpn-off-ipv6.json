@@ -18,7 +18,7 @@
     {
       "type": "tun",
       "tag": "tun-in",
-      "interface_name": "cvpn-tun",
+      "interface_name": "CustomVPNClient-Rules",
       "address": [
         "198.18.0.1/30",
         "fdfe:dcba:9876::1/126"

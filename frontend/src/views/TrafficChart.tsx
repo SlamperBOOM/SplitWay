@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { formatBytes, on, type State } from "../api";
+import { t } from "../i18n";
 
 const WINDOW = 300; // samples kept: 5 minutes at the service's one traffic event per second
 const H = 64; // plot height
@@ -7,7 +8,7 @@ const PAD = 6; // room above the top grid line for the received line's stroke
 
 type Sample = { down: number; up: number }; // bytes in the second before the event
 
-const rate = (n: number) => `${formatBytes(n)}/s`;
+const rate = (n: number) => `${formatBytes(n)}${t("unit.perSecond")}`;
 
 // The smallest 1-2-5 step, in the unit formatBytes will print, at or above n, so the top grid label reads round.
 function niceMax(n: number) {
@@ -19,7 +20,7 @@ function niceMax(n: number) {
 
 const ago = (i: number, n: number) => {
   const s = n - 1 - i;
-  return s === 0 ? "now" : s < 60 ? `${s} s ago` : `${Math.floor(s / 60)} min ${s % 60} s ago`;
+  return s === 0 ? t("chart.now") : s < 60 ? t("chart.secAgo", { s }) : t("chart.minAgo", { m: Math.floor(s / 60), s: s % 60 });
 };
 
 /** Received and sent speed over the last five minutes of this session. */
@@ -85,20 +86,20 @@ export function TrafficChart({ state }: { state: State }) {
   };
   const readable = live && n >= 2;
   const at = hover ?? n - 1;
-  const spoken = readable ? `${ago(at, n)}: received ${rate(samples[at].down)}, sent ${rate(samples[at].up)}` : "";
+  const spoken = readable ? t("chart.spoken", { when: ago(at, n), down: rate(samples[at].down), up: rate(samples[at].up) }) : "";
 
   return (
-    <section className="traffic" aria-label="Speed">
+    <section className="traffic" aria-label={t("chart.speed")}>
       <div className="traffic-key">
         <span className="key key-down">
           <span className="swatch" aria-hidden="true" />
-          Received <strong>{live && now ? rate((shown ?? now).down) : "—"}</strong>
+          {t("status.received")} <strong>{live && now ? rate((shown ?? now).down) : "—"}</strong>
         </span>
         <span className="key key-up">
           <span className="swatch" aria-hidden="true" />
-          Sent <strong>{live && now ? rate((shown ?? now).up) : "—"}</strong>
+          {t("status.sent")} <strong>{live && now ? rate((shown ?? now).up) : "—"}</strong>
         </span>
-        <span className="traffic-when">{shown && hover !== undefined ? ago(hover, n) : live ? "last 5 min" : ""}</span>
+        <span className="traffic-when">{shown && hover !== undefined ? ago(hover, n) : live ? t("chart.last5") : ""}</span>
       </div>
       <div className="traffic-plot" ref={box}>
         <svg
@@ -109,7 +110,7 @@ export function TrafficChart({ state }: { state: State }) {
             ? {
                 role: "slider",
                 tabIndex: 0,
-                "aria-label": `Speed over the last 5 minutes, highest received ${rate(peak)}. Arrow keys step through the seconds.`,
+                "aria-label": t("chart.aria", { peak: rate(peak) }),
                 "aria-valuemin": 0,
                 "aria-valuemax": n - 1,
                 "aria-valuenow": at,
@@ -118,7 +119,7 @@ export function TrafficChart({ state }: { state: State }) {
                 onFocus: () => setHover(n - 1),
                 onBlur: () => setHover(undefined),
               }
-            : { role: "img", "aria-label": live ? "Waiting for traffic." : "Speed appears while connected." })}
+            : { role: "img", "aria-label": live ? t("chart.waiting") : t("chart.appears") })}
           onPointerMove={pick}
           onPointerLeave={(e) => document.activeElement !== e.currentTarget && setHover(undefined)}
         >
@@ -136,14 +137,14 @@ export function TrafficChart({ state }: { state: State }) {
             </>
           ) : (
             <text className="axis" x={w / 2} y={PAD + H / 2} textAnchor="middle" dominantBaseline="middle">
-              {live ? "Waiting for traffic…" : "Speed appears while connected."}
+              {live ? t("chart.waiting") : t("chart.appears")}
             </text>
           )}
           <text className="axis" x={0} y={PAD + H + 15}>
-            5 min ago
+            {t("chart.fiveMinAgo")}
           </text>
           <text className="axis" x={w} y={PAD + H + 15} textAnchor="end">
-            now
+            {t("chart.now")}
           </text>
         </svg>
       </div>

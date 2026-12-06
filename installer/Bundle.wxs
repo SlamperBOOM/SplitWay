@@ -11,10 +11,23 @@
           UpgradeCode="3A6E9D24-7C1B-4F85-B0E2-91D4C8A57F06" DisableModify="yes"
           IconSourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico">
     <BootstrapperApplication>
-      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" LicenseUrl="" SuppressOptionsUI="yes" ShowVersion="yes" />
+      <!-- theme.xml: the stock hyperlink theme plus the "desktop shortcut" checkbox on the install
+           page and the "delete my data" one on the uninstall page; logo.png comes from tools/mkicon. -->
+      <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" ThemeFile="$(sys.SOURCEFILEDIR)theme.xml"
+          LogoFile="$(sys.SOURCEFILEDIR)logo.png" LicenseUrl="" SuppressOptionsUI="yes" ShowVersion="yes" />
     </BootstrapperApplication>
+    <!-- Unticked by default: uninstall keeps the data unless the user asks. Overridable so a lab
+         run can pass RemoveUserData=1 to a quiet /uninstall. -->
+    <Variable Name="RemoveUserData" Type="numeric" Value="0" bal:Overridable="yes" />
+    <!-- Ticked by default on the install page; a quiet install takes DesktopShortcut=0 to skip it. -->
+    <Variable Name="DesktopShortcut" Type="numeric" Value="1" bal:Overridable="yes" />
+    <!-- "Launch" on the success page: setup closes a running GUI (CustomVPNClient.wxs). -->
+    <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]CustomVPNClient\vpnui.exe" />
     <Chain>
-      <MsiPackage Id="CustomVPNClient" SourceFile="$(var.ClientMsi)" />
+      <MsiPackage Id="CustomVPNClient" SourceFile="$(var.ClientMsi)">
+        <MsiProperty Name="REMOVEUSERDATA" Value="[RemoveUserData]" />
+        <MsiProperty Name="DESKTOPSHORTCUT" Value="[DesktopShortcut]" />
+      </MsiPackage>
     </Chain>
   </Bundle>
 </Wix>

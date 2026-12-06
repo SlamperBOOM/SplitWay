@@ -11,7 +11,10 @@ import (
 
 // DCOAdapter is the client's own ovpn-dco adapter, created with tapctl.exe and named so it
 // never collides with an adapter of a separately installed OpenVPN (002 research R3, FR-005).
-const DCOAdapter = "cvpn-ovpn"
+const DCOAdapter = "CustomVPNClient-OpenVPN"
+
+// OldDCOAdapter is DCOAdapter's name before 0.3.0; vpnsvc install deletes it on upgrade.
+const OldDCOAdapter = "cvpn-ovpn"
 
 // LegacyDCOAdapter is the adapter of the official OpenVPN that 0.1.x used; recovery removes only
 // the client's own exit route from it (002 research R5).

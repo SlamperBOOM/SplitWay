@@ -18,7 +18,7 @@ $res = Join-Path $lab ("results\dns-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 $work = Join-Path $env:TEMP 'cvpn-dns'
 New-Item -ItemType Directory -Force (Split-Path $res), $work | Out-Null
 $script:fails = 0
-$ours = @('cvpn-tun', 'cvpn-awg', 'cvpn-ovpn')
+$ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Check([string]$what, [bool]$ok, [string]$detail) {

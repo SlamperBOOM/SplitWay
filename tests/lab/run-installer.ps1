@@ -15,7 +15,7 @@
 # -AfterReboot (V15): the GUI started at logon hidden in the tray and the service connected the
 # last profile (judged from the service log since boot); then
 # both settings are turned off again and the logon entry must be gone.
-# -Uninstall: the bundle's /uninstall; service, files, shortcut, logon entry, the cvpn-* adapters
+# -Uninstall: the bundle's /uninstall; service, files, shortcut, logon entry, the CustomVPNClient-* adapters
 # must be gone; the ovpn-dco driver package is gone unless an official OpenVPN is installed
 # (feature 002 FR-006, then the official OpenVPN must still start).
 # Feature 002: every engine ships inside the client. The install checks also require that no
@@ -149,7 +149,7 @@ try {
         Check 'shortcut removed' (-not (Test-Path $shortcut)) ''
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
         Check 'no engine process left' (@(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
-        Check 'no cvpn adapters left' (@(Get-NetAdapter -Name cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
+        Check 'no own adapters left' (@(Get-NetAdapter -Name CustomVPNClient-AmneziaWG, CustomVPNClient-OpenVPN, cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
         $official = $shared -or (Test-Path 'HKLM:\SOFTWARE\OpenVPN') # the FR-006 keep rule
         # Only the package the client recorded counts; an official program may leave its own.
         $dco = [bool]$ourInf -and [bool]((& pnputil.exe /enum-drivers) -match "\b$([regex]::Escape($ourInf))\b")
@@ -293,7 +293,7 @@ try {
         Check "file $f" (Test-Path (Join-Path $dest $f)) ''
     }
     Check 'Start menu shortcut' (Test-Path $shortcut) $shortcut
-    Check 'adapter cvpn-ovpn created' ([bool](Get-NetAdapter -Name cvpn-ovpn -ErrorAction SilentlyContinue)) ''
+    Check 'adapter CustomVPNClient-OpenVPN created' ([bool](Get-NetAdapter -Name CustomVPNClient-OpenVPN -ErrorAction SilentlyContinue)) ''
     Check 'driver record' ([bool](Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue)) ''
     foreach ($n in 'OpenVPN', 'AmneziaWG') {
         $now = Test-Path "$env:ProgramFiles\$n"

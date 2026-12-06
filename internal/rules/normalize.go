@@ -57,7 +57,10 @@ func Normalize(r Rule) (Rule, error) {
 	if err != nil {
 		return r, err
 	}
-	return Rule{Kind: r.Kind, Value: v, Comment: r.Comment}, nil
+	if r.Source != "" && !presetID.MatchString(r.Source) {
+		return r, fmt.Errorf("invalid preset id %q", r.Source)
+	}
+	return Rule{Kind: r.Kind, Value: v, Comment: r.Comment, Source: r.Source}, nil
 }
 
 // normalizeHost validates an RFC 1123 hostname and lowercases it.
@@ -108,8 +111,9 @@ func validLabel(l string) bool {
 
 // normalizeAppPath accepts an absolute drive (C:\...) or UNC (\\server\share\...) path to an
 // .exe and returns it cleaned with backslashes. Case is kept; Key compares case-insensitively.
+// Explorer's "Copy as path" wraps the path in quotes; Windows file names never contain them.
 func normalizeAppPath(p string) (string, error) {
-	p = strings.ReplaceAll(p, "/", `\`)
+	p = strings.ReplaceAll(strings.Trim(p, `"`), "/", `\`)
 	var prefix, rest string
 	switch {
 	case len(p) >= 3 && isLetter(p[0]) && p[1] == ':' && p[2] == '\\':

@@ -71,6 +71,7 @@ func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportRe
 	for _, r := range out {
 		seen[r.Key()] = true
 	}
+	own := OwnRules(out)
 	res := ImportResult{Errors: []LineError{}}
 	for i, raw := range strings.Split(content, "\n") {
 		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
@@ -83,11 +84,12 @@ func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportRe
 			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: err.Error()})
 		case seen[r.Key()]:
 			res.Skipped++
-		case len(out) >= MaxRules:
-			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: fmt.Sprintf("list is full (%d rules)", MaxRules)})
+		case own >= MaxRules || len(out) >= MaxListRules:
+			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: fmt.Sprintf("list is full (%d rules of your own)", MaxRules)})
 		default:
 			seen[r.Key()] = true
 			out = append(out, r)
+			own++
 			res.Added++
 		}
 	}
@@ -97,7 +99,9 @@ func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportRe
 var exportOrder = map[Kind]int{App: 0, IP: 1, Domain: 2, DomainWildcard: 3, CIDR: 4}
 
 // ExportText writes rules grouped by kind in precedence order, each group sorted, comments
-// preserved. ImportText(nil, ExportText(l)) yields l in export order.
+// preserved. ImportText(nil, ExportText(l)) yields l in export order. Preset rules are exported
+// like the user's own: the text format has no place for their source, so imported back they
+// become own rules (documented in the user guide).
 func ExportText(rs []Rule) string {
 	sorted := slices.Clone(rs)
 	slices.SortStableFunc(sorted, func(a, b Rule) int {

@@ -13,6 +13,7 @@ import (
 
 // Explanation is the rules.explain result (FR-013).
 type Explanation struct {
+	Target          string       `json:"target,omitempty"` // what was checked after normalization, e.g. the host of a pasted link
 	Action          rules.Action `json:"action"`
 	MatchedRule     *rules.Rule  `json:"matchedRule,omitempty"`
 	ResolvedIPs     []netip.Addr `json:"resolvedIPs,omitempty"`
