@@ -85,11 +85,11 @@ The user imports a profile from a QR code image (a screenshot or a photo saved a
 
 **Acceptance Scenarios**:
 
-1. **Given** a PNG or JPEG with a QR code of a supported profile, **When** the user chooses "Import from QR image", **Then** the profile is imported exactly as if its text had been pasted.
-2. **Given** an image without a readable QR code, **When** the user imports it, **Then** the client says no QR code was found and stores nothing.
+1. *(removed 2026-12-07, T144: QR codes are a phone workflow)* **Given** a PNG or JPEG with a QR code of a supported profile, **When** the user chooses "Import from QR image", **Then** the profile is imported exactly as if its text had been pasted.
+2. *(removed 2026-12-07, T144: QR codes are a phone workflow)* **Given** an image without a readable QR code, **When** the user imports it, **Then** the client says no QR code was found and stores nothing.
 3. **Given** the clipboard holds a `vpn://` link or a config, **When** the window gains focus, **Then** a dismissible banner offers to import it; the clipboard content is not sent to the service until the user accepts.
 4. **Given** the user dismissed the banner for some clipboard content, **When** the window gains focus again with the same content, **Then** no banner appears.
-5. **Given** the clipboard holds a picture with a QR code of a supported profile (added 2026-12-05 at the user's request), **When** the user presses Ctrl+V on Profiles or chooses "Paste QR image", **Then** the profile is imported as from a file; a picture without a readable QR code gives the same message as a file.
+5. *(removed 2026-12-07, T144: QR codes are a phone workflow)* **Given** the clipboard holds a picture with a QR code of a supported profile (added 2026-12-05 at the user's request), **When** the user presses Ctrl+V on Profiles or chooses "Paste QR image", **Then** the profile is imported as from a file; a picture without a readable QR code gives the same message as a file.
 
 ---
 
@@ -215,6 +215,26 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 
 ---
 
+### User Story 13 - The OpenVPN adapter exists only while connected (Priority: P2)
+
+Added 2026-12-07 at the user's request. Before, `vpnsvc install` created a permanent ovpn-dco adapter `CustomVPNClient-OpenVPN` that stayed in Network Connections all the time. Now the installer always installs everything (no protocol choice) and the adapter exists only while an OpenVPN session runs, like the AmneziaWG and rules adapters.
+
+**Why this priority**: A permanent adapter of a VPN client in Network Connections confuses users and other software; nothing of the client should be visible while disconnected.
+
+**Independent Test**: After install or upgrade there is no `CustomVPNClient-OpenVPN` (nor 0.1.x `cvpn-ovpn`) and the ovpn-dco driver package is in the driver store; connecting an OpenVPN profile creates the adapter, disconnecting removes it; a reconnect after a server outage keeps it between attempts; after killing `vpnsvc.exe` while connected, the restarted service leaves no adapter; with the driver package removed, connect fails with `DRIVER_MISSING` and Repair restores it.
+
+**Acceptance Scenarios**:
+
+1. **Given** a fresh install or an upgrade from 0.3.x, **When** setup finishes, **Then** no client adapter is in Network Connections and the ovpn-dco driver package is installed.
+2. **Given** no session, **When** the user connects an OpenVPN profile, **Then** the adapter is created before `openvpn.exe` starts and the connect time stays within 001 SC-007.
+3. **Given** an OpenVPN session, **When** it ends (user disconnect, failed connect, rejected password, another profile connected, failover to another profile), **Then** the adapter is deleted before the session reports Disconnected; between reconnect attempts it stays.
+4. **Given** the service crashed while connected, **When** it starts again, **Then** recovery deletes the left-over adapter.
+5. **Given** the driver package was removed from the driver store, **When** the user connects an OpenVPN profile, **Then** the connect fails with `DRIVER_MISSING` and the message points to Repair in Windows Settings > Apps.
+
+Dropped with this story (2026-12-07): the install-time protocol checkboxes (old US13, T125-T134) and User Story 14 (a notice when a deleted adapter is recreated, T135-T141): the adapter is created on every connect, so its reappearance needs no notice. Proxy protocols need nothing installed.
+
+---
+
 ### Edge Cases
 
 - Tray: the GUI starts with `--tray` before the service is up; the tray shows "service not reachable" and updates when the link comes up.
@@ -236,7 +256,7 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 - **FR-004** (US2): The redesign MUST keep every v1 action, MUST meet WCAG 2.2 AA contrast in light and dark mode, and MUST be documented in `DESIGN.md`.
 - **FR-005** (US3): Every user-visible string in the GUI and tray MUST come from a translation table with English and Russian entries; the Russian table MUST be checked for completeness at build time.
 - **FR-006** (US3): Language choice is "system" (default), "en" or "ru", stored in settings; known service error codes MUST be translated in the GUI.
-- **FR-007** (US4): The GUI MUST decode QR codes from PNG and JPEG files up to 10 MB, and from a picture on the clipboard (CF_DIBV5/CF_DIB, up to 10 MB), and import the decoded text through the existing `profile.import` method.
+- **FR-007** (US4) *(removed 2026-12-07, T144: QR codes are a phone workflow)*: The GUI MUST decode QR codes from PNG and JPEG files up to 10 MB, and from a picture on the clipboard (CF_DIBV5/CF_DIB, up to 10 MB), and import the decoded text through the existing `profile.import` method.
 - **FR-008** (US4): The GUI MUST offer clipboard import only for text up to 1 MiB that looks like a supported profile; it MUST NOT send clipboard content anywhere before the user accepts.
 - **FR-009** (US5): Presets MUST be text files in the rule text format under `rules/presets/`, embedded in the service, each with id, name, description, recommended mode, version and source.
 - **FR-010** (US5): Applying a preset MUST tag its rules with the preset id so re-applying replaces only that preset's rules; user rules MUST NOT be changed.
@@ -250,24 +270,27 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 - **FR-018** (US8): Each profile MAY name one backup profile; failover MUST happen only after 3 consecutive failed reconnect attempts and MUST be announced by a `session.failover` event and a notification.
 - **FR-019** (US9): Backup files MUST be encrypted with AES-256-GCM under a key derived by Argon2id from the user's password (minimum 10 characters) with a random salt; the format MUST be versioned.
 - **FR-020** (US9): Backup import MUST validate every profile with the importer and every rule list with `List.Validate` before changing anything; any failure changes nothing.
-- **FR-021** (US10): Share links MUST be parsed by a pure parser with golden tests; supported: VLESS (tcp, ws, grpc, http/2; tls, reality), VMess (base64 JSON; tcp, ws, grpc; tls), Trojan (tcp, ws, grpc; tls), Shadowsocks (SIP002 and legacy; methods sing-box supports). Anything else MUST be rejected with the reason.
+- **FR-021** (US10): Share links MUST be parsed by a pure parser with golden tests; supported: VLESS (tcp, ws, grpc, http/2; tls, reality), VMess (base64 JSON; tcp, ws, grpc; tls), Trojan (tcp, ws, grpc; tls), Shadowsocks (SIP002 and legacy; methods sing-box supports), Hysteria2 (`hysteria2://`, `hy2://`; salamander obfuscation; added 2026-12-07, T145). Anything else MUST be rejected with the reason.
 - **FR-022** (US10): Proxy profiles MUST run as a sing-box outbound inside the existing data plane (engine.Exit.Outbound); no new process.
 - **FR-023** (US11): A subscription MUST store its URL in the secret store; refresh interval MUST come from `profile-update-interval` (hours, default 24, minimum 1) and MUST be user-configured (Constitution VI).
 - **FR-024** (US11): Subscription profiles MUST be matched across refreshes by protocol, server, port and user id/password hash so local settings survive a refresh.
+- **FR-025** (US13): Setup MUST install every engine and the ovpn-dco driver package without creating a network adapter, and MUST delete the client's OpenVPN adapters an older version left (`CustomVPNClient-OpenVPN`, `cvpn-ovpn`).
+- **FR-026** (US13): The OpenVPN engine MUST create its adapter at connect and the session MUST delete it when the session ends, not between reconnect attempts; service start recovery MUST delete a left-over adapter; uninstall keeps removing the adapter and the driver (002 FR-006).
+- **FR-027** (US13): When the ovpn-dco driver package is not in the driver store, an OpenVPN connect MUST fail with `DRIVER_MISSING` before running `tapctl`, with a message pointing to Repair.
 
 ### Key Entities
 
 - **Settings** (extended): `notifications` (bool, default true), `language` ("system" | "en" | "ru"), `updateCheck` ("unset" | "on" | "off"), `skippedVersion` (string), `lastUpdateCheck` (time), `presetUpdates` (bool, default false), `keepRunning` (bool, default false).
 - **Rule** (extended): `source` (preset id, empty for user rules).
 - **Preset**: id, name, description, mode hint (blacklist | whitelist), version (date), source note, rules.
-- **Profile** (extended): `failoverProfileId` (optional), `subscriptionId` (optional), new protocols `vless`, `vmess`, `trojan`, `shadowsocks`.
+- **Profile** (extended): `failoverProfileId` (optional), `subscriptionId` (optional), new protocols `vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`.
 - **Backup**: format "cvpn-backup", version 1, KDF parameters, salt, nonce, ciphertext of {profiles+secrets, policies, lists, settings}.
 - **Subscription**: id, title, URL (secret), interval, last fetch, user info (upload, download, total, expire), profile ids, rejected links with reasons.
 
 ## Success Criteria *(mandatory)*
 
 - **SC-001**: Every tray action takes effect within 1 second of the click; the icon follows the state within 1 second.
-- **SC-002**: A QR image import completes within 2 seconds for a 12-megapixel photo.
+- **SC-002** *(removed 2026-12-07, T144: QR codes are a phone workflow)*: A QR image import completes within 2 seconds for a 12-megapixel photo.
 - **SC-003**: Applying the largest preset to a list takes under 5 seconds and keeps the 001 SC-005 browsing budget.
 - **SC-004**: With update checks and preset updates off, a packet capture of a 24-hour idle run shows no traffic from the client except the VPN itself.
 - **SC-005**: On a 1492-MTU link, AmneziaWG transfers 50 MB without stalls in 5 of 5 runs.
@@ -280,6 +303,5 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 - Windows 11 x64 only, as v1.
 - The project's GitHub repository (owner/name) is set before User Story 6 ships; until then the update check is compiled out.
 - Notifications use the Wails v3 notifications service; if it cannot show notifications for an unpackaged app, the plan falls back to tray balloon notifications.
-- QR decoding runs in the unprivileged GUI; only the decoded text reaches the service.
 - Preset sources are public lists whose licences allow redistribution; each preset file names its source.
 - Test servers or links for the proxy protocols and a test subscription are supplied by the user, stored outside the repository.

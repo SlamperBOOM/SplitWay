@@ -1,0 +1,2 @@
+# expect: hysteria: protocol not supported in this version
+hysteria://203.0.113.51:443?auth=fake#h

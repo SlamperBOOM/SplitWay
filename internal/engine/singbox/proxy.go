@@ -15,7 +15,7 @@ import (
 // ProxyDNS is the exit resolver of proxy profiles, asked over TCP through the outbound.
 var ProxyDNS = netip.MustParseAddr("1.1.1.1")
 
-// Proxy is the adapter for VLESS, VMess, Trojan and Shadowsocks profiles (003 US10): the
+// Proxy is the adapter for VLESS, VMess, Trojan, Shadowsocks and Hysteria2 profiles (003 US10): the
 // protocol runs as an outbound of the data-plane sing-box, so there is no process of its own.
 // Start returns at once; a server that stops answering shows up as failing traffic only.
 // shortcut: no traffic counters and no drop events; read them from sing-box's API if users need them.
@@ -118,8 +118,14 @@ type proxyOut struct {
 	Security       string        `json:"security,omitempty"`
 	AlterID        int           `json:"alter_id,omitempty"`
 	PacketEncoding string        `json:"packet_encoding,omitempty"`
+	Obfs           *obfsOut      `json:"obfs,omitempty"`
 	TLS            *tlsOut       `json:"tls,omitempty"`
 	Transport      *transportOut `json:"transport,omitempty"`
+}
+
+type obfsOut struct {
+	Type     string `json:"type"`
+	Password string `json:"password"`
 }
 
 type tlsOut struct {
@@ -169,6 +175,14 @@ func proxyOutbound(proto profile.Protocol, s profile.ProxySettings, secrets engi
 		o.Type, o.Password = "trojan", secrets[profile.SecretPassword]
 	case profile.Shadowsocks:
 		o.Type, o.Method, o.Password = "shadowsocks", s.Method, secrets[profile.SecretPassword]
+	case profile.Hysteria2:
+		o.Type, o.Password = "hysteria2", secrets[profile.SecretPassword]
+		if s.Obfs != "" {
+			if secrets[profile.SecretObfsPassword] == "" {
+				return nil, engine.Errorf(engine.EngineStartFailed, "the profile's obfuscation password is missing")
+			}
+			o.Obfs = &obfsOut{Type: s.Obfs, Password: secrets[profile.SecretObfsPassword]}
+		}
 	default:
 		return nil, engine.Errorf(engine.EngineStartFailed, "not a proxy profile")
 	}

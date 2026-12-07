@@ -1,0 +1,15 @@
+{
+  "protocol": "hysteria2",
+  "name": "HY2 obfs",
+  "settings": {
+    "server": "hy.example.com",
+    "port": 443,
+    "security": "tls",
+    "insecure": true,
+    "obfs": "salamander"
+  },
+  "secretKeys": [
+    "obfsPassword",
+    "password"
+  ]
+}

@@ -1,0 +1,2 @@
+# expect: hysteria2: obfs gfw is not supported
+hysteria2://fake@203.0.113.51:443?obfs=gfw&obfs-password=x#h

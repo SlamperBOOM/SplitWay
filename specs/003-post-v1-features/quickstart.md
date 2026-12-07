@@ -7,16 +7,49 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 | Q1 | US1 Tray | With two profiles imported and the window hidden, connect, switch profile and disconnect using only the tray; simulate a server outage and observe the icon and notifications; Quit with "Keep VPN running after Quit" on (VPN stays) and off (service stops, opening the app starts it without UAC). |
 | Q2 | US2 Redesign | Walk through every screen in light and dark mode at 100% and 150% scaling; every action from v1 is still reachable, and `DESIGN.md` describes the shipped system. |
 | Q3 | US3 Russian | Switch the language to Russian, walk through every screen, the tray menu, a failed connect and a notification; no English text remains except names, codes and paths. |
-| Q4 | US4 QR and clipboard | Import a profile from a PNG with a QR of a `vpn://` link; snip a QR shown on screen with Win+Shift+S and paste it on Profiles; then copy a `.conf` text and accept the clipboard offer. |
+| Q4 | US4 clipboard | Copy a `.conf` text and accept the clipboard offer; Ctrl+V on Profiles imports copied text. QR import removed 2026-12-07 (T144). |
 | Q5 | US5 Rule presets | Apply the "Russian sites directly" preset to the blacklist of a profile, connect, and confirm a listed Russian site shows the own address while another site shows the VPN address. |
 | Q6 | US6 Update notifications | With a fake release feed returning a newer version, see the offer, skip it, restart, see nothing; change the feed to an even newer version, see the offer again. |
 | Q7 | US7 Reliability | In the lab VM, set the NIC MTU to 1492 and connect an AmneziaWG profile without an `MTU` line; a 50 MB download and a TLS handshake to a large site succeed. |
 | Q8 | US8 Latency and failover | With three profiles, measure latency; set a backup for one profile, block its server, and see the client switch after the threshold. |
 | Q9 | US9 Backup and transfer | Export with a password, uninstall, reinstall, import with the password; every profile connects and every rule list matches. |
 | Q10 | US10 Proxy protocols | Import one link per protocol (VLESS with Reality, VMess over ws, Trojan, Shadowsocks 2022), connect each, confirm the public IP and one blacklist rule. |
+| Q13 | US13 OpenVPN adapter only while connected | After install or upgrade: no `CustomVPNClient-OpenVPN`, no `cvpn-ovpn`, the ovpn-dco package in the driver store. Connect OpenVPN 5 times: the adapter appears, time to Connected compared with 0.3.2; disconnect removes it; a server block keeps it between reconnect attempts; kill `vpnsvc.exe` while connected: no adapter after the service restarts; delete the driver package: `DRIVER_MISSING`, Repair restores it. |
 | Q11 | US11 Happ subscriptions | Add a test subscription with four links (one unsupported), see three profiles and one reported link; change the subscription content and refresh; profiles update and keep their policies. |
 
+## Open points from HANDOFF.md (folded in 2026-12-07, T071)
+
+The handoff note after feature 002 listed these follow-ups; where each stands:
+
+- AWG uses the standard socket bind (WinRIO drops datagrams over 2016 bytes); throughput not
+  measured: T073 (`run-speed.ps1`).
+- Interface MTU fixed at 1420, no handling of links under 1500 (PPPoE): done in T066, the MTU
+  follows the link when the profile has no `MTU` line; checked in the VM by T072.
+- After the server comes back, the first OpenVPN request works about 2.9 s after "Connected"
+  (AWG 0.2 s): T073 looks for the cause in the openvpn log.
+- A newer ovpn-dco version would leave the old driver package in the store: done in T068.
+- `third_party/wf` is a patched copy of `tailscale/wf`: T074.
+- V15 (GUI not running after logon) was a test defect, fixed in `d10f27c`.
+
 ## Results
+
+### T070 — Race detector: passed locally, 2026-12-07
+
+- **How:** WinLibs MinGW-w64 gcc 16.2 installed with winget for the run and uninstalled after it; `tools/check.ps1 -Race`, then `go test -race -count=3` on `internal/session`, `internal/ipc`, `tests/contract`, `tests/integration`, and one `go test -race ./...`.
+- **Result:** one race, in the session tests only: the fake data plane's `starts` and `config` were read without its lock. Fixed with locked accessors; no race in product code. All runs pass.
+
+### Q7, Q13 — US7 and US13: VM run, 2026-12-07 21:30 (installer 0.3.3)
+
+- **How:** bundle `run\us7-13` (`tests/lab/run-us7-13.ps1`): upgrade 0.3.2 to 0.3.3, then `run-adapter`, `run-mtu`, `run-speed`, `run-proxy`.
+- **Q13 install:** passed. After the upgrade no `CustomVPNClient-OpenVPN` and no `cvpn-ovpn`; the driver package recorded and in the store; the adapter gone after each OpenVPN disconnect.
+- **Q13 adapter:** passed. Five connects 5.5-8.2 s, median 5.8 s against 6.3 s for 16 older 0.3.x connects (creating the adapter takes about 1.3 s, deleting about 2 s, so a disconnect takes 2-4 s); server blocked: the adapter stayed through the reconnect attempts, exactly one after the reconnect, gone after the disconnect; `vpnsvc.exe` killed while connected: after the restart no adapter, no openvpn.exe, internet direct. Not run: `DRIVER_MISSING` and Repair (the script skipped them on a stale "shared" driver record left by an old official OpenVPN; the rule now looks only at an installed official OpenVPN).
+- **Q7 MTU:** not run: `run-mtu.ps1` stopped on a script bug (PowerShell `New-Object` argument parsing), fixed.
+- **Rerun, 22:15 and 22:19:** `run-adapter.ps1` and `run-mtu.ps1`, both 0 failures.
+  - **Q13 driver:** passed. Driver package deleted with `pnputil /delete-driver`: connect fails with `DRIVER_MISSING` and the Repair hint, no adapter created; `setup /repair` puts the package back and OpenVPN connects. Five connects again: median 7.8 s against the 6.3 s baseline, within the 3 s allowance.
+  - **Q7 MTU:** passed. NIC at 1492, AmneziaWG config without an `MTU` line: the tunnel MTU is 1420 (link 1492 minus 60 is above 1420), 5 of 5 downloads of 50 MB without a stall (11-122 Mbit/s), TLS to three large sites, `ipconfig /renew` on the NIC under the kill switch works and the session stays Connected (T067).
+- **T073 speed** (single TCP stream to speed.cloudflare.com, medians): direct 27.9 ms, 18.9 down / 36.5 up Mbit/s; OpenVPN 15.9 ms, 80.1 / 42.5; AmneziaWG 17.4 ms, 89.1 / 54.8; VLESS 16.9-17.2 ms, 126-131 / 79-83. The direct path is slower than the tunnels on this lab network. AmneziaWG on the standard socket bind is not slower than OpenVPN with DCO.
+- **T073 first request after a server comes back:** 3.0 s after the session reported Connected. The openvpn log shows the push reply, the ovpn-dco device, "Initialization Sequence Completed" and CONNECTED within the same second, so the wait is not in OpenVPN; it is after Connected, in the data plane kept running through the reconnect (kill switch). Not fixed (no cheap cause found); traffic recovers by itself.
+- **Q10 proxy:** passed with the lab VLESS links (1.6 s to Connected with the kill switch). Hysteria2 checked by the user on a live server outside the script, works.
 
 ### Q8-Q11 — Latency, backup, proxy, subscriptions: VM run, 2026-12-06
 
@@ -36,6 +69,7 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 - **Not run by the user.** The user chose to accept US4 without the manual pass for now.
 - **What covers it:** unit tests decode a QR from a PNG and from a 12 MP picture, read clipboard DIBs (24/32-bit, bottom-up and top-down), and reject oversized or unreadable pictures (cmd/vpnui/qr_test.go, qrclip_test.go, clipboard_test.go). The mock shows the buttons, the Ctrl+V fallback and the clipboard offer.
 - **Not checked:** a real Win+Shift+S snip on the clipboard, and a QR taken by a phone camera.
+- **2026-12-07:** QR import removed (T144); the clipboard text offer and Ctrl+V text import stay.
 
 ### Q5 — Rule presets: lab run dropped, 2026-12-06
 

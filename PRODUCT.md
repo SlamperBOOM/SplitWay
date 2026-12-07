@@ -28,7 +28,7 @@ Four things together, which neighbours such as Amnezia VPN, Hiddify, Happ, and v
 ## Operating Context
 
 - Two parts: a privileged Windows service does all networking; the unprivileged window talks to it over local IPC. If the service is stopped, the window says so and offers "Start service" instead of Connect.
-- Profiles come from `.conf` files (AmneziaWG/WireGuard), Amnezia `vpn://` links, `.ovpn` files, or pasted text. Planned: QR images and one-click clipboard import.
+- Profiles come from `.conf` files (AmneziaWG/WireGuard), Amnezia `vpn://` links, `.ovpn` files, or pasted text. One-click clipboard import.
 - Session states: Disconnected, Connecting, Connected, Reconnecting (with attempt count), Failed (with a reason the user can read).
 - Typical use: the window stays closed; the tray icon shows the state. The window opens for import, rules, settings, and diagnosis.
 - Rule sets are long text lists (hundreds of entries), imported and exported as text, with invalid lines reported by line number.
@@ -37,7 +37,7 @@ Four things together, which neighbours such as Amnezia VPN, Hiddify, Happ, and v
 
 - Shipped (v1, features 001 and 002): AmneziaWG 3.1 and OpenVPN; per-profile mode and rule set; kill switch per profile; reconnect with growing pauses; live rule edits without reconnect; explain/test target; settings (start with Windows, connect on start); log export; self-contained installer.
 - Current GUI views: Status, Profiles, Policy (mode and rule set per profile), Rules, Settings, in one scrolling page (`frontend/src/`).
-- Backlog (`specs/003-post-v1-features/`): tray with state icon and notifications, this redesign, Russian UI, QR/clipboard import, rule presets, server latency and opt-in failover, opt-in update check, settings backup, proxy protocols (VLESS/VMess/Trojan/Shadowsocks), Happ subscriptions.
+- Backlog (`specs/003-post-v1-features/`): tray with state icon and notifications, this redesign, Russian UI, clipboard import, rule presets, server latency and opt-in failover, opt-in update check, settings backup, proxy protocols (VLESS/VMess/Trojan/Shadowsocks), Happ subscriptions.
 - Only one profile is connected at a time. Multiple simultaneous exits are not wanted.
 - The redesign must not change behaviour: every v1 action stays reachable.
 - Protocol-specific UI is not allowed outside a profile's own details (constitution II): adding a protocol must not need GUI changes elsewhere.

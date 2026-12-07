@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"customvpnclient/internal/platform/windows"
@@ -21,6 +23,17 @@ type Input struct {
 	// latency check (FR-017), and nothing else. Not bound to vpnsvc.exe: echo requests sent with
 	// IcmpSendEcho2 did not match an application condition (003 lab run, T084).
 	ProbeTargets []netip.Addr
+}
+
+// DHCPClient is the executable that hosts the Windows DHCP client service: the DHCP permits
+// match only its traffic (003 US7), so no other program can use ports 68 or 546 to leave.
+var DHCPClient = filepath.Join(systemRoot(), "System32", "svchost.exe")
+
+func systemRoot() string {
+	if r := os.Getenv("SystemRoot"); r != "" {
+		return r
+	}
+	return `C:\Windows`
 }
 
 // Weights inside this app's sublayer: the highest matching filter wins.
@@ -70,8 +83,8 @@ func Plan(in Input) ([]windows.Filter, error) {
 			permit("permit tun "+fam, v6, windows.Filter{Interface: in.TunInterface})
 		}
 	}
-	permit("permit dhcp v4", false, windows.Filter{Protocol: 17, LocalPort: 68, RemotePort: 67})
-	permit("permit dhcp v6", true, windows.Filter{Protocol: 17, LocalPort: 546, RemotePort: 547})
+	permit("permit dhcp v4", false, windows.Filter{Protocol: 17, LocalPort: 68, RemotePort: 67, AppPath: DHCPClient})
+	permit("permit dhcp v6", true, windows.Filter{Protocol: 17, LocalPort: 546, RemotePort: 547, AppPath: DHCPClient})
 	for i, a := range in.ProbeTargets {
 		a = a.Unmap()
 		if a.Is4() {

@@ -19,9 +19,10 @@ import (
 	"customvpnclient/internal/store"
 )
 
-// install registers the service and prepares the OpenVPN exit: driver package and the client's
-// own adapter (002 contracts/vpnsvc-install.md). Idempotent; the error names the failed step so
-// the MSI shows it and rolls back (FR-006).
+// install registers the service and installs the ovpn-dco driver package (002
+// contracts/vpnsvc-install.md). It creates no network adapter: the OpenVPN adapter exists only
+// while connected (003 US13), and one an older version left is deleted. Idempotent; the error
+// names the failed step so the MSI shows it and rolls back (FR-006).
 func install() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -37,35 +38,58 @@ func install() error {
 	if e.lockErr != nil {
 		return fmt.Errorf("engines.lock: %w", e.lockErr)
 	}
+	if err := e.lock.VerifyBinary(e.tapctl); err != nil {
+		return fmt.Errorf("verify tapctl.exe: %w", err)
+	}
+	// A major upgrade skips the old version's uninstall, so 0.3.x and older leave their permanent
+	// adapter. Deleted before the driver install, so the old driver package is unused and an
+	// upgrade can remove it.
+	deleted, err := deleteOwnAdapters(e.tapctl)
+	if len(deleted) > 0 || err != nil {
+		installLog(fmt.Sprintf("deleted adapters %q (error %v)", deleted, err))
+	}
 	if err := e.lock.VerifyBinary(e.dcoInf); err != nil {
 		return fmt.Errorf("verify driver package: %w", err)
 	}
 	if err := windows.InstallDcoDriver(e.dcoInf); err != nil {
 		return fmt.Errorf("install ovpn-dco driver: %w", err)
 	}
-	if err := e.lock.VerifyBinary(e.tapctl); err != nil {
-		return fmt.Errorf("verify tapctl.exe: %w", err)
-	}
-	// A major upgrade skips the old version's uninstall, so the adapter under its old name stays.
-	if present(e.tapctl, openvpn.OldDCOAdapter) {
-		out, err := tapctl(e.tapctl, "delete", openvpn.OldDCOAdapter)
-		installLog(fmt.Sprintf("tapctl delete %s: %s (error %v)", openvpn.OldDCOAdapter, strings.TrimSpace(out), err))
-	}
-	if present(e.tapctl, openvpn.DCOAdapter) {
-		return nil
-	}
-	out, err := tapctl(e.tapctl, "create", "--hwid", "ovpn-dco", "--name", openvpn.DCOAdapter)
-	if err != nil {
-		return fmt.Errorf("create adapter %s: %w", openvpn.DCOAdapter, err)
-	}
-	// On a fresh install the adapter was missing right after setup (002 clean VM run, cause
-	// unknown). Wait for it and record what happened; a connect recreates it if still missing.
-	for i := 0; i < 30 && !present(e.tapctl, openvpn.DCOAdapter); i++ {
-		time.Sleep(500 * time.Millisecond)
-	}
-	names, lerr := windows.DcoAdapters(e.tapctl)
-	installLog(fmt.Sprintf("tapctl create: %s; ovpn-dco adapters now: %q (list error %v)", strings.TrimSpace(out), names, lerr))
 	return nil
+}
+
+// ownAdapters picks the client's ovpn-dco adapters, current and 0.1.x names, from the names
+// tapctl lists. Another program's adapter is never touched (002 FR-006).
+func ownAdapters(listed []string) []string {
+	var own []string
+	for _, n := range listed {
+		if strings.EqualFold(n, openvpn.DCOAdapter) || strings.EqualFold(n, openvpn.OldDCOAdapter) {
+			own = append(own, n)
+		}
+	}
+	return own
+}
+
+// deleteOwnAdapters deletes the client's ovpn-dco adapters and waits (at most 10 s each) until
+// tapctl no longer lists them: an adapter can outlive tapctl briefly (002 lab run 2). The caller
+// verified tapctl.exe.
+func deleteOwnAdapters(tapctlPath string) ([]string, error) {
+	names, err := windows.DcoAdapters(tapctlPath)
+	if err != nil {
+		return nil, err
+	}
+	var deleted []string
+	var errs []error
+	for _, n := range ownAdapters(names) {
+		if _, err := tapctl(tapctlPath, "delete", n); err != nil {
+			errs = append(errs, fmt.Errorf("delete adapter %s: %w", n, err))
+			continue
+		}
+		for i := 0; i < 50 && present(tapctlPath, n); i++ {
+			time.Sleep(200 * time.Millisecond)
+		}
+		deleted = append(deleted, n)
+	}
+	return deleted, errors.Join(errs...)
 }
 
 func present(tapctlPath, name string) bool {
@@ -104,15 +128,8 @@ func uninstall() error {
 	e := findEngines()
 	others := true // unknown means keep the driver
 	if e.lock.VerifyBinary(e.tapctl) == nil {
-		if present(e.tapctl, openvpn.DCOAdapter) {
-			_, err := tapctl(e.tapctl, "delete", openvpn.DCOAdapter)
-			note("delete adapter "+openvpn.DCOAdapter, err)
-			// The adapter can outlive tapctl briefly; an install right after (0.2.0/0.2.1 upgrades
-			// still run this) would take the dying adapter for its own (002 lab run 2).
-			for i := 0; i < 50 && present(e.tapctl, openvpn.DCOAdapter); i++ {
-				time.Sleep(200 * time.Millisecond)
-			}
-		}
+		_, err := deleteOwnAdapters(e.tapctl) // normally none: they exist only while connected
+		note("delete adapters", err)
 		o, err := windows.OtherDcoAdapters(e.tapctl, openvpn.DCOAdapter)
 		note("list ovpn-dco adapters", err)
 		others = err != nil || o

@@ -1,0 +1,2 @@
+# expect: hysteria2: certificate pinning (pinSHA256) is not supported
+hysteria2://fake@203.0.113.51:443?insecure=1&pinSHA256=AA:BB#h

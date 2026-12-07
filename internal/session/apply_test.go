@@ -65,7 +65,7 @@ func TestLiveRuleEdit(t *testing.T) {
 	if s := pe.routeSet(t); !strings.Contains(s, "203.0.113.7/32") {
 		t.Fatalf("rule-set at connect lacks the listed IP: %s", s)
 	}
-	if !strings.Contains(pe.dp.config, singbox.RouteSetTag) {
+	if !strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
 		t.Fatal("data plane config does not reference the route rule-set")
 	}
 
@@ -85,8 +85,8 @@ func TestLiveRuleEdit(t *testing.T) {
 		t.Errorf("edit not written: %s", s)
 	}
 	// Nothing else is touched: same data plane, same engine, still Connected (FR-011).
-	if pe.dp.starts != 1 || len(pe.adapters) != 1 || strings.Contains(pe.history(), string(Reconnecting)) {
-		t.Errorf("edit restarted something: data plane starts %d, engines %d, states %s", pe.dp.starts, len(pe.adapters), pe.history())
+	if pe.dp.startCount() != 1 || len(pe.adapters) != 1 || strings.Contains(pe.history(), string(Reconnecting)) {
+		t.Errorf("edit restarted something: data plane starts %d, engines %d, states %s", pe.dp.startCount(), len(pe.adapters), pe.history())
 	}
 }
 
@@ -100,9 +100,9 @@ func TestModeChangeReconnects(t *testing.T) {
 	pe.pol.Mode = rules.Off
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
-	for deadline := time.Now().Add(5 * time.Second); pe.dp.starts < 2 || pe.m.Status().State != Connected; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); pe.dp.startCount() < 2 || pe.m.Status().State != Connected; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("no reconnect for the mode change: starts %d, states %s", pe.dp.starts, pe.history())
+			t.Fatalf("no reconnect for the mode change: starts %d, states %s", pe.dp.startCount(), pe.history())
 		}
 	}
 	if !strings.Contains(pe.history(), "Connected,Reconnecting,Connected") {
@@ -111,7 +111,7 @@ func TestModeChangeReconnects(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(pe.dir, singbox.RouteSetTag+".json")); !os.IsNotExist(err) {
 		t.Errorf("mode off left the rule-set behind: %v", err)
 	}
-	if strings.Contains(pe.dp.config, singbox.RouteSetTag) {
+	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
 		t.Error("mode off config still references the rule-set")
 	}
 }
@@ -171,7 +171,7 @@ func TestEmptyWhitelistWarns(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no WHITELIST_EMPTY warning on connect")
 	}
-	if !strings.Contains(pe.dp.config, `"final": "bypass"`) {
+	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
 		t.Error("whitelist config does not send unlisted traffic direct")
 	}
 	// Adding a rule live clears the condition: no further warning.
@@ -220,7 +220,7 @@ func TestProfilePolicySwitchReconnects(t *testing.T) {
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if !strings.Contains(pe.dp.config, `"final": "bypass"`) {
-		t.Errorf("reconnected config is not the whitelist policy's: %s", pe.dp.config)
+	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
+		t.Errorf("reconnected config is not the whitelist policy's: %s", pe.dp.cfg())
 	}
 }

@@ -23,7 +23,7 @@ var sensitiveKeys = map[string]bool{
 
 var (
 	pemBlock  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----`)
-	shareLink = regexp.MustCompile(`(?i)\b(vless|vmess|trojan|ss|ssr|hysteria2?|tuic)://\S+`)
+	shareLink = regexp.MustCompile(`(?i)\b(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic)://\S+`)
 	// WireGuard/AmneziaWG keys: 32 bytes base64 = 43 chars + '='.
 	wgKeyRe = regexp.MustCompile(`[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=`)
 	// key=value / key: value pairs naming a secret.

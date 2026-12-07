@@ -10,7 +10,7 @@ import (
 // Protocol identifies the VPN protocol of a profile.
 type Protocol string
 
-// Protocols from data-model.md. The four proxy protocols come from share links (003 US10).
+// Protocols from data-model.md. The proxy protocols come from share links (003 US10, T145).
 const (
 	AmneziaWG   Protocol = "amneziawg"
 	OpenVPN     Protocol = "openvpn"
@@ -18,6 +18,7 @@ const (
 	VMess       Protocol = "vmess"
 	Trojan      Protocol = "trojan"
 	Shadowsocks Protocol = "shadowsocks"
+	Hysteria2   Protocol = "hysteria2"
 )
 
 // Profile is a stored VPN connection profile. Settings never contain secrets;
@@ -72,7 +73,7 @@ func (p Profile) endpoint() (host string, port uint16) {
 		if json.Unmarshal(p.Settings, &s) == nil && len(s.Remotes) > 0 {
 			host, port = s.Remotes[0].Host, s.Remotes[0].Port
 		}
-	case VLESS, VMess, Trojan, Shadowsocks:
+	case VLESS, VMess, Trojan, Shadowsocks, Hysteria2:
 		var s ProxySettings
 		if json.Unmarshal(p.Settings, &s) == nil {
 			host, port = s.Server, s.Port
@@ -81,13 +82,15 @@ func (p Profile) endpoint() (host string, port uint16) {
 	return host, port
 }
 
-// IsProxy reports whether p runs as a sing-box outbound (VLESS, VMess, Trojan, Shadowsocks).
+// IsProxy reports whether p runs as a sing-box outbound (VLESS, VMess, Trojan, Shadowsocks,
+// Hysteria2).
 func (p Protocol) IsProxy() bool {
-	return p == VLESS || p == VMess || p == Trojan || p == Shadowsocks
+	return p == VLESS || p == VMess || p == Trojan || p == Shadowsocks || p == Hysteria2
 }
 
 // ProxySettings are the stored settings of a proxy profile (contracts/sharelinks.md). The user id
-// or password lives in the secret store (SecretUUID, SecretPassword).
+// or password lives in the secret store (SecretUUID, SecretPassword; Hysteria2 obfuscation:
+// SecretObfsPassword).
 type ProxySettings struct {
 	Server           string   `json:"server"`
 	Port             uint16   `json:"port"`
@@ -107,4 +110,5 @@ type ProxySettings struct {
 	Cipher           string   `json:"cipher,omitempty"`  // VMess
 	AlterID          int      `json:"alterId,omitempty"` // VMess
 	Method           string   `json:"method,omitempty"`  // Shadowsocks
+	Obfs             string   `json:"obfs,omitempty"`    // Hysteria2: "" or salamander
 }

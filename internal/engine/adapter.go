@@ -32,6 +32,14 @@ type Outbounder interface {
 	Outbound(ctx context.Context, p profile.Profile, secrets Secrets) (json.RawMessage, error)
 }
 
+// Releaser is an adapter that leaves something behind between reconnect attempts and removes it
+// when the session ends (003 US13: the OpenVPN network adapter). The session manager calls
+// Release once, after Stop, when the session ends or fails over to another profile; never
+// between reconnect attempts.
+type Releaser interface {
+	Release(ctx context.Context) error
+}
+
 // Secrets are in-memory secret values (private key, password); never logged or put on
 // a command line.
 type Secrets map[string]string
@@ -75,6 +83,9 @@ const (
 	AuthFailed        ErrorCode = "AUTH_FAILED"
 	ServerUnreachable ErrorCode = "SERVER_UNREACHABLE"
 	EngineStartFailed ErrorCode = "ENGINE_START_FAILED"
+	// DriverMissing: the network driver the protocol needs is not installed (003 US13); the
+	// installation needs a repair.
+	DriverMissing ErrorCode = "DRIVER_MISSING"
 )
 
 // Error is a typed adapter error. errors.Is(err, &Error{Code: AuthFailed}) matches by code.

@@ -35,8 +35,8 @@ func TestReconnectAfterDrop(t *testing.T) {
 	e.waitState(t, Connected)
 	e.dp.Stop()
 	e.waitHistory(t, "Connected,Reconnecting,Connected")
-	if e.dp.starts != 2 {
-		t.Fatalf("data plane starts %d, want 2", e.dp.starts)
+	if e.dp.startCount() != 2 {
+		t.Fatalf("data plane starts %d, want 2", e.dp.startCount())
 	}
 	if s := e.m.Status(); s.Attempt != 0 || s.ProfileID != "p" {
 		t.Fatalf("status after reconnect %+v", s)
@@ -62,8 +62,8 @@ func TestReconnectKillSwitchOnKeepsFilters(t *testing.T) {
 	if ok, _ := e.filters.Installed(); !ok {
 		t.Fatal("kill switch on but filters removed during reconnect")
 	}
-	if !e.dp.isRunning() || e.dp.starts != 1 {
-		t.Fatalf("data plane not kept while reconnecting: running %v, starts %d", e.dp.isRunning(), e.dp.starts)
+	if !e.dp.isRunning() || e.dp.startCount() != 1 {
+		t.Fatalf("data plane not kept while reconnecting: running %v, starts %d", e.dp.isRunning(), e.dp.startCount())
 	}
 	if e.routes.Count() != 0 {
 		t.Fatal("exit route left up between attempts")
@@ -147,8 +147,8 @@ func TestNetworkChangeReconnects(t *testing.T) {
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
 	time.Sleep(100 * time.Millisecond)
-	if e.dp.starts != 1 {
-		t.Fatalf("an event from before the connect reconnected: starts %d", e.dp.starts)
+	if e.dp.startCount() != 1 {
+		t.Fatalf("an event from before the connect reconnected: starts %d", e.dp.startCount())
 	}
 	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged, Interface: "Wi-Fi"})
 	e.waitHistory(t, "Connected,Reconnecting,Connected")
@@ -156,8 +156,8 @@ func TestNetworkChangeReconnects(t *testing.T) {
 	e.waitHistory(t, "Connected,Reconnecting,Connected,Reconnecting,Connected")
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.dp.starts != 1 || len(e.adapters) != 3 {
-		t.Fatalf("data plane starts %d (want 1, kept), engines %d (want 3)", e.dp.starts, len(e.adapters))
+	if e.dp.startCount() != 1 || len(e.adapters) != 3 {
+		t.Fatalf("data plane starts %d (want 1, kept), engines %d (want 3)", e.dp.startCount(), len(e.adapters))
 	}
 }
 
@@ -191,8 +191,8 @@ func TestReconnectVerifyFailureRestartsDataPlane(t *testing.T) {
 	e.verify = nil
 	e.mu.Unlock()
 	e.waitState(t, Connected)
-	if e.dp.starts < 2 {
-		t.Fatalf("data plane never restarted after a failed probe: starts %d", e.dp.starts)
+	if e.dp.startCount() < 2 {
+		t.Fatalf("data plane never restarted after a failed probe: starts %d", e.dp.startCount())
 	}
 }
 
@@ -214,8 +214,8 @@ func TestReconnectKeepsDataPlaneWhenLocalDNSHidden(t *testing.T) {
 	pe.waitState(t, Connected)
 	pe.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if pe.dp.starts != 1 || !strings.Contains(pe.dp.config, "192.168.1.1") {
-		t.Fatalf("data plane restarted or lost the local resolver: starts %d", pe.dp.starts)
+	if pe.dp.startCount() != 1 || !strings.Contains(pe.dp.cfg(), "192.168.1.1") {
+		t.Fatalf("data plane restarted or lost the local resolver: starts %d", pe.dp.startCount())
 	}
 }
 
@@ -238,7 +238,7 @@ func TestReconnectSingleVerifyFailureKeepsDataPlane(t *testing.T) {
 	e.verify = nil
 	e.mu.Unlock()
 	e.waitState(t, Connected)
-	if e.dp.starts != 1 {
-		t.Fatalf("data plane restarted after one failed probe: starts %d", e.dp.starts)
+	if e.dp.startCount() != 1 {
+		t.Fatalf("data plane restarted after one failed probe: starts %d", e.dp.startCount())
 	}
 }

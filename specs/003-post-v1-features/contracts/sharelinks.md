@@ -1,6 +1,6 @@
 # Contract: proxy share links (feature 003, User Story 10)
 
-`profile.Parse` accepts one `vless://`, `vmess://`, `trojan://` or `ss://` link (surrounding
+`profile.Parse` accepts one `vless://`, `vmess://`, `trojan://`, `ss://` or `hysteria2://` (`hy2://`) link (surrounding
 whitespace allowed, nothing else in the content). The parser is pure
 (`internal/profile/sharelink.go`); golden cases live in `tests/testdata/sharelinks/`.
 A profile of these protocols stores `ProxySettings` (no secrets) and one secret.
@@ -21,6 +21,7 @@ A profile of these protocols stores `ProxySettings` (no secrets) and one secret.
 | `flow` | VLESS: `""` or `xtls-rprx-vision` | `flow` |
 | `cipher`, `alterId` | VMess `scy` (default `auto`), `aid` | `security`, `alter_id` |
 | `method` | Shadowsocks method | `method` |
+| `obfs` | Hysteria2: `""` or `salamander` | `obfs.type` (password from the secret `obfsPassword`) |
 
 The adapter resolves `server` before connecting (IPv4 first), puts the IP in `server` and every
 resolved address in `Exit.ServerIPs` (they bypass the tunnel). The name from the link stays the
@@ -30,7 +31,8 @@ Reality without `fp` uses `chrome` (sing-box needs uTLS for Reality). VLESS uses
 
 ## Secrets
 
-`uuid` (VLESS, VMess; must be a UUID) and `password` (Trojan, Shadowsocks). They are stored in
+`uuid` (VLESS, VMess; must be a UUID) and `password` (Trojan, Shadowsocks, Hysteria2), plus
+`obfsPassword` for Hysteria2 with salamander obfuscation. They are stored in
 the DPAPI secret store, never in settings, logs or errors. While connected they are also in the data plane's
 `sing-box.json` in the service's work folder (SYSTEM and Administrators only), which is deleted
 when sing-box stops.
@@ -55,6 +57,11 @@ and a server that stops answering is not reported as a drop.
   `2022-blake3-aes-256-gcm`, `2022-blake3-chacha20-poly1305` (password: base64 keys of 16, 32
   and 32 bytes, `:`-separated for multi-user), `aes-128-gcm`, `aes-192-gcm`, `aes-256-gcm`,
   `chacha20-ietf-poly1305`, `xchacha20-ietf-poly1305`.
+- **Hysteria2** (added 2026-12-07, T145) `hysteria2://<auth>@<host>[:<port>]/?<query>#<name>` or
+  `hy2://...`: the auth (`user:pass` kept whole) is the password; the port defaults to 443;
+  `sni`, `insecure` (`1`/`true`), `alpn`, `obfs` (`salamander` or absent) with `obfs-password`.
+  TLS is always on (`security: tls` in the settings, no uTLS). The outbound is sing-box
+  `hysteria2` without bandwidth settings (BBR congestion control).
 
 The name is the URL fragment (VMess: `ps`), percent-decoded and cut to 64 characters; without one,
 the import file name, else the protocol name.
@@ -63,7 +70,10 @@ the import file name, else the protocol name.
 
 - Transports `xhttp`/`splithttp`, `kcp`, `quic`, `httpupgrade` and any other: "transport X is not
   supported".
-- `ssr://`, `hysteria2://`/`hy2://`, `tuic://`: "protocol not supported in this version".
+- `ssr://`, `hysteria://` (v1), `tuic://`: "protocol not supported in this version".
+- Hysteria2 port hopping (a port list or range in the address, or `mport`), `obfs` other than
+  `salamander`, salamander without `obfs-password`, and `pinSHA256` (sing-box pins the public
+  key, not the certificate hash the link carries).
 - A `flow` other than `xtls-rprx-vision`, a `security` other than the three above, a tcp
   `headerType` other than `none`, VLESS `encryption` other than `none`.
 - Shadowsocks plugins, stream ciphers and `none`; a 2022 key of the wrong length.

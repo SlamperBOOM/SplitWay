@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"customvpnclient/internal/profile"
 )
 
 // Fake links only: documentation addresses, a made-up UUID and passwords.
@@ -12,10 +14,10 @@ const (
 	linkVLESS  = "vless://3f1c2a8e-1111-2222-3333-444455556666@203.0.113.10:443?security=tls&sni=a.example.com&type=ws&path=%2Fws#Amsterdam"
 	linkTrojan = "trojan://fake-trojan-password@203.0.113.30:443?security=tls#Berlin"
 	linkSS     = "ss://YWVzLTI1Ni1nY206ZmFrZS1zcy1wYXNzd29yZA@203.0.113.40:8388#Paris" // aes-256-gcm:fake-ss-password
-	linkHy2    = "hysteria2://fake@203.0.113.51:443?sni=h.example.com#Tokyo"
+	linkTUIC   = "tuic://fake@203.0.113.51:443?sni=h.example.com#Tokyo"
 )
 
-var plain = strings.Join([]string{linkVLESS, linkTrojan, linkSS, linkHy2}, "\n")
+var plain = strings.Join([]string{linkVLESS, linkTrojan, linkSS, linkTUIC}, "\n")
 
 func TestParseBodyEncodings(t *testing.T) {
 	std := base64.StdEncoding.EncodeToString([]byte(plain))
@@ -43,7 +45,7 @@ func TestParseBodyEncodings(t *testing.T) {
 				t.Errorf("profiles %v", got)
 			}
 			r := c.Rejected[0]
-			if r.Name != "Tokyo" || !strings.Contains(r.Reason, "hysteria2: protocol not supported") {
+			if r.Name != "Tokyo" || !strings.Contains(r.Reason, "tuic: protocol not supported") {
 				t.Errorf("rejected %+v", r)
 			}
 		})
@@ -114,7 +116,7 @@ func TestParseRefuses(t *testing.T) {
 		"no links":     "proxies:\n  - name: a\n    type: vless\n",
 		"empty":        "",
 		"not UTF-8":    "vless://\xff\xfe",
-		"only invalid": "hysteria2://x@203.0.113.1:443",
+		"only invalid": "tuic://x@203.0.113.1:443",
 	} {
 		c, err := Parse([]byte(body), http.Header{})
 		if name == "only invalid" {
@@ -149,5 +151,13 @@ func TestValidateURL(t *testing.T) {
 		if _, err := ValidateURL(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
 		}
+	}
+}
+
+// Hysteria2 links (T145) come through like the other proxy protocols.
+func TestParseHysteria2(t *testing.T) {
+	c, err := Parse([]byte("hy2://fake-hy2-password@203.0.113.50:443?sni=h.example.com#Oslo"), http.Header{})
+	if err != nil || len(c.Profiles) != 1 || c.Profiles[0].Protocol != profile.Hysteria2 || c.Profiles[0].Name != "Oslo" {
+		t.Fatalf("content %+v, err %v", c, err)
 	}
 }

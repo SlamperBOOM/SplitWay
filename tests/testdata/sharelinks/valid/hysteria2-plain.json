@@ -1,0 +1,16 @@
+{
+  "protocol": "hysteria2",
+  "name": "Hysteria2",
+  "settings": {
+    "server": "203.0.113.50",
+    "port": 443,
+    "security": "tls",
+    "sni": "hy.example.com",
+    "alpn": [
+      "h3"
+    ]
+  },
+  "secretKeys": [
+    "password"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "type": "hysteria2",
+  "tag": "vpn",
+  "server": "203.0.113.50",
+  "server_port": 443,
+  "password": "fake-hy2-password",
+  "tls": {
+    "enabled": true,
+    "server_name": "hy.example.com",
+    "alpn": [
+      "h3"
+    ]
+  }
+}

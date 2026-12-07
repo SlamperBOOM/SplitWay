@@ -1,2 +1,0 @@
-# expect: hy2: protocol not supported in this version
-hy2://fake@203.0.113.51:443#h

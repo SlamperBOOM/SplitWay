@@ -18,7 +18,7 @@ func Validate(p Profile, secrets map[string]string) error {
 		target = &AWGSettings{}
 	case OpenVPN:
 		target = &OpenVPNSettings{}
-	case VLESS, VMess, Trojan, Shadowsocks:
+	case VLESS, VMess, Trojan, Shadowsocks, Hysteria2:
 		target = &ProxySettings{}
 	default:
 		return invalid("%s: protocol %q is not supported", p.Name, p.Protocol)
@@ -37,8 +37,15 @@ func Validate(p Profile, secrets map[string]string) error {
 	if (p.Protocol == VLESS || p.Protocol == VMess) && !isUUID(secrets[SecretUUID]) {
 		return invalid("%s: the user id is missing", p.Name)
 	}
-	if (p.Protocol == Trojan || p.Protocol == Shadowsocks) && secrets[SecretPassword] == "" {
+	if (p.Protocol == Trojan || p.Protocol == Shadowsocks || p.Protocol == Hysteria2) && secrets[SecretPassword] == "" {
 		return invalid("%s: the password is missing", p.Name)
+	}
+	if p.Protocol == Hysteria2 {
+		var s ProxySettings
+		_ = json.Unmarshal(p.Settings, &s)
+		if s.Obfs != "" && secrets[SecretObfsPassword] == "" {
+			return invalid("%s: the obfuscation password is missing", p.Name)
+		}
 	}
 	return nil
 }

@@ -1,0 +1,16 @@
+{
+  "type": "hysteria2",
+  "tag": "vpn",
+  "server": "198.51.100.9",
+  "server_port": 443,
+  "password": "fake-hy2-password",
+  "obfs": {
+    "type": "salamander",
+    "password": "fake-obfs-password"
+  },
+  "tls": {
+    "enabled": true,
+    "server_name": "hy.example.com",
+    "insecure": true
+  }
+}

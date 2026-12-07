@@ -2,7 +2,10 @@ package wfp
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"customvpnclient/internal/platform/windows"
@@ -50,11 +53,19 @@ func TestPlanPermitsAndFinalBlock(t *testing.T) {
 			t.Errorf("v6=%v: want exactly one unconditional block, got %+v", v6, blocks)
 		}
 	}
-	if !permitted(fs, false, func(f windows.Filter) bool { return f.Protocol == 17 && f.LocalPort == 68 && f.RemotePort == 67 }) {
-		t.Error("DHCPv4 not permitted")
+	// 003 US7: only the DHCP client service (svchost.exe) may use the DHCP ports.
+	svchost := func(f windows.Filter) bool {
+		return strings.EqualFold(f.AppPath, filepath.Join(os.Getenv("SystemRoot"), "System32", "svchost.exe"))
 	}
-	if !permitted(fs, true, func(f windows.Filter) bool { return f.Protocol == 17 && f.LocalPort == 546 && f.RemotePort == 547 }) {
-		t.Error("DHCPv6 not permitted")
+	if !permitted(fs, false, func(f windows.Filter) bool {
+		return f.Protocol == 17 && f.LocalPort == 68 && f.RemotePort == 67 && svchost(f)
+	}) {
+		t.Error("DHCPv4 not permitted for svchost.exe only")
+	}
+	if !permitted(fs, true, func(f windows.Filter) bool {
+		return f.Protocol == 17 && f.LocalPort == 546 && f.RemotePort == 547 && svchost(f)
+	}) {
+		t.Error("DHCPv6 not permitted for svchost.exe only")
 	}
 	// Every permit outranks the block, so the block only catches what nothing permits.
 	for _, f := range fs {

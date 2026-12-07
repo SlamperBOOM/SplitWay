@@ -1,0 +1,2 @@
+# expect: hy2: port ranges (mport) are not supported
+hy2://fake@203.0.113.51:443?mport=5000-6000#h

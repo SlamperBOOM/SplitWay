@@ -3,7 +3,8 @@
   against engines/engines.lock first. Installs the service and GUI into Program Files with every
   engine privately (feature 002): sing-box, the OpenVPN files, the ovpn-dco driver package,
   wintun.dll, the lock file and the licences. `vpnsvc install` registers the service (one source
-  for its recovery settings), adds the driver package and creates the CustomVPNClient-OpenVPN adapter; the
+  for its recovery settings) and adds the driver package; it creates no network adapter (the OpenVPN
+  adapter exists only while connected, 003 US13) and deletes one an older version left. The
   service is started and a Start menu shortcut added. No other program is installed.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
@@ -115,8 +116,10 @@
       <!-- Fresh installs only: on an upgrade the service predates this package and a rollback
            restores the old version, which still needs it. -->
       <Custom Action="RollbackInstallService" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <Custom Action="InstallService" After="RollbackInstallService" Condition="NOT Installed" />
-      <!-- Not while a newer version replaces this one: its `vpnsvc install` keeps the service, adapter,
+      <!-- Also on Repair (Burn sets REINSTALL=ALL): it adds a removed driver package back (003 US13,
+           DRIVER_MISSING points the user there). install is idempotent. -->
+      <Custom Action="InstallService" After="RollbackInstallService" Condition="NOT Installed OR REINSTALL" />
+      <!-- Not while a newer version replaces this one: its `vpnsvc install` keeps the service,
            driver and logon entry; removing them here raced the new adapter creation (002 lab run 2). -->
       <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeData" After="UninstallService" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND REMOVEUSERDATA=&quot;1&quot;" />

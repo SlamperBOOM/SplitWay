@@ -75,7 +75,7 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     return ok;
   };
 
-  // QR picture or clipboard import; an empty id means the user cancelled the file dialog.
+  // Clipboard import.
   const importFrom = async (fn: () => Promise<Profile>) => {
     let imported: Profile | undefined;
     const ok = await run(async () => {
@@ -84,21 +84,14 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     if (ok && imported?.id) setNote(t("profiles.imported", { name: imported.name }));
   };
 
-  // Ctrl+V outside a text field pastes a QR picture, or else a profile copied as text (US4).
+  // Ctrl+V outside a text field imports a profile copied as text (US4).
   useEffect(() => {
     if (!visible) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (!(e.ctrlKey && e.key.toLowerCase() === "v") || el.closest("input, textarea, select, [contenteditable]")) return;
       e.preventDefault();
-      void importFrom(async () => {
-        try {
-          return await api.pasteQR();
-        } catch (err) {
-          if (/^NO_PICTURE/.test(err instanceof Error ? err.message : String(err))) return api.importClipboard();
-          throw err;
-        }
-      });
+      void importFrom(api.importClipboard);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -364,15 +357,6 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
                 if (f) void importFile(f);
               }}
             />
-            <div className="import-actions">
-              <button className="secondary" onClick={() => void importFrom(api.importQR)}>
-                {t("profiles.fromQR")}
-              </button>
-              <button className="secondary" onClick={() => void importFrom(api.pasteQR)}>
-                {t("profiles.pasteQR")}
-              </button>
-            </div>
-            <p className="muted">{t("profiles.qrHint")}</p>
           </div>
           <form
             className="import-paste"

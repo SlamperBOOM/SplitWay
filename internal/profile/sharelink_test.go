@@ -34,8 +34,8 @@ func TestShareLinkGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(p.Secrets) != 1 {
-				t.Errorf("secrets %v, want exactly one", keysOf(p.Secrets))
+			if n := len(p.Secrets); n != 1 && (p.Protocol != Hysteria2 || n != 2) {
+				t.Errorf("secrets %v, want one (Hysteria2 with obfs: two)", keysOf(p.Secrets))
 			}
 			for k, v := range p.Secrets {
 				if v == "" || bytes.Contains(settings, []byte(v)) {
@@ -58,7 +58,7 @@ func TestShareLinkGolden(t *testing.T) {
 			}
 		})
 	}
-	for _, p := range []Protocol{VLESS, VMess, Trojan, Shadowsocks} {
+	for _, p := range []Protocol{VLESS, VMess, Trojan, Shadowsocks, Hysteria2} {
 		if !protos[p] {
 			t.Errorf("no valid sample for %s", p)
 		}
@@ -103,6 +103,8 @@ func TestShareLinkErrorsHideSecrets(t *testing.T) {
 		"vless://3f1c2a8e-1111-2222-3333-444455556666@203.0.113.10:443?type=xhttp",
 		"trojan://hunter2-secret@203.0.113.30:0?security=tls",
 		"ss://YWVzLTI1Ni1jZmI6aHVudGVyMi1zZWNyZXQ@203.0.113.40:8388", // aes-256-cfb:hunter2-secret
+		"hysteria2://hunter2-secret@203.0.113.50:443?obfs=gfw&obfs-password=hunter2-obfs",
+		"hy2://hunter2-secret@203.0.113.50:443,5000-6000",
 	} {
 		_, err := Parse(link, "")
 		if err == nil {

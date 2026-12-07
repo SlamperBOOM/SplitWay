@@ -3,9 +3,9 @@
 import { Call, Events } from "@wailsio/runtime";
 import { errorText, t } from "./i18n";
 
-export type Protocol = "amneziawg" | "openvpn" | "vless" | "vmess" | "trojan" | "shadowsocks";
+export type Protocol = "amneziawg" | "openvpn" | "vless" | "vmess" | "trojan" | "shadowsocks" | "hysteria2";
 export const protocolLabel = (p: Profile) =>
-  ({ amneziawg: "AmneziaWG", openvpn: "OpenVPN", vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks" })[p.protocol];
+  ({ amneziawg: "AmneziaWG", openvpn: "OpenVPN", vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks", hysteria2: "Hysteria2" })[p.protocol];
 /** Proxy protocols run inside sing-box and report no traffic counters (003 US10). */
 export const isProxy = (p?: Profile) => !!p && !["amneziawg", "openvpn"].includes(p.protocol);
 export type State = "Disconnected" | "Connecting" | "Connected" | "Reconnecting" | "Failed";
@@ -152,8 +152,6 @@ export const api = {
   link: () => call<Link>("Link"),
   listProfiles: async () => (await call<Profile[] | null>("ListProfiles")) ?? [],
   importProfile: (content: string, sourceName: string) => call<Profile>("ImportProfile", content, sourceName),
-  importQR: () => call<Profile>("ImportQR"), // id "" = the user cancelled the file dialog
-  pasteQR: () => call<Profile>("PasteQR"),
   clipboardOffer: () => call<boolean>("ClipboardOffer"),
   dismissClipboard: () => call<void>("DismissClipboard"),
   importClipboard: () => call<Profile>("ImportClipboard"),

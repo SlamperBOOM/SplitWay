@@ -69,6 +69,7 @@ result gains `target`, the value that was checked (feature 003 fix, 2026-12-05).
 | `BACKUP_DAMAGED` | the file was changed or truncated (authentication failed), or its content is inconsistent |
 | `BACKUP_NEWER` | the file was made by a newer client (format version above 1) |
 | `BACKUP_TOO_LARGE` | the backup would exceed 6 MiB |
+| `DRIVER_MISSING` | session error (US13): the ovpn-dco driver package is not in the driver store; the message points to Repair in Windows Settings > Apps |
 | `SUBSCRIPTION_FETCH_FAILED` | the subscription URL could not be fetched or decoded; the message says why (HTTP status, timeout, over 1 MiB, no links) and never holds the URL |
 
 Applying a preset that would exceed the list limit (20,000 rules with preset rules; the user's own

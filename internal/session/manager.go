@@ -357,9 +357,24 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		}
 		exit.run()
 	}
+	// release lets the newest engine remove what it keeps between reconnect attempts (003 US13).
+	var last engine.Adapter
+	release := func() {
+		rel, ok := last.(engine.Releaser)
+		last = nil
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := rel.Release(ctx); err != nil {
+			m.d.Log.Error("releasing the exit failed", "err", err)
+		}
+	}
 	// end tears the session down, kill switch filters last so nothing leaks meanwhile, then reports.
 	end := func(t Trigger, e *ErrorInfo) {
 		teardown(false)
+		release()
 		if err := m.d.Filters.RemoveAll(); err != nil {
 			m.d.Log.Error("removing kill switch filters failed", "err", err)
 		}
@@ -383,7 +398,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	tried := map[string]bool{} // profiles this outage already failed over from (stops cycles)
 	warned := false            // the missing backup was reported this outage
 	for {
-		lv, err := m.connect(ctx, profileID, &exit, &pl)
+		lv, err := m.connect(ctx, profileID, &exit, &pl, &last)
 		if err != nil {
 			switch {
 			case ctx.Err() != nil: // the user disconnected, cancelled, or connected elsewhere
@@ -413,6 +428,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 					m.st.ProfileID = to
 					m.mu.Unlock()
 					m.d.Log.Warn("session failover", "from", profileID, "to", to)
+					release() // the old profile's engine is stopped (teardown above)
 					m.d.Publish("session.failover", FailoverEvent{From: profileID, To: to})
 					profileID = to
 				}
@@ -618,7 +634,7 @@ func (m *Manager) plan(ctx context.Context, pol policy.Policy, list []rules.Rule
 // connect brings up exit, route, data plane, filters, then verifies. Every step pushes its
 // undo, so a failure at any point leaves nothing behind. A running data plane (*pl) is kept when
 // the new config is the same; otherwise it is replaced.
-func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane) (*live, *ErrorInfo) {
+func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane, last *engine.Adapter) (*live, *ErrorInfo) {
 	ctx, cancel := context.WithTimeout(parent, m.d.ConnectTimeout)
 	defer cancel()
 	fail := func(err error, code string) (*live, *ErrorInfo) {
@@ -667,6 +683,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if err != nil {
 		return fail(err, string(engine.EngineStartFailed))
 	}
+	*last = eng.Adapter
 	if _, err := eng.Adapter.Prepare(ctx, p, secrets); err != nil {
 		return fail(err, string(engine.EngineStartFailed))
 	}

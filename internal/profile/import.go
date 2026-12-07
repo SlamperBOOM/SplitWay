@@ -42,9 +42,9 @@ type Parsed struct {
 }
 
 // unsupportedSchemes are share links of protocols sing-box could run but this client does not.
-var unsupportedSchemes = []string{"ssr://", "hysteria2://", "hy2://", "tuic://"}
+var unsupportedSchemes = []string{"ssr://", "hysteria://", "tuic://"}
 
-var proxySchemes = []string{"vless://", "vmess://", "trojan://", "ss://"}
+var proxySchemes = []string{"vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://"}
 
 // Parse detects the format of content, validates it, and splits secrets from settings. It is
 // pure; nothing is stored.
@@ -118,7 +118,7 @@ func detect(content string) Protocol {
 }
 
 var protocolNames = map[Protocol]string{AmneziaWG: "AmneziaWG", OpenVPN: "OpenVPN", VLESS: "VLESS",
-	VMess: "VMess", Trojan: "Trojan", Shadowsocks: "Shadowsocks"}
+	VMess: "VMess", Trojan: "Trojan", Shadowsocks: "Shadowsocks", Hysteria2: "Hysteria2"}
 
 func nameFrom(sourceName string, proto Protocol) string {
 	n := strings.TrimSpace(strings.TrimSuffix(filepath.Base(sourceName), filepath.Ext(sourceName)))

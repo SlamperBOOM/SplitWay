@@ -34,7 +34,9 @@ type Adapter struct {
 	Gone         func(alias string) bool // the adapter alias no longer exists
 	AdapterUp    func(alias string) bool // the adapter exists and is operational
 	PollInterval time.Duration
-	StallAfter   time.Duration // sent traffic with nothing received this long means the server is gone
+	StallAfter   time.Duration            // sent traffic with nothing received this long means the server is gone
+	LinkMTU      func(dst netip.Addr) int // MTU of the link to the server, 0 unknown (003 US7)
+	Log          *slog.Logger
 
 	mu       sync.Mutex
 	uapi     string
@@ -61,6 +63,8 @@ func New(wintun string, lock engine.Lock) *Adapter {
 			return err != nil
 		},
 		AdapterUp:    windows.AdapterUp,
+		LinkMTU:      windows.LinkMTU,
+		Log:          slog.Default(),
 		PollInterval: time.Second,
 		StallAfter:   90 * time.Second, // WireGuard gives up a handshake after 90 s (REKEY_ATTEMPT_TIME)
 		events:       make(chan engine.Event, 256),
@@ -97,8 +101,14 @@ func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine
 		// a per-profile DNS override setting if users hit this.
 		x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
 	}
+	mtu := s.MTU
+	if mtu == 0 {
+		link := a.LinkMTU(ep)
+		mtu = TunnelMTU(link, ep.Is6())
+		a.Log.Info("amneziawg mtu from the link", "linkMtu", link, "mtu", mtu)
+	}
 	a.mu.Lock()
-	a.uapi, a.mtu, a.addrs, a.exit = uapi, s.MTU, s.Address, x
+	a.uapi, a.mtu, a.addrs, a.exit = uapi, mtu, s.Address, x
 	a.mu.Unlock()
 	return x, nil
 }

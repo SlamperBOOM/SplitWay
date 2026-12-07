@@ -314,7 +314,11 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 	}
 	a.Verify = func(string) error { return nil }
 	var args []string
-	a.runTapctl = func(_ context.Context, _ string, x ...string) error { args = x; return nil }
+	a.runTapctl = func(_ context.Context, _ string, x ...string) error {
+		args = x
+		a.adapterExists = func(string) bool { return true }
+		return nil
+	}
 	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name CustomVPNClient-OpenVPN" {
 		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
 	}
@@ -322,5 +326,105 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 	a.adapterExists = func(string) bool { return true }
 	if err := a.ensureAdapter(context.Background()); err != nil || args != nil {
 		t.Fatalf("existing adapter recreated: err %v, args %v", err, args)
+	}
+}
+
+// fakeTapctl is a tapctl that creates and deletes the adapter after a few list calls, like the
+// real one, whose adapter can outlive the command briefly.
+type fakeTapctl struct {
+	present bool
+	lag     int // list calls before a create or delete shows
+	pending int
+	want    bool
+	calls   []string
+}
+
+func (f *fakeTapctl) list(string) bool {
+	if f.pending > 0 {
+		if f.pending--; f.pending == 0 {
+			f.present = f.want
+		}
+	}
+	return f.present
+}
+
+func (f *fakeTapctl) run(_ context.Context, _ string, args ...string) error {
+	f.calls = append(f.calls, strings.Join(args, " "))
+	f.want = args[0] == "create"
+	if f.pending = f.lag; f.lag == 0 {
+		f.present = f.want
+	}
+	return nil
+}
+
+func tapctlAdapter(t *testing.T, f *fakeTapctl) *Adapter {
+	t.Helper()
+	a := New("openvpn.exe", "tapctl.exe", t.TempDir(), engine.Lock{})
+	a.Verify = func(string) error { return nil }
+	a.adapterExists, a.runTapctl = f.list, f.run
+	a.adapterWait, a.adapterPoll = time.Second, time.Millisecond
+	return a
+}
+
+// 003 US13: Release deletes the adapter only when present and waits until tapctl no longer lists it.
+func TestReleaseDeletesAdapter(t *testing.T) {
+	f := &fakeTapctl{present: true, lag: 3}
+	a := tapctlAdapter(t, f)
+	if err := a.Release(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.present || len(f.calls) != 1 || f.calls[0] != "delete CustomVPNClient-OpenVPN" {
+		t.Fatalf("present %v, calls %v", f.present, f.calls)
+	}
+	f.calls = nil
+	if err := a.Release(context.Background()); err != nil || f.calls != nil {
+		t.Fatalf("absent adapter: err %v, calls %v", err, f.calls)
+	}
+	// An adapter that never goes away is reported, bounded.
+	f = &fakeTapctl{present: true, lag: 1 << 30}
+	a = tapctlAdapter(t, f)
+	a.adapterWait = 50 * time.Millisecond
+	if err := a.Release(context.Background()); err == nil || !strings.Contains(err.Error(), "still listed") {
+		t.Fatalf("err %v, want a timeout", err)
+	}
+}
+
+// ensureAdapter waits until the created adapter is listed.
+func TestEnsureAdapterWaitsForAdapter(t *testing.T) {
+	f := &fakeTapctl{lag: 3}
+	a := tapctlAdapter(t, f)
+	if err := a.ensureAdapter(context.Background()); err != nil || !f.present {
+		t.Fatalf("err %v, present %v", err, f.present)
+	}
+	f = &fakeTapctl{lag: 1 << 30}
+	a = tapctlAdapter(t, f)
+	a.adapterWait = 50 * time.Millisecond
+	if err := a.ensureAdapter(context.Background()); err == nil || !strings.Contains(err.Error(), "not listed") {
+		t.Fatalf("err %v, want a timeout", err)
+	}
+}
+
+// Without the driver package the connect fails with DRIVER_MISSING and tapctl never runs.
+func TestEnsureAdapterDriverMissing(t *testing.T) {
+	f := &fakeTapctl{}
+	a := tapctlAdapter(t, f)
+	a.DriverInstalled = func() bool { return false }
+	err := a.ensureAdapter(context.Background())
+	if engine.CodeOf(err) != engine.DriverMissing || f.calls != nil {
+		t.Fatalf("err %v, calls %v", err, f.calls)
+	}
+	// Start passes the code through to the session.
+	b, p, sec := newTestAdapter(t, 1, false)
+	b.EnsureAdapter = a.ensureAdapter
+	if _, err := b.Prepare(context.Background(), p, sec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Start(context.Background()); engine.CodeOf(err) != engine.DriverMissing {
+		t.Fatalf("Start err %v, want DRIVER_MISSING", err)
+	}
+	// An existing adapter needs no driver check.
+	f.present = true
+	if err := a.ensureAdapter(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }

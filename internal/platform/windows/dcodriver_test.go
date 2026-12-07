@@ -71,3 +71,44 @@ func TestDcoDriverShared(t *testing.T) {
 		}
 	}
 }
+
+// An upgrade removes the client's previous package; a shared one stays (002 FR-006).
+func TestStaleDcoDriver(t *testing.T) {
+	cases := []struct {
+		recorded       string
+		recordedShared bool
+		now, want      string
+	}{
+		{"", false, "oem12.inf", ""},                 // first install
+		{"oem7.inf", false, "oem12.inf", "oem7.inf"}, // our older version
+		{"oem7.inf", true, "oem12.inf", ""},          // someone else's package
+		{"oem12.inf", false, "oem12.inf", ""},        // repair, same version
+		{"OEM12.INF", false, "oem12.inf", ""},        // same name, other case
+	}
+	for _, c := range cases {
+		if got := staleDcoDriver(c.recorded, c.recordedShared, c.now); got != c.want {
+			t.Errorf("%+v: got %q", c, got)
+		}
+	}
+}
+
+func TestDcoDriverInstalled(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SystemRoot", root)
+	if err := os.MkdirAll(filepath.Join(root, "INF"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	inf := filepath.Join(t.TempDir(), "ovpn-dco.inf")
+	if err := os.WriteFile(inf, []byte("[Version]\nDriverVer = 11/12/2026,2.8.15.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if DcoDriverInstalled(inf) {
+		t.Fatal("installed with an empty driver store")
+	}
+	if err := os.WriteFile(filepath.Join(root, "INF", "oem5.inf"), []byte("[Version]\nDriverVer = 11/12/2026,2.8.15.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !DcoDriverInstalled(inf) {
+		t.Fatal("published package not found")
+	}
+}

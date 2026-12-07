@@ -51,6 +51,27 @@ func AdapterUp(alias string) bool {
 	return win.GetIfEntry2Ex(win.MibIfEntryNormal, &row) == nil && row.OperStatus == win.IfOperStatusUp
 }
 
+// LinkMTU returns the IP MTU of the interface Windows routes dst through (nothing is sent), or 0
+// when it cannot tell. The AmneziaWG tunnel MTU follows it (003 US7).
+func LinkMTU(dst netip.Addr) int {
+	var sa win.Sockaddr
+	family := uint16(win.AF_INET)
+	if dst = dst.Unmap(); dst.Is4() {
+		sa = &win.SockaddrInet4{Addr: dst.As4()}
+	} else {
+		sa, family = &win.SockaddrInet6{Addr: dst.As16()}, win.AF_INET6
+	}
+	var idx uint32
+	if err := win.GetBestInterfaceEx(sa, &idx); err != nil {
+		return 0
+	}
+	row := win.MibIpInterfaceRow{Family: family, InterfaceIndex: idx}
+	if err := win.GetIpInterfaceEntry(&row); err != nil {
+		return 0
+	}
+	return int(row.NlMtu)
+}
+
 // DefaultDNS returns the DNS servers of the adapter Windows would use for internet traffic (the
 // best route to a public address; nothing is sent), unless it is one of exclude (this app's TUN
 // and exit adapters). IPv4 servers come first; nil if none is found.

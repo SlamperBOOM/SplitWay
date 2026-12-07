@@ -1,0 +1,2 @@
+# expect: hysteria2: port ranges (port hopping) are not supported
+hysteria2://fake@203.0.113.51:443,5000-6000/?sni=hy.example.com#h

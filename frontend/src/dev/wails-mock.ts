@@ -57,7 +57,7 @@ let subs: Subscription[] =
           lastFetch: new Date(Date.now() - 3600e3).toISOString(),
           lastAttempt: new Date(Date.now() - 3600e3).toISOString(),
           usage: { upload: 2.1e9, download: 31.4e9, total: 200e9, expire: Date.now() / 1000 + 20 * 86400 },
-          rejected: [{ name: "Tokyo", reason: "hysteria2: protocol not supported in this version" }],
+          rejected: [{ name: "Tokyo", reason: "tuic: protocol not supported in this version" }],
           profileIds: ["p3"],
         },
         {
@@ -272,17 +272,10 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     lists[listId] = { ...l, rules: [...kept, ...added] };
     return { list: lists[listId], added: added.length, skipped: 0, removed: l.rules.length - kept.length };
   },
-  // ?clip=1: the clipboard holds a profile; ?qr=none: the picture has no QR code.
+  // ?clip=1: the clipboard holds a profile.
   ClipboardOffer: () => q.get("clip") === "1",
   DismissClipboard: () => null,
   ImportClipboard: () => profiles[0],
-  ImportQR: () => {
-    if (q.get("qr") === "none") throw new Error("QR_NOT_FOUND: No QR code found in the picture");
-    return profiles[0];
-  },
-  PasteQR: () => {
-    throw new Error("NO_PICTURE: There is no picture on the clipboard");
-  },
   PickExecutable: () => "C:\\Program Files\\Telegram Desktop\\Telegram.exe",
 };
 

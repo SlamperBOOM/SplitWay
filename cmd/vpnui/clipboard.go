@@ -24,7 +24,7 @@ func looksLikeProfile(text string) bool {
 		return true
 	}
 	if !strings.ContainsAny(s, " \t\r\n") {
-		for _, scheme := range []string{"vpn://", "vless://", "vmess://", "trojan://", "ss://"} {
+		for _, scheme := range []string{"vpn://", "vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://"} {
 			if strings.HasPrefix(strings.ToLower(s), scheme) {
 				return true
 			}

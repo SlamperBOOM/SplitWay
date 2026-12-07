@@ -20,8 +20,10 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 	}
 	routes := &fakeRoutes{}
 	var killed, deleted []string
+	adapters := 0
 	s := staleExits{routes: routes, e: e,
-		kill: func(exe string) (int, error) { killed = append(killed, exe); return 1, nil },
+		kill:           func(exe string) (int, error) { killed = append(killed, exe); return 1, nil },
+		deleteAdapters: func() ([]string, error) { adapters++; return []string{"CustomVPNClient-OpenVPN"}, nil },
 		deleteService: func(name string) (bool, error) {
 			deleted = append(deleted, name)
 			return true, nil
@@ -38,6 +40,9 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 		if !slices.Contains(routes.removed, alias) {
 			t.Errorf("exit route on %s not removed", alias)
 		}
+	}
+	if adapters != 1 || !slices.Contains(removed, "CustomVPNClient-OpenVPN") {
+		t.Errorf("left-over OpenVPN adapter: %d deletes, removed %v (003 US13)", adapters, removed)
 	}
 	if !slices.Equal(deleted, []string{"AmneziaWGTunnel$cvpn-awg"}) || !slices.Contains(removed, "AmneziaWGTunnel$cvpn-awg") {
 		t.Errorf("legacy tunnel service: deleted %v, removed %v", deleted, removed)

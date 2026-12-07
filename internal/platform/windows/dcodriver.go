@@ -51,7 +51,30 @@ func InstallDcoDriver(inf string) error {
 	if err := k.SetStringValue(dcoRegName, name); err != nil {
 		return err
 	}
-	return k.SetDWordValue(dcoRegShared, shared)
+	if err := k.SetDWordValue(dcoRegShared, shared); err != nil {
+		return err
+	}
+	// An upgrade to a new driver version leaves the old package in the store. Without /force,
+	// pnputil refuses while a device still uses it; then it stays, which is harmless.
+	if old := staleDcoDriver(recorded, recShared == 1, name); old != "" {
+		_ = pnputil("/delete-driver", old)
+	}
+	return nil
+}
+
+// staleDcoDriver returns the package to delete after installing now: the previously recorded
+// package when it was the client's own (not shared, 002 FR-006) and is not the one just added.
+func staleDcoDriver(recorded string, recordedShared bool, now string) string {
+	if recorded == "" || recordedShared || strings.EqualFold(recorded, now) {
+		return ""
+	}
+	return recorded
+}
+
+// DcoDriverInstalled reports whether the driver package inf is in the driver store (003 US13):
+// a published oemNN.inf with the same content. A user can delete it with pnputil.
+func DcoDriverInstalled(inf string) bool {
+	return findPublishedDriver(filepath.Join(os.Getenv("SystemRoot"), "INF"), inf) != ""
 }
 
 // RemoveDcoDriver deletes the recorded driver package unless it is shared (FR-006) and removes

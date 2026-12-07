@@ -292,8 +292,13 @@ try {
         Check "file $f" (Test-Path (Join-Path $dest $f)) ''
     }
     Check 'Start menu shortcut' (Test-Path $shortcut) $shortcut
-    Check 'adapter CustomVPNClient-OpenVPN created' ([bool](Get-NetAdapter -Name CustomVPNClient-OpenVPN -ErrorAction SilentlyContinue)) ''
-    Check 'driver record' ([bool](Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue)) ''
+    # 003 US13: no adapter after install or upgrade (0.3.x made a permanent one); driver installed.
+    $dcoNames = @(& "$dest\engines\openvpn\tapctl.exe" list --hwid ovpn-dco 2>$null | ForEach-Object { $f = "$_".Trim() -split "`t"; if ($f.Count -ge 2) { $f[1].Trim() } })
+    Check 'no CustomVPNClient-OpenVPN or cvpn-ovpn adapter after setup (US13)' (@($dcoNames | Where-Object { $_ -like 'CustomVPNClient-OpenVPN*' -or $_ -eq 'cvpn-ovpn' }).Count -eq 0) "ovpn-dco adapters: $($dcoNames -join ', ')"
+    $dcoRec = (Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue).DcoDriver
+    Check 'driver record and package in the driver store' ([bool]$dcoRec -and (Test-Path (Join-Path $env:windir "INF\$dcoRec"))) "$dcoRec"
+    $oldPkgs = @(Get-ChildItem (Join-Path $env:windir 'INF') -Filter 'oem*.inf' | Where-Object { $_.Name -ne $dcoRec -and (Select-String -Path $_.FullName -Pattern 'ovpn-dco' -SimpleMatch -Quiet) })
+    Log "other ovpn-dco packages in the driver store (an official OpenVPN, or ours before T068): $(($oldPkgs | ForEach-Object { $_.Name }) -join ', ')"
     foreach ($n in 'OpenVPN', 'AmneziaWG') {
         $now = Test-Path "$env:ProgramFiles\$n"
         $apps = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "$n*" })
@@ -332,6 +337,9 @@ try {
         Check 'no official engine process used' ($foreign.Count -eq 0) "$(($foreign | ForEach-Object { $_.Name }) -join ', ')"
         $null = Rpc 'session.disconnect'
         $null = WaitSession @('Disconnected') 15
+        if ($q.protocol -eq 'openvpn') {
+            Check 'OpenVPN adapter gone after disconnect (US13)' (-not (Get-NetAdapter -Name CustomVPNClient-OpenVPN -ErrorAction SilentlyContinue)) ''
+        }
     }
     if ($InstallOnly) {
         # Connect on start would reconnect after every service restart the later runs cause.

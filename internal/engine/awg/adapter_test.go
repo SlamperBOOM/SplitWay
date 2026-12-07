@@ -23,6 +23,7 @@ type fakeTunnel struct {
 	uapi    string
 	addrs   []netip.Prefix
 	ups     int
+	mtu     int
 	closes  int
 	rx, tx  atomic.Uint64
 	statErr atomic.Bool
@@ -30,10 +31,11 @@ type fakeTunnel struct {
 	adapterDown atomic.Bool
 }
 
-func (f *fakeTunnel) Up(_ context.Context, name string, _ int, uapi string, addrs []netip.Prefix) error {
+func (f *fakeTunnel) Up(_ context.Context, name string, mtu int, uapi string, addrs []netip.Prefix) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ups++
+	f.mtu = mtu
 	if name != TunnelName {
 		return errors.New("wrong adapter name " + name)
 	}
@@ -70,6 +72,7 @@ func newFake(t *testing.T) (*Adapter, *fakeTunnel, profile.Profile, engine.Secre
 	a.AdapterUp = func(string) bool { return !f.adapterDown.Load() }
 	a.PollInterval = 20 * time.Millisecond
 	a.StallAfter = 150 * time.Millisecond
+	a.LinkMTU = func(netip.Addr) int { return 0 }
 	return a, f, profile.Profile{Protocol: profile.AmneziaWG, Settings: raw}, engine.Secrets(sec)
 }
 
@@ -227,5 +230,41 @@ func TestPrepareEndpointPrefersIPv4(t *testing.T) {
 	defer f.mu.Unlock()
 	if !strings.Contains(f.uapi, "endpoint=198.51.100.77:41287\n") {
 		t.Fatalf("endpoint is not the IPv4 address:\n%s", f.uapi)
+	}
+}
+
+// 003 US7: without an MTU line the tunnel MTU follows the link to the server; a profile MTU wins.
+func TestAdapterMTUFromLink(t *testing.T) {
+	for _, c := range []struct {
+		profileMTU, link, want int
+	}{
+		{0, 1492, 1420}, // IPv4 endpoint: 1492-60 is above 1420
+		{0, 1400, 1340},
+		{0, 0, 1420},
+		{1380, 1300, 1380},
+	} {
+		a, f, p, sec := newFake(t)
+		var s profile.AWGSettings
+		_ = json.Unmarshal(p.Settings, &s)
+		s.MTU = c.profileMTU
+		p.Settings, _ = json.Marshal(s)
+		var asked netip.Addr
+		a.LinkMTU = func(dst netip.Addr) int { asked = dst; return c.link }
+		if _, err := a.Prepare(context.Background(), p, sec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		got := f.mtu
+		f.mu.Unlock()
+		_ = a.Stop(context.Background())
+		if got != c.want {
+			t.Errorf("%+v: mtu %d", c, got)
+		}
+		if c.profileMTU == 0 && asked.String() != "198.51.100.77" {
+			t.Errorf("link MTU asked for %v, want the endpoint", asked)
+		}
 	}
 }

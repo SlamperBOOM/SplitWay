@@ -59,13 +59,14 @@ func (e engines) forProfile(workDir string, servers *serverLookup) func(profile.
 		case profile.OpenVPN:
 			a := openvpn.New(e.openVPN, e.tapctl, workDir, e.lock)
 			a.Resolve = servers.lookup
+			a.DriverInstalled = func() bool { return windows.DcoDriverInstalled(e.dcoInf) }
 			return session.Engine{Adapter: a, Sidecar: e.openVPN}, nil
 		case profile.AmneziaWG:
 			a := awg.New(e.wintun, e.lock)
 			a.WorkDir = workDir
 			a.Resolve = servers.lookup
 			return session.Engine{Adapter: a, Sidecar: e.self}, nil
-		case profile.VLESS, profile.VMess, profile.Trojan, profile.Shadowsocks:
+		case profile.VLESS, profile.VMess, profile.Trojan, profile.Shadowsocks, profile.Hysteria2:
 			// An outbound of the data plane: no process, so no sidecar of its own.
 			return session.Engine{Adapter: singbox.NewProxy(servers.lookup)}, nil
 		}
@@ -130,17 +131,28 @@ const legacyAWGService = "AmneziaWGTunnel$cvpn-awg"
 
 // staleExits removes what a crashed session or the previous version can leave (002
 // contracts/vpnsvc-install.md): engine processes started from the client's own paths only, the
-// metric-9000 exit routes on the client's adapters and on the 0.1.x OpenVPN adapter, and the
-// 0.1.x AmneziaWG tunnel service. The in-process AmneziaWG adapter vanishes with the process.
+// metric-9000 exit routes on the client's adapters and on the 0.1.x OpenVPN adapter, the client's
+// OpenVPN adapter (it exists only while connected, 003 US13), and the 0.1.x AmneziaWG tunnel
+// service. The in-process AmneziaWG adapter vanishes with the process.
 type staleExits struct {
-	routes        windows.RouteManager
-	e             engines
-	kill          func(exe string) (int, error)
-	deleteService func(name string) (bool, error)
+	routes         windows.RouteManager
+	e              engines
+	kill           func(exe string) (int, error)
+	deleteService  func(name string) (bool, error)
+	deleteAdapters func() ([]string, error)
 }
 
 func newStaleExits(routes windows.RouteManager, e engines) staleExits {
-	return staleExits{routes: routes, e: e, kill: windows.KillByPath, deleteService: windows.DeleteServiceIfExists}
+	return staleExits{routes: routes, e: e, kill: windows.KillByPath, deleteService: windows.DeleteServiceIfExists,
+		deleteAdapters: func() ([]string, error) {
+			if e.lockErr != nil {
+				return nil, e.lockErr
+			}
+			if err := e.lock.VerifyBinary(e.tapctl); err != nil {
+				return nil, err
+			}
+			return deleteOwnAdapters(e.tapctl)
+		}}
 }
 
 func (s staleExits) RemoveStale() ([]string, error) {
@@ -155,6 +167,12 @@ func (s staleExits) RemoveStale() ([]string, error) {
 	for _, alias := range []string{openvpn.DCOAdapter, awg.TunnelName, openvpn.LegacyDCOAdapter} {
 		_ = s.routes.RemoveExitRoute(alias)
 		removed = append(removed, alias+" route")
+	}
+	// The service starts with no session, so an OpenVPN adapter left now is a crashed session's.
+	deleted, err := s.deleteAdapters()
+	removed = append(removed, deleted...)
+	if err != nil {
+		return removed, fmt.Errorf("delete the OpenVPN adapter: %w", err)
 	}
 	if ok, err := s.deleteService(legacyAWGService); ok {
 		if err != nil {

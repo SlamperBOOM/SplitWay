@@ -13,15 +13,16 @@ so, offers **Start service**, and hides **Connect**.
 Run `CustomVPNClientSetup.exe` and confirm the administrator prompt. It installs the service
 and the window with everything they need for both protocols, and adds CustomVPNClient to the
 Start menu and, unless you untick **Create a desktop shortcut**, to the desktop. No separate OpenVPN or AmneziaWG program is installed: the client carries its own
-copies, plus the OpenVPN network driver (ovpn-dco) and its own network adapter `CustomVPNClient-OpenVPN`. An
-OpenVPN or AmneziaWG program you installed yourself is left alone and not used.
+copies, plus the OpenVPN network driver (ovpn-dco). No network adapter is added: see
+[Network adapters](#network-adapters). An OpenVPN or AmneziaWG program you installed yourself is
+left alone and not used.
 
 To update, run the new `CustomVPNClientSetup.exe` over the installed one. Setup closes the
 window and the tray icon if they are running (the VPN service is stopped and started again);
 press **Launch** at the end to open the window again.
 
-To remove it, use **Settings → Apps → CustomVPNClient**. This removes the client, its adapter,
-and the ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles,
+To remove it, use **Settings → Apps → CustomVPNClient**. This removes the client and the
+ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles,
 keys, rules, settings and logs stay in `%ProgramData%\CustomVPNClient` unless you tick **Also
 delete my profiles, keys, rules, settings and logs** before pressing **Uninstall**.
 
@@ -31,25 +32,38 @@ Version 0.1 installed OpenVPN and AmneziaWG as separate programs. Updating keeps
 Licences of the included components, and where to get the source of the GPL ones, are in the
 `licenses` folder of the install folder (`README.txt`, `SOURCE-OFFER.txt`).
 
+### Network adapters
+
+The client adds network adapters only while a VPN is connected, and removes them when it
+disconnects, so nothing of it stays in Network Connections while you are not connected:
+
+- `CustomVPNClient-Rules`: the split-tunneling adapter of the routing engine, for every protocol.
+- `CustomVPNClient-AmneziaWG`: while an AmneziaWG profile is connected.
+- `CustomVPNClient-OpenVPN`: while an OpenVPN profile is connected. It stays between reconnect
+  attempts after a drop and goes when the session ends. If the service stops unexpectedly, the
+  adapter is removed the next time it starts.
+
+The ovpn-dco driver that OpenVPN needs stays installed and is removed with the program. If it was
+removed by hand, connecting an OpenVPN profile says the driver is missing: repair the installation
+in **Settings → Apps → CustomVPNClient**. VLESS, VMess, Trojan, Shadowsocks and Hysteria2 need
+nothing installed.
+
 ## Profiles
 
 - **Import**: paste the configuration text or choose the file. Supported: AmneziaWG and
   WireGuard `.conf` files, Amnezia `vpn://` exports, and OpenVPN `.ovpn` files (including
   inline certificates and `auth-user-pass` credentials).
-- **Proxy links**: paste one `vless://`, `vmess://`, `trojan://` or `ss://` link. Supported:
-  VLESS (tcp, ws, grpc, http/2; TLS or Reality), VMess, Trojan, and Shadowsocks with AEAD or 2022
-  methods. XHTTP, KCP and QUIC transports, Shadowsocks plugins, `ssr://`, `hysteria2://` and
-  `tuic://` are refused with the reason. These profiles run inside the routing engine, so split
+- **Proxy links**: paste one `vless://`, `vmess://`, `trojan://`, `ss://` or `hysteria2://`
+  (`hy2://`) link. Supported: VLESS (tcp, ws, grpc, http/2; TLS or Reality), VMess, Trojan,
+  Shadowsocks with AEAD or 2022 methods, and Hysteria2 (optionally with salamander obfuscation).
+  XHTTP, KCP and QUIC transports, Shadowsocks plugins, Hysteria2 port hopping and certificate
+  pinning, `ssr://`, `hysteria://` (v1) and `tuic://` are refused with the reason. These profiles run inside the routing engine, so split
   tunneling and the kill switch work as for the other protocols; the status shows no traffic
   counters for them.
-- **QR code**: **QR picture…** imports from a PNG or JPEG file (up to 10 MB) with a QR code of
-  a config or a `vpn://` link. **Paste QR picture**, or Ctrl+V anywhere on Profiles outside a text
-  field, reads a picture from the clipboard, for example a Win+Shift+S snip of a QR code shown on
-  screen. The picture is decoded in the app; only the decoded text goes to the service.
 - **Clipboard**: when the window comes to the front and the clipboard holds a `vpn://` link or a
   config, a banner offers to import it. Nothing is sent before you press **Import**; **Dismiss**
-  hides the offer for that clipboard content until the app restarts. **From clipboard** imports the
-  clipboard text at any time.
+  hides the offer for that clipboard content until the app restarts. **From clipboard**, or Ctrl+V anywhere on
+  Profiles outside a text field, imports the clipboard text at any time.
 - Keys and passwords are stored encrypted by Windows (DPAPI) and are readable only by the
   service. They never appear in the window, in the profile list, or in the logs.
 - You can rename and delete a profile, and switch its kill switch on or off.

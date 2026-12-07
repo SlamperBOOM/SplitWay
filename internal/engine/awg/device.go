@@ -70,7 +70,8 @@ func (t *awgTunnel) Up(_ context.Context, name string, mtu int, uapi string, add
 	// CreateTUN's mtu is the device's own; Windows keeps Wintun's huge default, so TCP sent
 	// oversized segments that padding pushed past what the bind can send (5 s stalls, 002 run 5).
 	// amneziawg-windows set 1420 (physical 1500 minus 80) unless the profile names one.
-	// shortcut: fixed 1420, no MTU monitor for links under 1500; add one if such users appear.
+	// Prepare picks the MTU from the link when the profile has none (003 US7); 1420 is the
+	// fallback. shortcut: no monitor for a link MTU that changes while connected.
 	if mtu <= 0 {
 		mtu = 1420
 	}

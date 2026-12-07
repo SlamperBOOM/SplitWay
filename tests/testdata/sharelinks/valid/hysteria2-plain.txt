@@ -1,0 +1,1 @@
+hysteria2://fake-hy2-password@203.0.113.50:443/?sni=hy.example.com&alpn=h3#Hysteria2

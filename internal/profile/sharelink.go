@@ -13,9 +13,12 @@ import (
 	"strings"
 )
 
-// SecretUUID is the user id of a VLESS or VMess profile. Trojan and Shadowsocks use
+// SecretUUID is the user id of a VLESS or VMess profile. Trojan, Shadowsocks and Hysteria2 use
 // SecretPassword.
 const SecretUUID = "uuid"
+
+// SecretObfsPassword is the salamander obfuscation password of a Hysteria2 profile.
+const SecretObfsPassword = "obfsPassword"
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -33,7 +36,8 @@ var ssMethods = map[string]int{
 	"2022-blake3-aes-128-gcm": 16, "2022-blake3-aes-256-gcm": 32, "2022-blake3-chacha20-poly1305": 32,
 }
 
-// parseShareLink parses one vless://, vmess://, trojan:// or ss:// link (contracts/sharelinks.md).
+// parseShareLink parses one vless://, vmess://, trojan://, ss:// or hysteria2:// (hy2://) link
+// (contracts/sharelinks.md).
 // Error messages name parameters and values that are not secret, never the user id or password.
 func parseShareLink(content, sourceName string) (Parsed, error) {
 	fields := strings.Fields(content)
@@ -49,8 +53,12 @@ func parseShareLink(content, sourceName string) (Parsed, error) {
 		name   string
 		err    error
 		p      Parsed
+		obfsPW string
 	)
 	switch scheme {
+	case "hysteria2", "hy2":
+		p.Protocol = Hysteria2
+		s, secret, obfsPW, name, err = parseHysteria2(link)
 	case "vmess":
 		p.Protocol = VMess
 		s, secret, name, err = parseVMess(rest)
@@ -69,6 +77,9 @@ func parseShareLink(content, sourceName string) (Parsed, error) {
 		key = SecretUUID
 	}
 	p.Settings, p.Secrets = s, map[string]string{key: secret}
+	if obfsPW != "" {
+		p.Secrets[SecretObfsPassword] = obfsPW
+	}
 	p.Name = nameFrom(sourceName, p.Protocol)
 	if n := []rune(strings.TrimSpace(name)); len(n) > 0 {
 		p.Name = string(n[:min(len(n), 64)])
@@ -115,6 +126,68 @@ func parseURLLink(proto Protocol, link string) (s ProxySettings, secret, name st
 		return s, "", "", err
 	}
 	return s, secret, u.Fragment, nil
+}
+
+// parseHysteria2 reads hysteria2://[auth@]host[:port]/?obfs=salamander&obfs-password=..&sni=..
+// &insecure=1&alpn=.. (the official URI scheme). TLS is always on; the port defaults to 443.
+// Port hopping (a port list or range, or mport) and certificate pinning are not supported.
+func parseHysteria2(link string) (s ProxySettings, secret, obfsPW, name string, err error) {
+	_, rest, _ := strings.Cut(link, "://")
+	authority := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+	}
+	hp := authority[strings.LastIndex(authority, "@")+1:]
+	if i := strings.LastIndex(hp, ":"); i > strings.LastIndex(hp, "]") && strings.ContainsAny(hp[i+1:], ",-") {
+		return s, "", "", "", errors.New("port ranges (port hopping) are not supported")
+	}
+	u, perr := url.Parse(link)
+	if perr != nil {
+		return s, "", "", "", errors.New("the link is not a valid URL") // perr would quote the link
+	}
+	if u.User != nil {
+		secret = u.User.Username()
+		if pw, ok := u.User.Password(); ok { // userpass auth is sent as "user:pass"
+			secret += ":" + pw
+		}
+	}
+	if secret == "" {
+		return s, "", "", "", errors.New("the password is missing")
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	if s.Server, s.Port, err = hostPort(u.Hostname(), port); err != nil {
+		return s, "", "", "", err
+	}
+	q := u.Query()
+	if q.Get("mport") != "" {
+		return s, "", "", "", errors.New("port ranges (mport) are not supported")
+	}
+	if q.Get("pinSHA256") != "" {
+		return s, "", "", "", errors.New("certificate pinning (pinSHA256) is not supported")
+	}
+	switch o := strings.ToLower(q.Get("obfs")); o {
+	case "", "none":
+	case "salamander":
+		if obfsPW = q.Get("obfs-password"); obfsPW == "" {
+			return s, "", "", "", errors.New("obfs salamander needs an obfs-password")
+		}
+		s.Obfs = o
+	default:
+		return s, "", "", "", fmt.Errorf("obfs %s is not supported", o)
+	}
+	s.Security, s.SNI = "tls", q.Get("sni")
+	for _, a := range strings.Split(q.Get("alpn"), ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			s.ALPN = append(s.ALPN, a)
+		}
+	}
+	if v := strings.ToLower(q.Get("insecure")); v == "1" || v == "true" {
+		s.Insecure = true
+	}
+	return s, secret, obfsPW, u.Fragment, nil
 }
 
 // transportAndTLS reads the Xray-style query parameters shared by VLESS, Trojan and (rebuilt

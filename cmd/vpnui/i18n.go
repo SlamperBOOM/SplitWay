@@ -43,8 +43,6 @@ var trEN = map[string]string{
 	"dialog.allFiles":    "All files",
 	"dialog.backupFiles": "CustomVPNClient backups (*.cvpnbackup)",
 	"dialog.openBackup":  "Open a backup",
-	"dialog.qrImage":     "Choose a picture with a QR code",
-	"dialog.pictures":    "Pictures (*.png, *.jpg)",
 
 	// Session errors that reach a notification; other codes keep the service message.
 	"err.AUTH_FAILED":         "The server rejected the login: check the key, user name or password.",
@@ -53,6 +51,7 @@ var trEN = map[string]string{
 	"err.POLICY_APPLY_FAILED": "The routing rules could not be applied. Export the logs for details.",
 	"err.VERIFY_FAILED":       "The connection was set up, but traffic does not pass through it.",
 	"err.INTERNAL":            "Internal service error. Export the logs for details.",
+	"err.DRIVER_MISSING":      "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > CustomVPNClient.",
 }
 
 var trRU = map[string]string{
@@ -90,8 +89,6 @@ var trRU = map[string]string{
 	"dialog.allFiles":    "Все файлы",
 	"dialog.backupFiles": "Резервные копии CustomVPNClient (*.cvpnbackup)",
 	"dialog.openBackup":  "Открыть резервную копию",
-	"dialog.qrImage":     "Выберите картинку с QR-кодом",
-	"dialog.pictures":    "Картинки (*.png, *.jpg)",
 
 	"err.AUTH_FAILED":         "Сервер отклонил вход: проверьте ключ, имя пользователя или пароль.",
 	"err.SERVER_UNREACHABLE":  "Сервер не отвечает. Проверьте подключение к интернету и адрес сервера.",
@@ -99,6 +96,7 @@ var trRU = map[string]string{
 	"err.POLICY_APPLY_FAILED": "Не удалось применить правила маршрутизации. Подробности — в журналах.",
 	"err.VERIFY_FAILED":       "Подключение установлено, но трафик через него не проходит.",
 	"err.INTERNAL":            "Внутренняя ошибка службы. Подробности — в журналах.",
+	"err.DRIVER_MISSING":      "Драйвер OpenVPN не установлен. Восстановите установку: Параметры Windows > Приложения > CustomVPNClient.",
 }
 
 // tr returns the string for key in lang ("en" or "ru"), formatted with args.

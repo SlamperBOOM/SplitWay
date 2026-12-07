@@ -37,6 +37,24 @@ go test ./internal/... ./tests/contract/...
 go test -tags leak ./tests/leak/...
 ```
 
+## Installer and release
+
+```powershell
+# Builds the service, the GUI and the frontend, verifies every engine against engines.lock,
+# then the MSI and the setup bundle: installer/out/CustomVPNClientSetup.exe
+powershell -File installer/build.ps1 -Version 0.3.3
+```
+
+`-Version` is the only version that counts: it goes into both executables, the MSI and the
+bundle. `frontend/package.json` stays at `0.0.0` on purpose. The build needs the WiX 5 CLI
+(`dotnet tool install --global wix`) with the Util and Bal 5.0.2 extensions (see the header of
+`installer/build.ps1`).
+
+Release: build with the new version, run `tools/check.ps1` and the lab regression
+(`tests/lab/run-t106.ps1`, see the feature quickstarts), then publish `CustomVPNClientSetup.exe`
+as a GitHub release tagged `v<Version>`. The repository for releases does not exist yet
+(003 T061); until then the setup file is handed over directly.
+
 ## Service
 
 ```powershell

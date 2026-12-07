@@ -64,6 +64,10 @@ func (d *dataPlane) Stop() {
 
 func (d *dataPlane) isRunning() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
 
+// startCount and cfg read under the lock: the manager writes them from its own goroutine.
+func (d *dataPlane) startCount() int { d.mu.Lock(); defer d.mu.Unlock(); return d.starts }
+func (d *dataPlane) cfg() string     { d.mu.Lock(); defer d.mu.Unlock(); return d.config }
+
 type env struct {
 	m        *Manager
 	filters  *fake.Filters
@@ -76,6 +80,8 @@ type env struct {
 	backups  map[string]string // profile id -> failover profile id
 	events   []any             // published events other than session.state and session.traffic
 	pauses   []int             // attempts the manager waited after
+	release  bool              // engines implement engine.Releaser (003 US13)
+	released []string          // profile ids whose engine was released, in order
 	mu       sync.Mutex
 	states   []string
 	codes    []string
@@ -100,11 +106,15 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 		},
 		Secrets:  func(string) (map[string]string, error) { return nil, nil },
 		Policies: func(string) (policy.Policy, error) { return policy.New("pol", "Default", "b", "w"), nil },
-		Engine: func(profile.Profile) (Engine, error) {
+		Engine: func(p profile.Profile) (Engine, error) {
 			a := fakeadapter.New(fakeBin)
 			e.mu.Lock()
 			e.adapters = append(e.adapters, a)
+			rel := e.release
 			e.mu.Unlock()
+			if rel {
+				return Engine{Adapter: releasing{a, e, p.ID}, Sidecar: `C:\engines\fakeengine.exe`}, nil
+			}
 			return Engine{Adapter: a, Sidecar: `C:\engines\fakeengine.exe`}, nil
 		},
 		DataPlane:    e.dp,
@@ -213,8 +223,8 @@ func TestConnectDisconnect(t *testing.T) {
 	if e.routes.Active["fake0"] != false || e.routes.Count() != 1 {
 		t.Errorf("exit route: %v", e.routes.Active)
 	}
-	if !strings.Contains(e.dp.config, `"bind_interface": "fake0"`) {
-		t.Errorf("data plane config does not use the exit: %s", e.dp.config)
+	if !strings.Contains(e.dp.cfg(), `"bind_interface": "fake0"`) {
+		t.Errorf("data plane config does not use the exit: %s", e.dp.cfg())
 	}
 	time.Sleep(300 * time.Millisecond) // fake engine reports traffic every 100 ms
 	if s := e.m.Status(); s.BytesDown == 0 || s.ProfileID != "p1" {
@@ -310,7 +320,7 @@ func TestKillSwitchOffChecksExitBeforeDataPlane(t *testing.T) {
 	if s := e.m.Status(); s.LastError == nil || s.LastError.Code != CodeVerifyFailed {
 		t.Fatalf("lastError %+v", s.LastError)
 	}
-	if e.dp.starts != 0 {
+	if e.dp.startCount() != 0 {
 		t.Fatal("data plane started on an unverified exit")
 	}
 	e.clean(t)
