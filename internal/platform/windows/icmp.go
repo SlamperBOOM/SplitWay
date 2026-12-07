@@ -52,7 +52,7 @@ func Ping(ctx context.Context, addr netip.Addr, timeout time.Duration) (time.Dur
 	}
 }
 
-var payload = []byte("CustomVPNClient latency probe")
+var payload = []byte("Splitway latency probe")
 
 func ping(addr netip.Addr, timeout time.Duration) (time.Duration, error) {
 	create := procIcmpCreateFile

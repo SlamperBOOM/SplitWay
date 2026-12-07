@@ -3,8 +3,8 @@ package policy
 import (
 	"testing"
 
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 func TestEnsureDefault(t *testing.T) {

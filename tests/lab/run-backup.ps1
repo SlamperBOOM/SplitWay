@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 # US9 validation (feature 003 T092, quickstart Q9, SC-007), run INSIDE the lab VM from an
-# elevated PowerShell on a client installed by CustomVPNClientSetup.exe, with the bundle's
-# CustomVPNClientSetup.exe next to this script:
+# elevated PowerShell on a client installed by SplitwaySetup.exe, with the bundle's
+# SplitwaySetup.exe next to this script:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\backup\run-backup.ps1
 # 1. Exports a backup over the pipe (profiles imported from the lab folder when none exist).
 # 2. Checks the file holds no plain-text key or password (001 SC-008).
@@ -17,8 +17,8 @@ $res = Join-Path $lab ("results\backup-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
 $password = 'lab-backup-' + [guid]::NewGuid().ToString('N').Substring(0, 12)
-$backupFile = Join-Path $env:TEMP 'cvpn-lab.cvpnbackup'
-$data = Join-Path $env:ProgramData 'CustomVPNClient'
+$backupFile = Join-Path $env:TEMP 'cvpn-lab.splitway-backup'
+$data = Join-Path $env:ProgramData 'Splitway'
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Check([string]$what, [bool]$ok, [string]$detail) {
@@ -35,7 +35,7 @@ function Ip {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -92,10 +92,10 @@ Log "US9 backup run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Ver
 try {
     $own = Ip
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'CustomVPNClient is not installed: install it with CustomVPNClientSetup.exe first' }
-    $script:setup = Join-Path $env:TEMP 'CustomVPNClientSetup.exe' # msiexec refuses \\tsclient
-    Copy-Item "$bundle\CustomVPNClientSetup.exe" $script:setup -Force
-    Start-Service CustomVPNClient
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    $script:setup = Join-Path $env:TEMP 'SplitwaySetup.exe' # msiexec refuses \\tsclient
+    Copy-Item "$bundle\SplitwaySetup.exe" $script:setup -Force
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
     if (@((Rpc 'profile.list').result | Where-Object { $_ }).Count -eq 0) {
@@ -125,7 +125,7 @@ try {
     Setup @('/uninstall', 'RemoveUserData=1') 'uninstall'
     Check 'data folder removed' (-not (Test-Path $data)) $data
     Setup @() 'install'
-    Start-Service CustomVPNClient -ErrorAction SilentlyContinue
+    Start-Service Splitway -ErrorAction SilentlyContinue
     Start-Sleep 3
     Open-Pipe
     Check 'fresh install has no profiles' (@((Rpc 'profile.list').result | Where-Object { $_ }).Count -eq 0) ''
@@ -153,7 +153,7 @@ try {
 } finally {
     if ($script:pipe) { try { $null = Rpc 'session.disconnect' } catch { Log "disconnect failed: $_" } }
     Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); address $(Ip)"
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip)"
     $log = Join-Path $data 'logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1000 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 120) -join "`n")" } else { Log 'no service log' }
     Log "US9 backup done: $script:fails failure(s). Results: $res"

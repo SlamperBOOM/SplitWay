@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/session"
+	"splitway/internal/store"
 )
 
 type xorProtector struct{}
@@ -42,7 +42,7 @@ func profileClient(t *testing.T) (*ipc.Client, *atomic.Int32) {
 	var changes atomic.Int32
 	r := ipc.NewRouter()
 	ipc.RegisterProfile(r, repo, func() { changes.Add(1) })
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestIPCSessionMethodsAndEvents(t *testing.T) {
 	stub := &stubSession{}
 	r := ipc.NewRouter()
 	ipc.RegisterSession(r, stub)
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-session-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-session-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestIPCProfileLatencyAndFailoverEvent(t *testing.T) {
 	ipc.RegisterLatency(r, func(context.Context) (map[string]session.Latency, error) {
 		return map[string]session.Latency{"a": {RTTMs: 12}, "b": {NoAnswer: true}}, nil
 	})
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-latency-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-latency-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

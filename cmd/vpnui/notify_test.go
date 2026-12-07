@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
+	"splitway/internal/ipc"
+	"splitway/internal/profile"
+	"splitway/internal/session"
 )
 
 func st(s session.State, attempt int) session.Status {

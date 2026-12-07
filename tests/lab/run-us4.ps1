@@ -12,9 +12,9 @@ $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
-# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
-$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
+$dest = Join-Path $env:ProgramFiles 'Splitway'
+# T106: a client installed by SplitwaySetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us4-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 $work = 'C:\cvpn-us4'
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
@@ -32,9 +32,9 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
     Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
-        Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
+    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
+        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
@@ -43,7 +43,7 @@ function StopService {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -95,14 +95,14 @@ try {
     Copy-Item "$env:SystemRoot\System32\curl.exe" "$work\app\appcurl.exe" -Force
 
     # --- service (engines are installed by the earlier runs)
-    if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+    if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
         Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }
-    Start-Service CustomVPNClient
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
 
@@ -209,9 +209,9 @@ try {
             Log "restored: policy mode $($pol.mode), blacklist $($origRules.Count) rules"
         } catch { Log "restore failed: $_" }
     }
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40 | Where-Object { $_ -notmatch 'openvpn management' }) -join "`n")" }
-    $crash = Join-Path $env:ProgramData 'CustomVPNClient\logs\crash.log'
+    $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'
     if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "CRASH LOG:`n$((& { $l = @(Get-Content $crash); $i = 0; for ($k = $l.Count - 1; $k -ge 0; $k--) { if ($l[$k] -match '^(panic|fatal error|Exception)') { $i = $k; break } }; $l[$i..([Math]::Min($i + 60, $l.Count - 1))] }) -join "`n")" }
     Log "US4 done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
 )
 
 const sharelinkDir = "../../../tests/testdata/sharelinks/valid"

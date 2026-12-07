@@ -7,7 +7,7 @@ import (
 	"github.com/tailscale/wf"
 	win "golang.org/x/sys/windows"
 
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/platform/windows"
 )
 
 // Fixed IDs so cleanup finds this app's objects after a crash and never touches others'.
@@ -28,7 +28,7 @@ var _ windows.FilterManager = (*Manager)(nil)
 // outlive a crash so nothing leaks until recovery at the next start removes them (FR-018). They
 // are not flagged persistent, so a reboot clears them too.
 func Open(dynamic bool) (*Manager, error) {
-	s, err := wf.New(&wf.Options{Name: "CustomVPNClient", Description: "Kill switch", Dynamic: dynamic})
+	s, err := wf.New(&wf.Options{Name: "Splitway", Description: "Kill switch", Dynamic: dynamic})
 	if err != nil {
 		return nil, fmt.Errorf("wfp: open session: %w", err)
 	}
@@ -46,7 +46,7 @@ func (m *Manager) ensureObjects() error {
 		return err
 	}
 	if !hasProvider(ps) {
-		if err := m.s.AddProvider(&wf.Provider{ID: providerID, Name: "CustomVPNClient"}); err != nil {
+		if err := m.s.AddProvider(&wf.Provider{ID: providerID, Name: "Splitway"}); err != nil {
 			return fmt.Errorf("wfp: add provider: %w", err)
 		}
 	}
@@ -55,7 +55,7 @@ func (m *Manager) ensureObjects() error {
 		return err
 	}
 	if len(sls) == 0 {
-		err := m.s.AddSublayer(&wf.Sublayer{ID: sublayerID, Name: "CustomVPNClient kill switch", Provider: providerID, Weight: 0xffff})
+		err := m.s.AddSublayer(&wf.Sublayer{ID: sublayerID, Name: "Splitway kill switch", Provider: providerID, Weight: 0xffff})
 		if err != nil {
 			return fmt.Errorf("wfp: add sublayer: %w", err)
 		}

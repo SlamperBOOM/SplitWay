@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 # Feature 003 so far (US1 tray, installer fixes, "Keep VPN running after Quit"), run INSIDE the lab
 # VM from an elevated PowerShell with any VPN on the host or router switched off, with an earlier
-# CustomVPNClient installed and at least one profile imported:
+# Splitway installed and at least one profile imported:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\003\run-003.ps1
 #   ... part 1 ends by rebooting the VM; sign in again, then:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\003\run-003.ps1 -AfterReboot
@@ -30,11 +30,11 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
     if (-not $ok) { $script:total++ }
     Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
 }
-function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath } | Select-Object -First 1 }
+function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath } | Select-Object -First 1 }
 
 # Service crash dumps written during this run and the tails of the install and service logs.
 function Diagnostics {
-    $logs = Join-Path $env:ProgramData 'CustomVPNClient\logs'
+    $logs = Join-Path $env:ProgramData 'Splitway\logs'
     $crash = Join-Path $logs 'crash.log'
     if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) {
         $l = @(Get-Content $crash)
@@ -47,7 +47,7 @@ function Diagnostics {
     $svc = Join-Path $logs 'vpnsvc.log'
     if ($script:total -and (Test-Path $svc)) { Log "vpnsvc.log tail:`n$((Get-Content $svc -Tail 30) -join "`n")" }
     $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $started } -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match 'CustomVPNClient' } | Select-Object -First 10
+        Where-Object { $_.Message -match 'Splitway' } | Select-Object -First 10
     foreach ($e in $ev) { Log ("SCM {0:HH:mm:ss} {1}" -f $e.TimeCreated, $e.Message) }
 }
 
@@ -69,7 +69,7 @@ function Step([string]$script, [string]$prefix) {
 # --- pipe client (same protocol as the GUI)
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -100,8 +100,8 @@ function WaitSession([string[]]$states, [int]$seconds) {
     return $s
 }
 function EnsureService {
-    if ((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service CustomVPNClient -ErrorAction SilentlyContinue }
-    (Get-Service CustomVPNClient).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    if ((Get-Service Splitway -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service Splitway -ErrorAction SilentlyContinue }
+    (Get-Service Splitway).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 }
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
@@ -112,7 +112,7 @@ try {
         $state = Get-Content $stateFile -Raw | ConvertFrom-Json
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
         Check 'rebooted after part 1' ($boot -gt [datetime]$state.rebootAt) ("boot {0:HH:mm:ss}" -f $boot)
-        $svc = Get-Service CustomVPNClient
+        $svc = Get-Service Splitway
         Check 'start type Automatic (keepRunning on)' ($svc.StartType -eq 'Automatic') "$($svc.StartType)"
         Check 'service running after boot without the app' ($svc.Status -eq 'Running') "$($svc.Status)"
         $sp = Get-Process vpnsvc -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -132,7 +132,7 @@ try {
         $null = WaitSession @('Disconnected') 20
         $null = Rpc 'settings.set' @{ keepRunning = [bool]$state.keepRunning }
         $want = if ($state.keepRunning) { 'Automatic' } else { 'Manual' }
-        Check "keepRunning restored to $($state.keepRunning)" ((Get-Service CustomVPNClient).StartType -eq $want) "$((Get-Service CustomVPNClient).StartType)"
+        Check "keepRunning restored to $($state.keepRunning)" ((Get-Service Splitway).StartType -eq $want) "$((Get-Service Splitway).StartType)"
         Close-Pipe
         Remove-Item $stateFile -Force
         Diagnostics
@@ -141,12 +141,12 @@ try {
         return
     }
 
-    foreach ($f in 'CustomVPNClientSetup.exe', 'run-upgrade.ps1', 'run-tray.ps1') {
+    foreach ($f in 'SplitwaySetup.exe', 'run-upgrade.ps1', 'run-tray.ps1') {
         if (-not (Test-Path (Join-Path $here $f))) { throw "$f missing next to this script" }
     }
     $before = Product
-    if (-not $before) { throw 'install CustomVPNClient with an earlier CustomVPNClientSetup.exe first' }
-    Log "installed $($before.DisplayVersion), setup $((Get-Item (Join-Path $here 'CustomVPNClientSetup.exe')).VersionInfo.ProductVersion)"
+    if (-not $before) { throw 'install Splitway with an earlier SplitwaySetup.exe first' }
+    Log "installed $($before.DisplayVersion), setup $((Get-Item (Join-Path $here 'SplitwaySetup.exe')).VersionInfo.ProductVersion)"
     # A VPN on the host or router to the same server makes the own address equal the exit
     # address, and the server drops one of the two sessions. Addresses are compared, never logged.
     $own = ((& curl.exe -s --max-time 8 'https://1.1.1.1/cdn-cgi/trace' 2>&1 | Select-String '^ip=').Line -replace '^ip=', '').Trim()
@@ -174,7 +174,7 @@ try {
     $keep = [bool](Rpc 'settings.get').keepRunning
     if (Test-Path $stateFile) { $keep = [bool](Get-Content $stateFile -Raw | ConvertFrom-Json).keepRunning } # an earlier part 1 that did not reach part 2
     $null = Rpc 'settings.set' @{ keepRunning = $true }
-    Check 'start type Automatic before the reboot' ((Get-Service CustomVPNClient).StartType -eq 'Automatic') "$((Get-Service CustomVPNClient).StartType)"
+    Check 'start type Automatic before the reboot' ((Get-Service Splitway).StartType -eq 'Automatic') "$((Get-Service Splitway).StartType)"
     Close-Pipe
     @{ keepRunning = $keep; rebootAt = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content $stateFile -Encoding UTF8
     Diagnostics

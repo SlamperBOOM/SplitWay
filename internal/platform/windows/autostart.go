@@ -20,7 +20,7 @@ func GUIAutostart(guiExe string) Autostart {
 	return Autostart{
 		Root:    registry.LOCAL_MACHINE,
 		Path:    `Software\Microsoft\Windows\CurrentVersion\Run`,
-		Name:    "CustomVPNClient",
+		Name:    "Splitway",
 		Command: `"` + guiExe + `" --tray`, // start hidden in the tray
 	}
 }

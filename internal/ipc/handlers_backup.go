@@ -6,9 +6,9 @@ import (
 	"errors"
 	"unicode/utf8"
 
-	"customvpnclient/internal/backup"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
+	"splitway/internal/backup"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
 )
 
 // Backup error codes (contracts/ipc-additions.md).
@@ -53,7 +53,7 @@ func (p *BackupImportParams) Validate() error {
 	return nil
 }
 
-// BackupExportResult is the backup.export result: the .cvpnbackup file.
+// BackupExportResult is the backup.export result: the .splitway-backup file.
 type BackupExportResult struct {
 	Content string `json:"content"`
 }

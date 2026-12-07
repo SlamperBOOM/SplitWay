@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/store"
+	"splitway/internal/profile"
+	"splitway/internal/store"
 )
 
 // ErrNotFound is returned for an unknown subscription id.

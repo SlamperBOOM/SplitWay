@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 // Policy is a routing policy (data-model.md). Each mode keeps its own list, so switching mode

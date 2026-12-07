@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "rules": [
+    {
+      "process_path_regex": [
+        "(?i)^C:\\\\Games\\\\Game\\\\",
+        "(?i)^C:\\\\Tools\\\\tool\\.exe$",
+        "(?i)^C:\\\\Windows\\\\System32\\\\curl\\.exe$"
+      ]
+    }
+  ]
+}

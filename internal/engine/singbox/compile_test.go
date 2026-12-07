@@ -12,10 +12,10 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -49,7 +49,7 @@ var proxyExit = func() engine.Exit {
 }()
 
 var cases = map[string]Input{
-	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\CustomVPNClient\run`,
+	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\Splitway\run`,
 		Plan: policy.Plan{Mode: rules.Blacklist, AllowLocalNetwork: true, Domains: []string{"bank.example"}, Suffixes: []string{".example.org"}}},
 	"awg-off-local":   {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: true}},
 	"awg-off-nolocal": {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: false}},
@@ -179,7 +179,7 @@ func TestCompileStructure(t *testing.T) {
 				if r["action"] == "hijack-dns" {
 					hijack = true
 				}
-				if r["action"] == "reject" && r["ip_version"] == float64(6) {
+				if r["action"] == "reject" && r["ip_version"] == float64(6) && r["rule_set"] == nil {
 					reject6 = true
 				}
 			}

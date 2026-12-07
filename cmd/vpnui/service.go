@@ -13,15 +13,15 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	win "golang.org/x/sys/windows"
 
-	"customvpnclient/internal/backup"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
-	"customvpnclient/internal/subscription"
+	"splitway/internal/backup"
+	"splitway/internal/ipc"
+	"splitway/internal/platform/windows"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
+	"splitway/internal/session"
+	"splitway/internal/store"
+	"splitway/internal/subscription"
 )
 
 // clientVersion is stamped by installer/build.ps1 (-X main.clientVersion).
@@ -165,7 +165,7 @@ func (v *VPN) call(method string, params, result any) error {
 	c := v.c
 	v.mu.Unlock()
 	if c == nil {
-		return errors.New("SERVICE_NOT_RUNNING: the CustomVPNClient service is not reachable")
+		return errors.New("SERVICE_NOT_RUNNING: the Splitway service is not reachable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -290,7 +290,7 @@ func (v *VPN) StartService() error {
 		}
 		verb, _ := win.UTF16PtrFromString("runas")
 		file, _ := win.UTF16PtrFromString("sc.exe")
-		args, _ := win.UTF16PtrFromString("start CustomVPNClient")
+		args, _ := win.UTF16PtrFromString("start Splitway")
 		return win.ShellExecute(0, verb, file, args, nil, win.SW_HIDE)
 	}, time.Now())
 }
@@ -393,8 +393,8 @@ func (v *VPN) ExportBackup(password string) (bool, error) {
 		return false, err
 	}
 	l := v.lang()
-	path, err := v.app.Dialog.SaveFile().SetFilename("CustomVPNClient.cvpnbackup").
-		AddFilter(tr(l, "dialog.backupFiles"), "*.cvpnbackup").PromptForSingleSelection()
+	path, err := v.app.Dialog.SaveFile().SetFilename("backup.splitway-backup").
+		AddFilter(tr(l, "dialog.backupFiles"), "*.splitway-backup").PromptForSingleSelection()
 	if err != nil || path == "" {
 		return false, err
 	}
@@ -405,8 +405,9 @@ func (v *VPN) ExportBackup(password string) (bool, error) {
 // cancelled.
 func (v *VPN) PickBackup() (string, error) {
 	l := v.lang()
+	// *.cvpnbackup: backups made under the old name CustomVPNClient (same format).
 	path, err := v.app.Dialog.OpenFile().SetTitle(tr(l, "dialog.openBackup")).CanChooseFiles(true).
-		AddFilter(tr(l, "dialog.backupFiles"), "*.cvpnbackup").AddFilter(tr(l, "dialog.allFiles"), "*.*").PromptForSingleSelection()
+		AddFilter(tr(l, "dialog.backupFiles"), "*.splitway-backup;*.cvpnbackup").AddFilter(tr(l, "dialog.allFiles"), "*.*").PromptForSingleSelection()
 	if err != nil || path == "" {
 		return "", err
 	}

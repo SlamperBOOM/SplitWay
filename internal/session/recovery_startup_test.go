@@ -4,9 +4,9 @@ import (
 	"net/netip"
 	"testing"
 
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/platform/windows/fake"
-	"customvpnclient/internal/store"
+	"splitway/internal/platform/windows"
+	"splitway/internal/platform/windows/fake"
+	"splitway/internal/store"
 )
 
 func TestStartupRecovery(t *testing.T) {

@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/platform/windows/wfp"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/platform/windows"
+	"splitway/internal/platform/windows/wfp"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 // Error codes the session reports besides the adapters' own (contracts/ipc-api.md).
@@ -54,7 +54,8 @@ type Deps struct {
 	RefreshEvery   time.Duration                       // domain re-resolution check, default 1 min
 	Engine         func(p profile.Profile) (Engine, error)
 	DataPlane      DataPlane
-	DataPlaneBin   string // sing-box.exe, permitted by the kill switch
+	DataPlaneBin   string       // sing-box.exe, permitted by the kill switch
+	FlushDNS       func() error // empties the OS DNS cache after the data plane stops; nil: none
 	Filters        windows.FilterManager
 	Routes         windows.RouteManager
 	Verify         func(ctx context.Context, x engine.Exit) error // Probe.Check
@@ -730,7 +731,15 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 		}
 		np := &plane{cfg: cfg}
 		*pl = np
-		np.undo.push(func() { singbox.RemoveRuleSets(m.d.RuleDir) })
+		np.undo.push(func() {
+			singbox.RemoveRuleSets(m.d.RuleDir)
+			// Pushed first, so it runs after sing-box stopped: answers cached through the VPN go.
+			if m.d.FlushDNS != nil {
+				if err := m.d.FlushDNS(); err != nil {
+					m.d.Log.Warn("DNS cache not flushed", "err", err)
+				}
+			}
+		})
 		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 type xorProtector struct{}

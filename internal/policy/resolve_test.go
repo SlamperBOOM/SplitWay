@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 type fakeDNS struct {

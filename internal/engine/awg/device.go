@@ -39,10 +39,24 @@ type awgTunnel struct {
 // every reconnect (002 lab run 2, 2026-12-02).
 var adapterGUID = windows.GUID{Data1: 0x6b1f2d3c, Data2: 0x4a5e, Data3: 0x4c7b, Data4: [8]byte{0x9d, 0x21, 0x0c, 0x5a, 0x77, 0x3e, 0x41, 0x02}}
 
-func (t *awgTunnel) Up(_ context.Context, name string, mtu int, uapi string, addrs []netip.Prefix) error {
-	td, err := tun.CreateTUNWithRequestedGUID(name, &adapterGUID, mtu)
-	if err != nil {
-		return fmt.Errorf("create adapter %s: %w", name, err)
+func (t *awgTunnel) Up(ctx context.Context, name string, mtu int, uapi string, addrs []netip.Prefix) error {
+	// Windows can time out installing the Wintun device right after a reinstall (problem code
+	// 0x1F, 003 final lab run 2026-12-08); a later attempt succeeds, so try again a few times.
+	var td tun.Device
+	var err error
+	for attempt := 1; ; attempt++ {
+		if td, err = tun.CreateTUNWithRequestedGUID(name, &adapterGUID, mtu); err == nil {
+			break
+		}
+		if attempt == createAttempts || ctx.Err() != nil {
+			return fmt.Errorf("create adapter %s: %w", name, err)
+		}
+		slog.Default().Warn("amneziawg adapter not created, retrying", "attempt", attempt, "err", err)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("create adapter %s: %w", name, err)
+		case <-time.After(2 * time.Second):
+		}
 	}
 	log := slog.Default()
 	// Errors only: verbose lines would describe every handshake; neither level prints keys.
@@ -95,6 +109,8 @@ func (t *awgTunnel) Up(_ context.Context, name string, mtu int, uapi string, add
 }
 
 const orphanSweep = 1500 * time.Millisecond
+
+const createAttempts = 3
 
 func (t *awgTunnel) Stats() (uint64, uint64, error) {
 	if t.dev == nil {

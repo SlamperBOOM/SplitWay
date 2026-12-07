@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
+	"splitway/internal/profile"
+	"splitway/internal/session"
 )
 
 // ProfileService is what the profile.* handlers need (profile.Repo in production).

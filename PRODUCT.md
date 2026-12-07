@@ -45,7 +45,7 @@ Four things together, which neighbours such as Amnezia VPN, Hiddify, Happ, and v
 
 ## Brand Commitments
 
-None. "CustomVPNClient" is a working name; there is no logo or icon yet. Both may be designed.
+None. "Splitway" is a working name; there is no logo or icon yet. Both may be designed.
 
 ## Evidence on Hand
 

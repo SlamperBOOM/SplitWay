@@ -1,4 +1,4 @@
-# CustomVPNClient Constitution
+# Splitway Constitution
 
 ## Core Principles
 

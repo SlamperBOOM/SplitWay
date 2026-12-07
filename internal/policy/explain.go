@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 // Explanation is the rules.explain result (FR-013).

@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 # US7 validation (feature 003 T072, quickstart Q7, SC-005): the AmneziaWG tunnel MTU follows a
 # small link. Run INSIDE the lab VM from an elevated PowerShell with any VPN on the host or router
-# switched off, on a client installed by CustomVPNClientSetup.exe:
+# switched off, on a client installed by SplitwaySetup.exe:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\us7-13\run-mtu.ps1
 #   1. Writes a copy of the lab AmneziaWG config without its MTU line to <lab>\tmp\ (decoded from
 #      the Amnezia vpn:// export when there is no .conf; the copy never leaves the lab folder) and
@@ -17,7 +17,7 @@
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $lab = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$data = Join-Path $env:ProgramData 'CustomVPNClient'
+$data = Join-Path $env:ProgramData 'Splitway'
 $res = Join-Path $lab ("results\mtu-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
@@ -55,7 +55,7 @@ function AmneziaConfig([string]$link) {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:rpcId = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -89,10 +89,10 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US7 MTU run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 $nic = $null; $oldMtu = $null; $test = $null
 try {
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'CustomVPNClient is not installed: run run-installer.ps1 -InstallOnly first' }
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: run run-installer.ps1 -InstallOnly first' }
     $own = Ip
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
-    $ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
+    $ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
     $nic = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Where-Object { $ours -notcontains $_.InterfaceAlias } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1).InterfaceAlias
     $oldMtu = (Get-NetIPInterface -InterfaceAlias $nic -AddressFamily IPv4).NlMtu
     Log "physical NIC '$nic', IPv4 MTU $oldMtu"
@@ -113,7 +113,7 @@ try {
     $copy = Join-Path $tmp 'awg-no-mtu.conf'
     [IO.File]::WriteAllText($copy, $conf)
     Log "config from $($src.Name): MTU line removed $hadMtu; copy in $copy"
-    Start-Service CustomVPNClient
+    Start-Service Splitway
     Open-Pipe
     $r = Rpc 'profile.import' @{ content = $conf; sourceName = 'MTU test.conf' }
     if ($r.error) { throw "import: $($r.error.code) $($r.error.message)" }
@@ -130,7 +130,7 @@ try {
     if ($s.state -ne 'Connected') { throw 'not connected' }
     $line = Get-Content (Join-Path $data 'logs\vpnsvc.log') -Tail 300 | Where-Object { $_ -match 'amneziawg mtu from the link' } | Select-Object -Last 1
     Check 'service log: tunnel MTU from the link' ($line -match '"linkMtu":1492' -and $line -match '"mtu":1420') "$line"
-    $tun = (Get-NetIPInterface -InterfaceAlias CustomVPNClient-AmneziaWG -AddressFamily IPv4 -ErrorAction SilentlyContinue).NlMtu
+    $tun = (Get-NetIPInterface -InterfaceAlias Splitway-AmneziaWG -AddressFamily IPv4 -ErrorAction SilentlyContinue).NlMtu
     Check 'tunnel adapter NlMtu 1420' ($tun -eq 1420) "$tun"
     $vpn = Ip
     Check 'tunneled traffic uses the VPN' ($vpn -ne $own -and $vpn -notlike 'FAILED*') $(if ($vpn -eq $own) { 'own address' } else { 'VPN address' })

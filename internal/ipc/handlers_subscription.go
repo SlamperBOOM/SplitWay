@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"customvpnclient/internal/subscription"
+	"splitway/internal/subscription"
 )
 
 // CodeSubscriptionFetchFailed: the subscription URL could not be fetched or decoded.

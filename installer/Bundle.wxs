@@ -1,15 +1,15 @@
 <!--
-  CustomVPNClientSetup.exe (WiX 5 Burn bundle). Built by installer/build.ps1 after every engine
+  SplitwaySetup.exe (WiX 5 Burn bundle). Built by installer/build.ps1 after every engine
   file is verified against engines/engines.lock; Burn checks the embedded package against the
   hash it recorded at build time before running it.
-  Chain: only CustomVPNClient.msi, which carries every engine privately (feature 002). The bundle
-  stays (same UpgradeCode) so installing it replaces the 0.1.x bundle entry in Apps. The OpenVPN
-  and AmneziaWG packages that 0.1.x chained were Permanent; they stay installed and unused.
+  Chain: only Splitway.msi, which carries every engine privately (feature 002). The product was
+  called CustomVPNClient up to 0.3.4; Splitway has new upgrade codes, so it never upgrades that
+  install: the MSI refuses to install while CustomVPNClient is present.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
-  <Bundle Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
-          UpgradeCode="3A6E9D24-7C1B-4F85-B0E2-91D4C8A57F06" DisableModify="yes"
-          IconSourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico">
+  <Bundle Name="Splitway" Manufacturer="Splitway" Version="$(var.Version)"
+          UpgradeCode="B1FF3BB2-6EFE-429A-8819-BDC25D3BEA22" DisableModify="yes"
+          IconSourceFile="$(sys.SOURCEFILEDIR)Splitway.ico">
     <BootstrapperApplication>
       <!-- theme.xml: the stock hyperlink theme plus the "desktop shortcut" checkbox on the install
            page and the "delete my data" one on the uninstall page; logo.png comes from tools/mkicon. -->
@@ -21,10 +21,10 @@
     <Variable Name="RemoveUserData" Type="numeric" Value="0" bal:Overridable="yes" />
     <!-- Ticked by default on the install page; a quiet install takes DesktopShortcut=0 to skip it. -->
     <Variable Name="DesktopShortcut" Type="numeric" Value="1" bal:Overridable="yes" />
-    <!-- "Launch" on the success page: setup closes a running GUI (CustomVPNClient.wxs). -->
-    <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]CustomVPNClient\vpnui.exe" />
+    <!-- "Launch" on the success page: setup closes a running GUI (Splitway.wxs). -->
+    <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]Splitway\vpnui.exe" />
     <Chain>
-      <MsiPackage Id="CustomVPNClient" SourceFile="$(var.ClientMsi)">
+      <MsiPackage Id="Splitway" SourceFile="$(var.ClientMsi)">
         <MsiProperty Name="REMOVEUSERDATA" Value="[RemoveUserData]" />
         <MsiProperty Name="DESKTOPSHORTCUT" Value="[DesktopShortcut]" />
       </MsiPackage>

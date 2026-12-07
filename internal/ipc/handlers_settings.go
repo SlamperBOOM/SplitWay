@@ -3,7 +3,7 @@ package ipc
 import (
 	"context"
 
-	"customvpnclient/internal/store"
+	"splitway/internal/store"
 )
 
 // SettingsParams are the params of settings.set; an omitted field keeps its value.

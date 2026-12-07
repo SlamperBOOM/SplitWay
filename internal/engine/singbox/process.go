@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/engine"
+	"splitway/internal/platform/windows"
 )
 
 // Supervisor runs the pinned sing-box data plane.

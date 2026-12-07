@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/fakeadapter"
-	"customvpnclient/internal/platform/windows/fake"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/engine/fakeadapter"
+	"splitway/internal/platform/windows/fake"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
 )
 
 var fakeBin string
@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
 	engine.StopTimeout = time.Second // the fake "hang" engine ignores graceful stop
@@ -82,6 +82,7 @@ type env struct {
 	pauses   []int             // attempts the manager waited after
 	release  bool              // engines implement engine.Releaser (003 US13)
 	released []string          // profile ids whose engine was released, in order
+	flushes  []bool            // per DNS cache flush: whether the data plane was still running
 	mu       sync.Mutex
 	states   []string
 	codes    []string
@@ -119,8 +120,15 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 		},
 		DataPlane:    e.dp,
 		DataPlaneBin: `C:\engines\sing-box.exe`,
-		Filters:      e.filters,
-		Routes:       e.routes,
+		FlushDNS: func() error {
+			running := e.dp.isRunning()
+			e.mu.Lock()
+			e.flushes = append(e.flushes, running)
+			e.mu.Unlock()
+			return nil
+		},
+		Filters: e.filters,
+		Routes:  e.routes,
 		Verify: func(context.Context, engine.Exit) error {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -237,6 +245,11 @@ func TestConnectDisconnect(t *testing.T) {
 	e.clean(t)
 	if h := e.history(); h != "Connecting,Connected,Disconnected" {
 		t.Errorf("history %s", h)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.flushes) != 1 || e.flushes[0] {
+		t.Errorf("DNS cache flushes (true: sing-box still running): %v, want one after the stop", e.flushes)
 	}
 }
 

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/profile"
 )
 
 var fakeBin string
@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
 	code := m.Run()
@@ -290,7 +290,7 @@ func TestAdapterEnsuresOwnAdapter(t *testing.T) {
 	if _, err := a.Prepare(context.Background(), p, sec); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed || !strings.Contains(err.Error(), "CustomVPNClient-OpenVPN") {
+	if _, err := a.Start(context.Background()); engine.CodeOf(err) != engine.EngineStartFailed || !strings.Contains(err.Error(), "Splitway-OpenVPN") {
 		t.Fatalf("err = %v, want ENGINE_START_FAILED naming the adapter", err)
 	}
 	if started {
@@ -319,7 +319,7 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 		a.adapterExists = func(string) bool { return true }
 		return nil
 	}
-	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name CustomVPNClient-OpenVPN" {
+	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name Splitway-OpenVPN" {
 		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
 	}
 	args = nil
@@ -373,7 +373,7 @@ func TestReleaseDeletesAdapter(t *testing.T) {
 	if err := a.Release(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if f.present || len(f.calls) != 1 || f.calls[0] != "delete CustomVPNClient-OpenVPN" {
+	if f.present || len(f.calls) != 1 || f.calls[0] != "delete Splitway-OpenVPN" {
 		t.Fatalf("present %v, calls %v", f.present, f.calls)
 	}
 	f.calls = nil

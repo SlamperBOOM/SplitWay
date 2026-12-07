@@ -14,9 +14,9 @@ import (
 // ErrUnsupportedVersion means a file was written by a newer schema than this build knows.
 var ErrUnsupportedVersion = errors.New("store: unsupported schema version")
 
-// DefaultDir is %ProgramData%\CustomVPNClient.
+// DefaultDir is %ProgramData%\Splitway.
 func DefaultDir() string {
-	return filepath.Join(os.Getenv("ProgramData"), "CustomVPNClient")
+	return filepath.Join(os.Getenv("ProgramData"), "Splitway")
 }
 
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

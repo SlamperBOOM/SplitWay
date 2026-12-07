@@ -14,9 +14,9 @@ import (
 
 	win "golang.org/x/sys/windows"
 
-	"customvpnclient/internal/engine/openvpn"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/store"
+	"splitway/internal/engine/openvpn"
+	"splitway/internal/platform/windows"
+	"splitway/internal/store"
 )
 
 // install registers the service and installs the ovpn-dco driver package (002

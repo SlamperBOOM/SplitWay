@@ -11,8 +11,8 @@ import (
 
 	win "golang.org/x/sys/windows"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/session"
+	"splitway/internal/ipc"
+	"splitway/internal/session"
 )
 
 func TestReason(t *testing.T) {

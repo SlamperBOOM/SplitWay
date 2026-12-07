@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 func sum(s string) string {

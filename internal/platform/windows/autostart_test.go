@@ -9,17 +9,17 @@ import (
 )
 
 func TestAutostartSetAndRemove(t *testing.T) {
-	path := fmt.Sprintf(`Software\CustomVPNClientTest\%d`, time.Now().UnixNano())
+	path := fmt.Sprintf(`Software\SplitwayTest\%d`, time.Now().UnixNano())
 	t.Cleanup(func() {
 		_ = registry.DeleteKey(registry.CURRENT_USER, path)
-		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\CustomVPNClientTest`)
+		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\SplitwayTest`)
 	})
-	a := Autostart{Root: registry.CURRENT_USER, Path: path, Name: "CustomVPNClient", Command: `"C:\Program Files\CustomVPNClient\vpnui.exe"`}
+	a := Autostart{Root: registry.CURRENT_USER, Path: path, Name: "Splitway", Command: `"C:\Program Files\Splitway\vpnui.exe"`}
 	if err := a.Set(true); err != nil {
 		t.Fatal(err)
 	}
 	k, _ := registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
-	v, _, err := k.GetStringValue("CustomVPNClient")
+	v, _, err := k.GetStringValue("Splitway")
 	_ = k.Close()
 	if err != nil || v != a.Command {
 		t.Fatalf("value = %q, %v", v, err)
@@ -30,7 +30,7 @@ func TestAutostartSetAndRemove(t *testing.T) {
 		}
 	}
 	k, _ = registry.OpenKey(registry.CURRENT_USER, path, registry.QUERY_VALUE)
-	_, _, err = k.GetStringValue("CustomVPNClient")
+	_, _, err = k.GetStringValue("Splitway")
 	_ = k.Close()
 	if err != registry.ErrNotExist {
 		t.Fatalf("after Set(false): %v, want ErrNotExist", err)

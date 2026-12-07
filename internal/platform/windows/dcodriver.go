@@ -16,7 +16,7 @@ import (
 
 // The ovpn-dco driver package record (002 data-model.md, contracts/vpnsvc-install.md).
 const (
-	dcoRegPath       = `SOFTWARE\CustomVPNClient`
+	dcoRegPath       = `SOFTWARE\Splitway`
 	dcoRegName       = "DcoDriver"       // published package name, oemNN.inf
 	dcoRegShared     = "DcoDriverShared" // 1: the package was in the store before our install
 	openVPNRegPath   = `SOFTWARE\OpenVPN`

@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/store"
+	"splitway/internal/ipc"
+	"splitway/internal/store"
 )
 
 func serve(t *testing.T, r *ipc.Router) *ipc.Client {
 	t.Helper()
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-%s-%d`, t.Name(), time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-%s-%d`, t.Name(), time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

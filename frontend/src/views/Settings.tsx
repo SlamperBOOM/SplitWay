@@ -47,7 +47,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
     setError(undefined);
     setNote(undefined);
     try {
-      if (await api.saveTextFile(await api.exportLogs(), "customvpnclient-logs.txt")) setNote(t("settings.logsSaved"));
+      if (await api.saveTextFile(await api.exportLogs(), "splitway-logs.txt")) setNote(t("settings.logsSaved"));
     } catch (e) {
       setError(message(e));
     }

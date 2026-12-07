@@ -41,7 +41,7 @@ var trEN = map[string]string{
 	"dialog.importRules": "Import rules",
 	"dialog.textFiles":   "Text files (*.txt)",
 	"dialog.allFiles":    "All files",
-	"dialog.backupFiles": "CustomVPNClient backups (*.cvpnbackup)",
+	"dialog.backupFiles": "Splitway backups (*.splitway-backup)",
 	"dialog.openBackup":  "Open a backup",
 
 	// Session errors that reach a notification; other codes keep the service message.
@@ -51,7 +51,7 @@ var trEN = map[string]string{
 	"err.POLICY_APPLY_FAILED": "The routing rules could not be applied. Export the logs for details.",
 	"err.VERIFY_FAILED":       "The connection was set up, but traffic does not pass through it.",
 	"err.INTERNAL":            "Internal service error. Export the logs for details.",
-	"err.DRIVER_MISSING":      "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > CustomVPNClient.",
+	"err.DRIVER_MISSING":      "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > Splitway.",
 }
 
 var trRU = map[string]string{
@@ -87,7 +87,7 @@ var trRU = map[string]string{
 	"dialog.importRules": "Импорт правил",
 	"dialog.textFiles":   "Текстовые файлы (*.txt)",
 	"dialog.allFiles":    "Все файлы",
-	"dialog.backupFiles": "Резервные копии CustomVPNClient (*.cvpnbackup)",
+	"dialog.backupFiles": "Резервные копии Splitway (*.splitway-backup)",
 	"dialog.openBackup":  "Открыть резервную копию",
 
 	"err.AUTH_FAILED":         "Сервер отклонил вход: проверьте ключ, имя пользователя или пароль.",
@@ -96,7 +96,7 @@ var trRU = map[string]string{
 	"err.POLICY_APPLY_FAILED": "Не удалось применить правила маршрутизации. Подробности — в журналах.",
 	"err.VERIFY_FAILED":       "Подключение установлено, но трафик через него не проходит.",
 	"err.INTERNAL":            "Внутренняя ошибка службы. Подробности — в журналах.",
-	"err.DRIVER_MISSING":      "Драйвер OpenVPN не установлен. Восстановите установку: Параметры Windows > Приложения > CustomVPNClient.",
+	"err.DRIVER_MISSING":      "Драйвер OpenVPN не установлен. Восстановите установку: Параметры Windows > Приложения > Splitway.",
 }
 
 // tr returns the string for key in lang ("en" or "ru"), formatted with args.

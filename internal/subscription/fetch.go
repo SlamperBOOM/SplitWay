@@ -19,7 +19,7 @@ type FetchError struct{ Msg string }
 
 func (e *FetchError) Error() string { return e.Msg }
 
-// Fetch GETs a subscription over https with User-Agent CustomVPNClient/<version>. client nil
+// Fetch GETs a subscription over https with User-Agent Splitway/<version>. client nil
 // uses a default client; redirects to anything but https are refused.
 func Fetch(ctx context.Context, client *http.Client, rawURL, version string) ([]byte, http.Header, error) {
 	if _, err := ValidateURL(rawURL); err != nil {
@@ -41,7 +41,9 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, version string) ([]
 	if err != nil {
 		return nil, nil, &FetchError{Msg: "the subscription URL is invalid"}
 	}
-	req.Header.Set("User-Agent", "CustomVPNClient/"+version)
+	req.Header.Set("User-Agent", "Splitway/"+version)
+	// No keep-alive: an idle connection left open after the fetch is traffic while idle (SC-004).
+	req.Close = true
 	resp, err := c.Do(req)
 	if err != nil {
 		var ue *url.Error

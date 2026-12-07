@@ -13,7 +13,7 @@ import (
 )
 
 // PipeName is the service pipe.
-const PipeName = `\\.\pipe\CustomVPNClient`
+const PipeName = `\\.\pipe\Splitway`
 
 // PipeSDDL grants full access to SYSTEM and Administrators and read/write to interactive
 // users only (contracts/ipc-api.md). Network logons and services get nothing.

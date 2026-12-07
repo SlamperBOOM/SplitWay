@@ -32,7 +32,7 @@ func TestFetch(t *testing.T) {
 	if err != nil || string(body) != plain || h.Get("Profile-Title") != "Lab" {
 		t.Fatalf("Fetch: %v %q", err, h)
 	}
-	if ua != "CustomVPNClient/0.7.0" {
+	if ua != "Splitway/0.7.0" {
 		t.Errorf("User-Agent %q", ua)
 	}
 	for path, want := range map[string]string{

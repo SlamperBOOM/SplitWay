@@ -11,10 +11,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 const presetFile = "# id: test-direct\n# name: Test sites\n# description: For the contract test\n# mode: blacklist\n# version: 2026-12-01\n# source: test\n"
@@ -40,7 +40,7 @@ func presetClient(t *testing.T, n int) (*ipc.Client, policy.Policy, string, *ato
 	r := ipc.NewRouter()
 	ipc.RegisterPolicy(r, repo, func() { changes.Add(1) })
 	ipc.RegisterPresets(r, cat, repo, func() { changes.Add(1) })
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-presets-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-presets-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-# Contract: backup file `.cvpnbackup` (feature 003, User Story 9)
+# Contract: backup file `.splitway-backup` (feature 003, User Story 9)
 
 One UTF-8 JSON object on one line, made by the service (`backup.export`) and read by it
 (`backup.import`). The GUI only saves and opens it as text.

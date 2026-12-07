@@ -5,8 +5,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/session"
+	"splitway/internal/ipc"
+	"splitway/internal/session"
 )
 
 // The tray icons are made by tools/mkicon from its SVGs; the app icon is in rsrc_windows_amd64.syso.
@@ -126,7 +126,7 @@ func renderTray(tray *application.SystemTray, menu *application.Menu, m TrayMode
 	if icon, err := trayIcons.ReadFile("icons/tray-" + m.Look + ".ico"); err == nil {
 		tray.SetIcon(icon).SetDarkModeIcon(icon)
 	}
-	tray.SetTooltip("CustomVPNClient: " + m.Tooltip)
+	tray.SetTooltip("Splitway: " + m.Tooltip)
 	menu.Clear()
 	addTrayItems(menu, m.Items, false, do)
 	menu.Update()

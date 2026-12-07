@@ -1,64 +1,146 @@
-# CustomVPNClient
+# Splitway
 
-Windows 11 VPN client with per-profile split tunneling (blacklist / whitelist of domains,
-IPs/CIDRs, and applications). v1 protocols: AmneziaWG 3.1 and OpenVPN.
+A Windows 11 VPN client built around split tunneling (called CustomVPNClient up to 0.3.4). You decide, per domain, IP address or
+range, or application, which traffic goes through the VPN and which goes directly, with a
+separate blacklist and whitelist for each profile. If the rules cannot be applied, the client
+never reports "Connected", and the kill switch keeps tunneled traffic from leaking while the
+connection is down.
 
-Design documents: [specs/001-vpn-split-tunnel-client/](specs/001-vpn-split-tunnel-client/).
+*По-русски:* клиент VPN для Windows 11 с раздельным туннелированием по доменам, IP-адресам и
+программам. [Руководство пользователя на русском](docs/user-guide.ru.md); интерфейс на русском
+и английском.
 
-## Layout
+## Features
 
-- `cmd/vpnsvc` – privileged Windows service (data plane supervisor, WFP filters, IPC server)
-- `cmd/vpnui` – unprivileged Wails v3 GUI
-- `internal/` – all business logic, testable without administrator rights
-- `engines/engines.lock` – pinned sidecar engines (version, URL, SHA-256)
-- `tests/` – contract, integration, and VM leak tests
+- **Protocols**: AmneziaWG (including the 3.1 obfuscation fields) and WireGuard `.conf`, Amnezia
+  `vpn://` exports, OpenVPN `.ovpn`, and proxy share links: VLESS (TLS, Reality; tcp, ws, grpc,
+  http/2), VMess, Trojan, Shadowsocks (AEAD, 2022) and Hysteria2.
+- **Split tunneling**: off, blacklist (listed targets go directly) or whitelist (only listed
+  targets use the VPN); rules for domains, wildcard domains, IPs, CIDR ranges and applications;
+  the most specific rule wins; rule changes apply in seconds without reconnecting; a check on
+  the Status screen shows which rule decides for a site, address or program.
+- **Ready-made lists**: Russian sites, Russian IP ranges (from RIPE NCC data) and services blocked
+  in Russia, applied in one step and kept apart from your own rules.
+- **Fail-closed**: kill switch per profile (Windows Filtering Platform), no DNS or IPv6 leaks,
+  automatic reconnect after drops, network changes and sleep, clean recovery after a crash.
+- **Subscriptions**: Happ-style subscription URLs with title, traffic and expiry, refreshed on
+  the provider's schedule; profiles keep their settings across refreshes.
+- **Latency and failover**: real delay through proxy profiles and the connected tunnel, ping for
+  the others; an optional backup profile after three failed reconnects.
+- **Tray and notifications**: connect, switch and disconnect from the tray; notifications when the
+  connection drops, comes back or fails; optional start with Windows and connect on start.
+- **Encrypted backup**: profiles, keys, policies, rule lists and settings in one file, AES-256-GCM
+  under an Argon2id key from your password.
+- **Private**: no telemetry and no network calls you did not configure; keys and passwords are
+  stored with Windows DPAPI and never shown in the window or the logs.
+- **Self-contained**: one setup file; no separate OpenVPN or AmneziaWG program is installed, and
+  the client's network adapters exist only while connected.
 
 ## Requirements
 
-- Go 1.26+ (Wails v3 requirement)
-- Node.js (frontend)
-- Wails v3 CLI: `go install github.com/wailsapp/wails/v3/cmd/wails3@latest`
-- golangci-lint (merge gate)
+- Windows 11 x64.
+- Administrator rights once, to install the service.
+- Your own VPN server or a provider's configuration: the client does not come with servers.
 
-## Build and test
+## Install
+
+Download `SplitwaySetup.exe` from the releases of this repository and run it. Update by
+running a newer setup over the installed one; remove the client in **Settings → Apps**. The
+setup is not code-signed yet, so Windows SmartScreen may ask for confirmation.
+
+Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.ru.md)).
+
+## How it works
+
+- `vpnsvc.exe` is a Windows service running as LocalSystem. It owns all networking: it runs the
+  engines, applies the Windows Filtering Platform kill switch, keeps profiles and keys
+  (encrypted with DPAPI), and serves a typed JSON protocol on a local named pipe.
+- `vpnui.exe` is the unprivileged window and tray icon (Wails v3, React). It only talks to the
+  service over the pipe.
+- Engines: AmneziaWG runs inside the service through `amneziawg-go` and Wintun; OpenVPN 2.7 runs
+  as a separate `openvpn.exe` with the ovpn-dco driver; sing-box runs as a separate process and
+  does the routing: a TUN adapter takes the traffic and sends each connection to the VPN exit or
+  directly, by the policy's rules. Proxy protocols are sing-box outbounds.
+- The pinned engine binaries are listed with their SHA-256 in `engines/engines.lock`; the build
+  refuses any file that does not match.
+
+## Repository layout
+
+- `cmd/vpnsvc`: the service; `cmd/vpnui`: the GUI backend; `frontend/`: the GUI (React, Vite)
+- `internal/`: everything else, testable without administrator rights (profiles, rules and
+  policies, sing-box config compiler, engines, WFP planner, IPC, session manager, backup,
+  subscriptions)
+- `installer/`: WiX 5 MSI and setup bundle
+- `rules/presets/`: the ready-made lists (generated by `tools/presets`)
+- `tests/`: contract and integration tests, golden files, leak tests and lab scripts for a VM
+- `specs/`: specifications, plans and task lists per feature (Spec Kit)
+- `docs/`: user guide and test lab notes
+
+## Build from source
+
+Needs Go 1.26 or later, Node.js, and for the installer the .NET SDK (WiX 5).
 
 ```powershell
-# Fetch and verify pinned engine binaries into engines/bin/
+# Fetch the pinned engine binaries into engines/bin/ and check them against engines.lock
 go run ./tools/fetchengines
 
-# Unit and contract tests (no admin rights needed)
-go vet ./...
-go test ./internal/... ./tests/contract/...
-
-# Full merge gate: vet + lint + tests
+# Merge gate: go vet, golangci-lint, go test ./..., frontend typecheck, licence notices
 ./tools/check.ps1
 
-# Leak tests (VM only, as administrator)
-go test -tags leak ./tests/leak/...
+# Installer: builds the service, the GUI and the frontend, then the MSI and the setup bundle
+# installer/out/SplitwaySetup.exe
+powershell -File installer/build.ps1 -Version 0.4.0
 ```
 
-## Installer and release
+`build-installer.bat [version]` does the same from a clean checkout and installs WiX, its
+extensions, the frontend packages and the engines when they are missing. `-Version` is the only
+version that counts: it goes into both executables, the MSI and the bundle;
+`frontend/package.json` stays at `0.0.0` on purpose.
+
+Tests that change routes and firewall filters (`tests/leak`, `tests/lab`) run only in a virtual
+machine, see [docs/test-lab.md](docs/test-lab.md).
+
+After changing `go.mod` or the frontend dependencies, regenerate the licence notices:
 
 ```powershell
-# Builds the service, the GUI and the frontend, verifies every engine against engines.lock,
-# then the MSI and the setup bundle: installer/out/CustomVPNClientSetup.exe
-powershell -File installer/build.ps1 -Version 0.3.3
+go run ./tools/notices
 ```
 
-`-Version` is the only version that counts: it goes into both executables, the MSI and the
-bundle. `frontend/package.json` stays at `0.0.0` on purpose. The build needs the WiX 5 CLI
-(`dotnet tool install --global wix`) with the Util and Bal 5.0.2 extensions (see the header of
-`installer/build.ps1`).
+## Release
 
-Release: build with the new version, run `tools/check.ps1` and the lab regression
-(`tests/lab/run-t106.ps1`, see the feature quickstarts), then publish `CustomVPNClientSetup.exe`
-as a GitHub release tagged `v<Version>`. The repository for releases does not exist yet
-(003 T061); until then the setup file is handed over directly.
+1. Build with the new version and run `tools/check.ps1`.
+2. Run the lab regression (`tests/lab/run-t106.ps1`) in the VM.
+3. Tag the commit `v<version>` and publish `installer/out/SplitwaySetup.exe` as a GitHub
+   release with that tag.
 
-## Service
+## Service commands
 
 ```powershell
-vpnsvc install     # register the Windows service (administrator)
+vpnsvc install     # register the Windows service (administrator; the installer does this)
 vpnsvc uninstall
-vpnsvc --repair    # remove stale filters/adapters and restore network state
+vpnsvc --repair    # remove stale filters and adapters and restore the network
 ```
+
+## License
+
+Copyright (C) 2026 SlamperBOOM
+
+Splitway is free software, licensed under the GNU General Public License version 3 or
+(at your option) any later version: see [LICENSE](LICENSE). As an additional permission under
+GPL-3.0 section 7, you may combine it with the Wintun library (`wintun.dll`, WireGuard LLC's
+Prebuilt Binaries License) and convey the result; the full text is in
+[licenses/README.txt](licenses/README.txt).
+
+The setup ships third-party components under their own licences, listed in
+[licenses/README.txt](licenses/README.txt):
+
+- separate programs: sing-box (GPL-3.0-or-later), OpenVPN (GPL-2.0) with OpenSSL (Apache-2.0),
+  pkcs11-helper (BSD) and the Microsoft Visual C++ runtime; the ovpn-dco driver (MIT); Wintun
+  (prebuilt binaries licence). The source of the GPL programs is offered in
+  [licenses/SOURCE-OFFER.txt](licenses/SOURCE-OFFER.txt).
+- code compiled into the executables: Go modules such as amneziawg-go, wireguard-windows and
+  Wails, the Go standard library, and React, all MIT or BSD, listed with their licence texts in
+  [licenses/THIRD-PARTY-NOTICES.txt](licenses/THIRD-PARTY-NOTICES.txt).
+
+Splitway is not affiliated with or endorsed by the sing-box, OpenVPN, AmneziaWG or
+WireGuard projects. All product names belong to their owners.

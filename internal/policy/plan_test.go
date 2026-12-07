@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 func TestBuildPlanBlacklist(t *testing.T) {

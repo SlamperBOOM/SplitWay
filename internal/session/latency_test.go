@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/profile"
 )
 
 func awgProfile(id, host string) profile.Profile {
@@ -185,7 +185,7 @@ func TestLatencyRealDelay(t *testing.T) {
 		},
 	})
 	m.st = Status{State: Connected, ProfileID: "awg-on"}
-	m.exitIface = "CustomVPNClient-AmneziaWG"
+	m.exitIface = "Splitway-AmneziaWG"
 	res, err := m.Latency(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestLatencyRealDelay(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", id, res[id], w)
 		}
 	}
-	if len(got) != 3 || got["awg-on"].Interface != "CustomVPNClient-AmneziaWG" || !strings.Contains(string(got["vless"].Outbound), "fake-uuid") {
+	if len(got) != 3 || got["awg-on"].Interface != "Splitway-AmneziaWG" || !strings.Contains(string(got["vless"].Outbound), "fake-uuid") {
 		t.Errorf("targets %+v", got)
 	}
 

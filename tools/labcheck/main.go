@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 func main() {

@@ -14,21 +14,21 @@ import (
 	"slices"
 	"time"
 
-	"customvpnclient/internal/backup"
-	"customvpnclient/internal/engine/awg"
-	"customvpnclient/internal/engine/openvpn"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/logging"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/platform/windows/wfp"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
-	"customvpnclient/internal/subscription"
-	"customvpnclient/rules/presets"
+	"splitway/internal/backup"
+	"splitway/internal/engine/awg"
+	"splitway/internal/engine/openvpn"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/ipc"
+	"splitway/internal/logging"
+	"splitway/internal/platform/windows"
+	"splitway/internal/platform/windows/wfp"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
+	"splitway/internal/session"
+	"splitway/internal/store"
+	"splitway/internal/subscription"
+	"splitway/rules/presets"
 )
 
 // version is stamped by installer/build.ps1 (-X main.version).
@@ -179,6 +179,7 @@ func run(ctx context.Context) error {
 		Engine:       eng.forProfile(workDir, servers),
 		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
 		DataPlaneBin: eng.singBox,
+		FlushDNS:     windows.FlushDNS,
 		Filters:      filters,
 		Routes:       windows.NewExitRoutes(),
 		Verify:       probe.Check,

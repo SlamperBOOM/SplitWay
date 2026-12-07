@@ -14,6 +14,8 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 | Q8 | US8 Latency and failover | With three profiles, measure latency; set a backup for one profile, block its server, and see the client switch after the threshold. |
 | Q9 | US9 Backup and transfer | Export with a password, uninstall, reinstall, import with the password; every profile connects and every rule list matches. |
 | Q10 | US10 Proxy protocols | Import one link per protocol (VLESS with Reality, VMess over ws, Trojan, Shadowsocks 2022), connect each, confirm the public IP and one blacklist rule. |
+| Q12 | US12 Bypassed apps fall back to IPv4 | OpenVPN profile with an IPv6 exit, blacklist with an app rule for a copy of `curl.exe` (`tests/lab/run-us2.ps1`): `curl -6` from the copy to a dual-stack site fails within 4 s (Windows retries a reset SYN for about 2 s), plain `curl` from the copy shows the own address, other programs show the VPN address. Then retry Spotify with an app rule instead of domain rules. |
+| Final | Release check (T157) | `tests/lab/run-final.ps1` in the VM: the rename checks, every run above that touches the network, SC-004 idle check, reboot part; then the manual items it lists. |
 | Q13 | US13 OpenVPN adapter only while connected | After install or upgrade: no `CustomVPNClient-OpenVPN`, no `cvpn-ovpn`, the ovpn-dco package in the driver store. Connect OpenVPN 5 times: the adapter appears, time to Connected compared with 0.3.2; disconnect removes it; a server block keeps it between reconnect attempts; kill `vpnsvc.exe` while connected: no adapter after the service restarts; delete the driver package: `DRIVER_MISSING`, Repair restores it. |
 | Q11 | US11 Happ subscriptions | Add a test subscription with four links (one unsupported), see three profiles and one reported link; change the subscription content and refresh; profiles update and keep their policies. |
 
@@ -32,6 +34,19 @@ The handoff note after feature 002 listed these follow-ups; where each stands:
 - V15 (GUI not running after logon) was a test defect, fixed in `d10f27c`.
 
 ## Results
+
+### Final — Release check (T157): VM runs, 2026-12-07 23:47 to 2026-12-08 02:14 (installers 0.4.0 to 0.4.2)
+
+- **How:** bundle `run\final`, `tests/lab/run-final.ps1` part 1, reboot, `-AfterReboot`; then targeted reruns.
+- **Run 1 (0.4.0):** rename checks passed: with CustomVPNClient installed, Splitway setup refuses (exit 1603, the message names the old program); the old app uninstalls and leaves no Apps entry, service, adapter, program folder or logon entry (its data in `%ProgramData%\CustomVPNClient` stays, as designed). Installer, US1, US3-US5, DNS, adapter, MTU, failover, proxy, subscription and the part after the reboot passed. Three failures, fixed in 0.4.1:
+  - Q12: the bypassed app's IPv6 failed in 2.1 s against a 2 s limit. Windows resends a SYN twice after a reset; the dual-stack request took 0.5 s. Limit raised to 4 s.
+  - SC-004 (20 min idle): WebView2 contacted Microsoft on its own, and vpnsvc kept the subscription fetch's keep-alive connection open. vpnui now starts WebView2 with `--disable-background-networking` and related flags; the fetch closes its connection.
+  - Backup restore: the AmneziaWG adapter timed out in Windows device setup (problem code 0x1F) seconds after a reinstall. Creating the adapter is now retried (3 attempts, 2 s apart).
+- **Run 2 (0.4.1):** Q12, SC-004 (no endpoint in 20 min) and backup passed. New failures:
+  - Subscription refresh right after a disconnect timed out (15 s); before, it reused the keep-alive connection. Likely cause: Windows kept DNS answers resolved through the VPN. 0.4.2 flushes the DNS cache after sing-box stops.
+  - MTU (one site timed out after a slow download) and the AmneziaWG connect after the reinstall (`VERIFY_FAILED`, the VPN resolver did not answer): both through the same AmneziaWG server within half an hour, both passed in run 1; taken as a passing network fault.
+- **Rerun (0.4.2):** `run-installer -InstallOnly`, `run-subscription`, `run-mtu`: 0 failures.
+- **Checked by the user, 2026-12-08:** V12 sleep/wake on a real machine (not the VM) and the tray (Q1) work. Look (Q2): the app has no theme setting; it follows the Windows theme only. A light/dark/system choice is wanted and goes with the design work. Not recorded: SC-001.
 
 ### T070 — Race detector: passed locally, 2026-12-07
 

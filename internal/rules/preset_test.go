@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/rules/presets"
+	"splitway/rules/presets"
 )
 
 const presetHead = "# id: test-direct\n# name: Test sites\n# name-ru: Тестовые сайты\n# description: Sites for the test\n# mode: blacklist\n# version: 2026-12-01\n# source: hand-written for the test\n"

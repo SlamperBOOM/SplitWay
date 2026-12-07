@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 func addrs(s ...string) []netip.Addr {

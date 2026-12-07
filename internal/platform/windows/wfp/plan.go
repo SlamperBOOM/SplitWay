@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/platform/windows"
 )
 
 // Input describes the connected state the filters must protect.

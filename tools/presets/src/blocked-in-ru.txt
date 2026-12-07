@@ -4,7 +4,7 @@
 # description: Services blocked or slowed down in Russia, or closed to Russian users, with their content networks, use the VPN; everything else goes directly.
 # description-ru: Сервисы, заблокированные или замедленные в России либо закрытые для российских пользователей, вместе с их сетями доставки контента идут через VPN; всё остальное — напрямую.
 # mode: whitelist
-# source: compiled by hand from the services' own domains (CustomVPNClient repository, tools/presets/src/blocked-in-ru.txt)
+# source: compiled by hand from the services' own domains (Splitway repository, tools/presets/src/blocked-in-ru.txt)
 
 # YouTube
 youtube.com

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 // ProtocolVersion is the envelope "v" value (contracts/ipc-api.md).

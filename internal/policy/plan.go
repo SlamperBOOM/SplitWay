@@ -5,7 +5,7 @@ import (
 
 	"go4.org/netipx"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 // Plan is the engine-neutral routing plan: the targets of the active list, which all get the

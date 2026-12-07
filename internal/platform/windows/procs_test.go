@@ -11,7 +11,7 @@ import (
 func TestKillByPath(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "stale-engine.exe")
-	if out, err := exec.Command("go", "build", "-o", exe, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", exe, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
 	other := filepath.Join(dir, "other.exe")

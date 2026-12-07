@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
+	"splitway/internal/profile"
+	"splitway/internal/session"
 )
 
 // SessionService is what the session.* handlers need (session.Manager in production).

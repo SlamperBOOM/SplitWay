@@ -1,6 +1,6 @@
 // Command mkicon renders the icon SVGs in tools/mkicon with headless Microsoft Edge and writes:
 //
-//   - installer/CustomVPNClient.ico: the app icon (Start menu shortcut, Add or Remove Programs, setup.exe)
+//   - installer/Splitway.ico: the app icon (Start menu shortcut, Add or Remove Programs, setup.exe)
 //   - installer/logo.png: the 64 px app icon in the setup window
 //   - cmd/vpnui/rsrc_windows_amd64.syso: the same icon as resource 3, where Wails looks for the window
 //     icon, and the manifest (Common Controls v6, per-monitor DPI)
@@ -49,7 +49,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := saveICO(app, "installer/CustomVPNClient.ico"); err != nil {
+	if err := saveICO(app, "installer/Splitway.ico"); err != nil {
 		return err
 	}
 	logo, err := render(tmp, "app.svg", 64)

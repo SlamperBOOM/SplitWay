@@ -9,13 +9,13 @@ import (
 
 	"go4.org/netipx"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // TunName is the alias of the data-plane TUN adapter (also used by the WFP planner).
-const TunName = "CustomVPNClient-Rules"
+const TunName = "Splitway-Rules"
 
 // TUN addresses. System DNS is left alone: strict_route makes sing-box block DNS sent around
 // the TUN on Windows (research R1); verified by quickstart V8.
@@ -99,6 +99,7 @@ type routeRule struct {
 	RuleSet   []string `json:"rule_set,omitempty"`
 	IPCIDR    []string `json:"ip_cidr,omitempty"`
 	Outbound  string   `json:"outbound,omitempty"`
+	NoDrop    bool     `json:"no_drop,omitempty"`
 }
 
 type ruleSetRef struct {
@@ -195,6 +196,9 @@ func Compile(in Input) ([]byte, error) {
 	switch in.Plan.Mode {
 	case rules.Blacklist:
 		listRoute(&c.Route, in.RuleDir, "bypass")
+		if x.HasIPv6 {
+			appsIPv4Only(&c.Route, in.RuleDir)
+		}
 		splitDNS(&c, in.LocalDNS, in.RuleDir, false)
 	case rules.Whitelist:
 		whitelistRoute(&c.Route, in.RuleDir, x.DNS[0])

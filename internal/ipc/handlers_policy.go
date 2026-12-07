@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // PolicyService is what the policy.* and rules.list.* handlers need (policy.Repo in production).

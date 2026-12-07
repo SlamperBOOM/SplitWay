@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
+	"splitway/internal/session"
+	"splitway/internal/store"
 )
 
 // rememberLast records each profile the user connects as lastProfileId, which connect-on-start

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine/fakeadapter"
+	"splitway/internal/engine/fakeadapter"
 )
 
 // releasing is a fake engine that keeps something between reconnect attempts (003 US13, the

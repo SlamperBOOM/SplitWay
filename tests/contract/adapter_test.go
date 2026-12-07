@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/fakeadapter"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/engine/fakeadapter"
+	"splitway/internal/profile"
 )
 
 // fakeEngineBin is built once by TestMain.
@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeEngineBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeEngineBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", fakeEngineBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
 	code := m.Run()

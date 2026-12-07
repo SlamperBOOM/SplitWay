@@ -7,10 +7,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 // ProfileEntry is one profile with its secrets; SecretRef is dropped (it names a local blob).

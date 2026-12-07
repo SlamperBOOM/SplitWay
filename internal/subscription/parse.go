@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // MaxBody is the largest subscription body accepted.

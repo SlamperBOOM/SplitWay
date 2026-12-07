@@ -8,8 +8,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 // ErrNotFound means no policy or rule list has the requested ID.

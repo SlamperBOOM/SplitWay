@@ -1,4 +1,4 @@
-module customvpnclient
+module splitway
 
 go 1.26.0
 

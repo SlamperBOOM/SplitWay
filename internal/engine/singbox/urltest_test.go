@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 func TestTestConfig(t *testing.T) {
 	targets := map[string]Target{
 		"p1": {Outbound: json.RawMessage(`{"type":"vless","tag":"vpn","server":"198.51.100.9","server_port":443,"uuid":"fake"}`)},
-		"p2": {Interface: "CustomVPNClient-AmneziaWG"},
+		"p2": {Interface: "Splitway-AmneziaWG"},
 	}
 	eth, none := "Ethernet", ""
 	b, err := testConfig(targets, &eth, 19090, "s3cret")
@@ -42,7 +42,7 @@ func TestTestConfig(t *testing.T) {
 	if len(tags) != 2 || tags["p1"]["type"] != "vless" || tags["p1"]["server"] != "198.51.100.9" {
 		t.Errorf("proxy outbound not re-tagged: %v", c.Outbounds)
 	}
-	if tags["p2"]["type"] != "direct" || tags["p2"]["bind_interface"] != "CustomVPNClient-AmneziaWG" {
+	if tags["p2"]["type"] != "direct" || tags["p2"]["bind_interface"] != "Splitway-AmneziaWG" {
 		t.Errorf("tunnel target: %v", tags["p2"])
 	}
 	if c.Route["default_interface"] != "Ethernet" || c.Route["auto_detect_interface"] != nil {

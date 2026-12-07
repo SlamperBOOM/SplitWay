@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 func main() {

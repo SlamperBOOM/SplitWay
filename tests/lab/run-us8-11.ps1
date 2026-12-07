@@ -2,7 +2,7 @@
 # Feature 003 US8-US11 in one go (T084, T092, T101, T109), run INSIDE the lab VM from an elevated
 # PowerShell with any VPN on the host or router switched off:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\us8-11\run-us8-11.ps1
-# The bundle folder holds CustomVPNClientSetup.exe and the lab scripts. Runs, each writing its
+# The bundle folder holds SplitwaySetup.exe and the lab scripts. Runs, each writing its
 # own results file:
 #   run-installer -InstallOnly  installs or upgrades to the bundle's setup, one connect
 #   run-failover                US8 latency, ICMP under the kill switch, failover (SC-006)
@@ -46,7 +46,7 @@ function Need([string]$file, [string]$script) {
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US8-US11 on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 try {
-    if (-not (Test-Path (Join-Path $here 'CustomVPNClientSetup.exe'))) { throw "CustomVPNClientSetup.exe is not in $here" }
+    if (-not (Test-Path (Join-Path $here 'SplitwaySetup.exe'))) { throw "SplitwaySetup.exe is not in $here" }
     # A VPN on the host or router to a lab server makes the own address equal that server's, and
     # the server drops one of the two sessions (run-t106.ps1). Addresses are compared, never logged.
     $own = ((& curl.exe -s --max-time 8 'https://1.1.1.1/cdn-cgi/trace' 2>&1 | Select-String '^ip=').Line -replace '^ip=', '').Trim()

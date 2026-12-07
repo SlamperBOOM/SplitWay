@@ -7,7 +7,7 @@ package wf
 import "testing"
 
 // Structs with pointers must never land on an unaligned address: the Go runtime throws
-// "bulkBarrierPreWrite: unaligned arguments" when a write barrier is active (CustomVPNClient
+// "bulkBarrierPreWrite: unaligned arguments" when a write barrier is active (Splitway
 // lab crash, 2026-12-02).
 func TestArenaAllocAligned(t *testing.T) {
 	var a arena

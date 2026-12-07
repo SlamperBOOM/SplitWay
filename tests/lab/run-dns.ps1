@@ -18,7 +18,7 @@ $res = Join-Path $lab ("results\dns-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 $work = Join-Path $env:TEMP 'cvpn-dns'
 New-Item -ItemType Directory -Force (Split-Path $res), $work | Out-Null
 $script:fails = 0
-$ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
+$ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Check([string]$what, [bool]$ok, [string]$detail) {
@@ -36,7 +36,7 @@ function Ip([string]$url, [string]$family = '-4') {
 
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(10000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)

@@ -2,12 +2,12 @@
   {
     "id": "blocked-in-ru",
     "version": "2026-12-06",
-    "sha256": "b053c6506665fa7150fa4924e9ac5c0d589093da65463fcc8588a120cfacfc56"
+    "sha256": "2a7b6d3673a40cd70ded059eb9377dce1b505469b3972eb1b54361ba36e5cf89"
   },
   {
     "id": "ru-direct",
     "version": "2026-12-06",
-    "sha256": "f52305330c182188a835b656dce9f840959d085382e035859694c8e865763b56"
+    "sha256": "ca6462c7affb67e50c11a1558482befac295fcb520f8efbc386822cc3a9cf3c9"
   },
   {
     "id": "ru-ip",

@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // goldenRuleDir is the rule-set directory in golden configs (production: the service work dir).
-const goldenRuleDir = `C:\ProgramData\CustomVPNClient\run`
+const goldenRuleDir = `C:\ProgramData\Splitway\run`
 
 var lanDNS = addrs("192.168.1.1")
 
@@ -264,4 +264,80 @@ func anyStrings(v any) []string {
 		}
 	}
 	return out
+}
+
+// appsIPv6Reject returns the index of the rule that refuses bypassed applications' IPv6, or -1.
+func appsIPv6Reject(t *testing.T, c cfg) int {
+	t.Helper()
+	for i, r := range c.Route.Rules {
+		if r["action"] == "reject" && r["ip_version"] == float64(6) && slices.Equal(anyStrings(r["rule_set"]), []string{AppSetTag}) {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestBlacklistAppsIPv4Only: on an exit with IPv6 the Windows resolver hands bypassed
+// applications AAAA answers from the VPN resolver; their IPv6 must be refused at once so they
+// fall back to IPv4 instead of hanging on a physical network without IPv6 (US12).
+func TestBlacklistAppsIPv4Only(t *testing.T) {
+	c, raw := compile(t, cases["ovpn-blacklist-ipv6"])
+	i := appsIPv6Reject(t, c)
+	if i < 0 {
+		t.Fatalf("no IPv6 reject for app rules: %v", c.Route.Rules)
+	}
+	r := c.Route.Rules[i]
+	// Before sniff: a TUN connection rejected after sniffing is already accepted and only closed.
+	if i != 0 {
+		t.Errorf("app IPv6 reject at %d, want 0 (before sniff): %v", i, c.Route.Rules)
+	}
+	if r["no_drop"] != true || r["method"] != nil {
+		t.Errorf("reject must answer with RST every time (no_drop, default method): %v", r)
+	}
+	var decl struct {
+		Route struct {
+			RuleSet []struct{ Tag, Path string } `json:"rule_set"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(decl.Route.RuleSet, func(s struct{ Tag, Path string }) bool {
+		return s.Tag == AppSetTag && s.Path == filepath.Join(goldenRuleDir, AppSetTag+".json")
+	}) {
+		t.Errorf("apps rule-set not declared: %+v", decl.Route.RuleSet)
+	}
+
+	for _, name := range []string{"awg-blacklist-corpus", "ovpn-whitelist-ipv6-nolocal", "ovpn-off-ipv6"} {
+		if c, _ := compile(t, cases[name]); appsIPv6Reject(t, c) >= 0 {
+			t.Errorf("%s: app IPv6 reject present; only blacklist on an IPv6 exit needs it", name)
+		}
+	}
+}
+
+func TestAppsRuleSetContent(t *testing.T) {
+	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, apps := readRuleSet(t, files, RouteSetTag+".json"), readRuleSet(t, files, AppSetTag+".json")
+	var want []string
+	for _, r := range route.Rules {
+		want = append(want, r.ProcessPathRegex...)
+	}
+	var got []string
+	for _, r := range apps.Rules {
+		got = append(got, r.ProcessPathRegex...)
+		if len(r.IPCIDR)+len(r.Domain)+len(r.DomainSuffix) > 0 {
+			t.Errorf("apps rule-set holds address items; an IPv6 CIDR rule must stay bypassed, not rejected: %+v", r)
+		}
+	}
+	if len(want) == 0 || !slices.Equal(got, want) {
+		t.Errorf("apps rule-set %q, want the route rule-set's apps %q", got, want)
+	}
+	// Empty plan: the file still exists, so a live edit adding the first app rule only rewrites it.
+	files, _ = RuleSetFiles(policy.Plan{Mode: rules.Blacklist})
+	if rs := readRuleSet(t, files, AppSetTag+".json"); len(rs.Rules) != 0 {
+		t.Errorf("empty plan produced app rules: %+v", rs.Rules)
+	}
 }

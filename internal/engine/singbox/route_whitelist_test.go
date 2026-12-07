@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 func init() {

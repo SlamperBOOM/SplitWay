@@ -11,9 +11,9 @@ $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
-# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
-$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
+$dest = Join-Path $env:ProgramFiles 'Splitway'
+# T106: a client installed by SplitwaySetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us1-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 
@@ -33,14 +33,14 @@ function Trace([string]$extra) {
 function DefaultRoutes { (Get-NetRoute -DestinationPrefix '0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DestinationPrefix) via $($_.InterfaceAlias) m$($_.RouteMetric)" }) -join ' | ' }
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
-    $tun = [bool](Get-NetAdapter -Name CustomVPNClient-Rules -ErrorAction SilentlyContinue)
-    $awg = [bool](Get-NetAdapter -Name CustomVPNClient-AmneziaWG -ErrorAction SilentlyContinue)
+    $tun = [bool](Get-NetAdapter -Name Splitway-Rules -ErrorAction SilentlyContinue)
+    $awg = [bool](Get-NetAdapter -Name Splitway-AmneziaWG -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun, awg adapter $awg, default routes: $(DefaultRoutes)"
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
-        Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
+    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
+        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
@@ -49,7 +49,7 @@ function StopService {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(10000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -62,7 +62,7 @@ function Rpc([string]$method, $params) {
     while ($true) {
         $task = $script:pipeIn.ReadLineAsync()
         if (-not $task.Wait(45000)) { throw "no answer from the service to $method within 45 s" }
-        if ($null -eq $task.Result) { throw "the service closed the pipe during $method (service: $((Get-Service CustomVPNClient).Status))" }
+        if ($null -eq $task.Result) { throw "the service closed the pipe during $method (service: $((Get-Service Splitway).Status))" }
         $m = $task.Result | ConvertFrom-Json
         if ($m.event) { continue }
         if ($m.id -eq "r$script:id") { return $m }
@@ -82,18 +82,18 @@ function Brief($p) { "$($p.name) [$($p.protocol)] killSwitch=$($p.killSwitch)" }
 # AmneziaWG lines of the service log (the engine runs inside vpnsvc since feature 002).
 function EngineLogs([string]$protocol) {
     if ($protocol -eq 'openvpn') {
-        $f = Join-Path $env:ProgramData 'CustomVPNClient\run\openvpn.log'
+        $f = Join-Path $env:ProgramData 'Splitway\run\openvpn.log'
         if (Test-Path $f) { Log "openvpn.log tail:`n$((Get-Content $f -Tail 25) -join "`n")" } else { Log 'no openvpn.log' }
     } else {
-        $f = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
-        $out = if (Test-Path $f) { Get-Content $f -Tail 400 | Where-Object { "$_" -match 'amneziawg|CustomVPNClient-AmneziaWG' } | Select-Object -Last 25 } else { @('no vpnsvc.log') }
+        $f = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
+        $out = if (Test-Path $f) { Get-Content $f -Tail 400 | Where-Object { "$_" -match 'amneziawg|Splitway-AmneziaWG' } | Select-Object -Last 25 } else { @('no vpnsvc.log') }
         Log "amneziawg log tail:`n$($out -join "`n")"
     }
 }
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US1 run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
-if ($Uninstall -and $setupInstalled) { Log 'installed by CustomVPNClientSetup.exe: remove it in Apps or with run-installer.ps1 -Uninstall'; exit 1 }
+if ($Uninstall -and $setupInstalled) { Log 'installed by SplitwaySetup.exe: remove it in Apps or with run-installer.ps1 -Uninstall'; exit 1 }
 if ($Uninstall) { StopService; Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue; Log "uninstalled. $(Leftovers)"; exit 0 }
 
 try {
@@ -102,16 +102,16 @@ Log "baseline: $own; $(Leftovers)"
 
 
 # --- service: copy bundle locally, (re)install, start
-if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
     StopService
     New-Item -ItemType Directory -Force $dest | Out-Null
     Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
     Copy-Item "$bundle\engines" $dest -Recurse -Force
     Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
 }
-Start-Service CustomVPNClient
+Start-Service Splitway
 Start-Sleep 2
-Log "service: $((Get-Service CustomVPNClient).Status)"
+Log "service: $((Get-Service Splitway).Status)"
 Open-Pipe # throws into the catch below when the service does not listen
 $h = Rpc 'hello' @{ clientVersion = 'lab-us1' }
 Log "hello: service $($h.result.serviceVersion) protocol $($h.result.protocol)"
@@ -175,13 +175,13 @@ if ($first) {
     $null = Rpc 'session.connect' @{ profileId = $first.id }
     $s = WaitSession @('Connected', 'Disconnected') 40
     Log "connected: $($s.state); $(Leftovers)"
-    $svcPid = (Get-CimInstance Win32_Service -Filter "Name='CustomVPNClient'").ProcessId
+    $svcPid = (Get-CimInstance Win32_Service -Filter "Name='Splitway'").ProcessId
     Stop-Process -Id $svcPid -Force
     Log "killed vpnsvc (pid $svcPid); right after: $(Leftovers); address $(Trace)"
-    for ($i = 0; $i -lt 30 -and (Get-Service CustomVPNClient).Status -ne 'Running'; $i++) { Start-Sleep 1 }
+    for ($i = 0; $i -lt 30 -and (Get-Service Splitway).Status -ne 'Running'; $i++) { Start-Sleep 1 }
     Start-Sleep 3
     $addr = Trace
-    Check 'V13 service restarted after a crash' ((Get-Service CustomVPNClient).Status -eq 'Running') "after ~${i} s; $(Leftovers)"
+    Check 'V13 service restarted after a crash' ((Get-Service Splitway).Status -eq 'Running') "after ~${i} s; $(Leftovers)"
     Check 'V13 direct internet after recovery' ($addr -eq $own) "address $addr"
 }
 
@@ -189,14 +189,14 @@ if ($first) {
     $script:fails++
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); vpnsvc.exe present: $(Test-Path "$dest\vpnsvc.exe"); $(Leftovers)"
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); vpnsvc.exe present: $(Test-Path "$dest\vpnsvc.exe"); $(Leftovers)"
     $scm = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $started } -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match 'CustomVPNClient' } | Select-Object -First 6
+        Where-Object { $_.Message -match 'Splitway' } | Select-Object -First 6
     foreach ($e in $scm) { Log "SCM event $($e.Id): $($e.Message -replace '\s+', ' ')" }
     $crash = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $started } -ErrorAction SilentlyContinue |
         Where-Object { $_.Message -match 'vpnsvc' } | Select-Object -First 2
     foreach ($e in $crash) { Log "app crash event $($e.Id): $(($e.Message -split "`n" | Select-Object -First 8) -join ' ')" }
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40) -join "`n")" } else { Log 'no service log' }
     try {
         $d = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-5) })

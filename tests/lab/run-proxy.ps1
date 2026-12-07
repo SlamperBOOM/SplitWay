@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 # US10 validation (feature 003 T101, quickstart Q10, SC-008), run INSIDE the lab VM from an
 # elevated PowerShell with any VPN on the host or router switched off, on a client installed by
-# CustomVPNClientSetup.exe:
+# SplitwaySetup.exe:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\proxy\run-proxy.ps1
 # Reads the share links from <lab>\proxy-links.txt (one per line, # comments; supplied by the
 # user, never in the repository). For each link:
@@ -19,7 +19,7 @@ $lab = Split-Path (Split-Path $bundle -Parent) -Parent
 $res = Join-Path $lab ("results\proxy-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
-$ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
+$ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Ip([string]$url, [string[]]$extra = @()) {
@@ -36,7 +36,7 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -86,8 +86,8 @@ try {
     $nic = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Where-Object { $ours -notcontains $_.InterfaceAlias } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1).InterfaceAlias
     Log "baseline address: $own; physical NIC '$nic'; $($links.Count) link(s)"
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'CustomVPNClient is not installed: install it with CustomVPNClientSetup.exe first' }
-    Start-Service CustomVPNClient
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
 
@@ -150,10 +150,10 @@ try {
             foreach ($p in $created) { $null = Rpc 'profile.delete' @{ id = $p.id } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Select-Object -Last 200) -join "`n")" } else { Log 'no service log' }
-    $crash = Join-Path $env:ProgramData 'CustomVPNClient\logs\crash.log'
+    $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'
     if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "CRASH LOG:`n$((Get-Content $crash -Tail 80) -join "`n")" }
     Log "US10 proxy done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null

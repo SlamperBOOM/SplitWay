@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/netip"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 // RulesImportParams are the params of rules.import (contracts/rules-text-format.md).

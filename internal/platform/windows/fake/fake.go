@@ -5,7 +5,7 @@ package fake
 import (
 	"sync"
 
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/platform/windows"
 )
 
 // Filters is an in-memory FilterManager.

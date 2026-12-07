@@ -107,7 +107,7 @@ export function App() {
   return (
     <>
       <header className="topbar">
-        <span className="brand">CustomVPNClient</span>
+        <span className="brand">Splitway</span>
         <div role="tablist" aria-label={t("app.sections")} className="nav" onKeyDown={moveTab}>
           {tabs.map((id) => (
             <button

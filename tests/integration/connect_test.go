@@ -15,17 +15,17 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/fakeadapter"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/logging"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/platform/windows/fake"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
+	"splitway/internal/engine"
+	"splitway/internal/engine/fakeadapter"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/ipc"
+	"splitway/internal/logging"
+	"splitway/internal/platform/windows"
+	"splitway/internal/platform/windows/fake"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/session"
+	"splitway/internal/store"
 )
 
 var fakeBin string
@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
 	engine.StopTimeout = time.Second
@@ -157,7 +157,7 @@ func startService(t *testing.T, pl *platform) *service {
 	ipc.RegisterSettings(router, settings, func(bool) error { return nil }, func(bool) error { return nil })
 	ipc.RegisterLogs(router, func() (string, error) { return logging.Export(filepath.Join(pl.dir, "logs"), 3<<20) })
 
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-integration-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-integration-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

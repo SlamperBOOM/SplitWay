@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/engine"
+	"splitway/internal/platform/windows"
 )
 
 // Probe verifies a connection before it is reported Connected (FR-017). It contacts only the

@@ -1,5 +1,5 @@
 ---
-name: CustomVPNClient
+name: Splitway
 description: A Windows VPN client whose home screen is a railway track plan of where traffic goes.
 colors:
   drafting-ground: "#f1f2ee"
@@ -147,7 +147,7 @@ components:
     size: "10px"
 ---
 
-# Design System: CustomVPNClient
+# Design System: Splitway
 
 ## Overview
 

@@ -1,5 +1,5 @@
 <!--
-  CustomVPNClient MSI (WiX 5). Built by installer/build.ps1, which verifies every engine file
+  Splitway MSI (WiX 5). Built by installer/build.ps1, which verifies every engine file
   against engines/engines.lock first. Installs the service and GUI into Program Files with every
   engine privately (feature 002): sing-box, the OpenVPN files, the ovpn-dco driver package,
   wintun.dll, the lock file and the licences. `vpnsvc install` registers the service (one source
@@ -8,21 +8,27 @@
   service is started and a Start menu shortcut added. No other program is installed.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Package Name="CustomVPNClient" Manufacturer="CustomVPNClient" Version="$(var.Version)"
-           UpgradeCode="6F0C2B1E-8D3A-4C57-9A41-2E7B5D9C1F38" Scope="perMachine" InstallerVersion="500">
+  <Package Name="Splitway" Manufacturer="Splitway" Version="$(var.Version)"
+           UpgradeCode="8542988F-6E15-4EB6-B2A5-3BCAFDF49A9D" Scope="perMachine" InstallerVersion="500">
+    <!-- The same client under its old name (CustomVPNClient, upgrade code 6F0C2B1E-...). Both
+         would run a service with the same filters and adapters, so setup stops until it is removed. -->
+    <Upgrade Id="6F0C2B1E-8D3A-4C57-9A41-2E7B5D9C1F38">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes" Property="OLDNAMEFOUND" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT OLDNAMEFOUND" Message="CustomVPNClient, the previous name of this program, is installed. Remove it in Settings &gt; Apps, then run this setup again." />
     <!-- Same-version upgrades too: a rebuilt package with an unchanged version was installed beside
          the old one instead of replacing it. -->
-    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer CustomVPNClient is already installed." />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Splitway is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Made by tools/mkicon: Start menu shortcut and Add or Remove Programs. -->
-    <Icon Id="AppIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)CustomVPNClient.ico" />
+    <Icon Id="AppIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)Splitway.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <!-- The bundle passes the install page's choice; the MSI alone makes the shortcut. -->
     <Property Id="DESKTOPSHORTCUT" Value="1" />
     <StandardDirectory Id="DesktopFolder" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="CustomVPNClient">
+      <Directory Id="INSTALLFOLDER" Name="Splitway">
         <Directory Id="EnginesDir" Name="engines">
           <Directory Id="SingBoxDir" Name="sing-box" />
           <Directory Id="OpenVpnDir" Name="openvpn" />
@@ -36,18 +42,18 @@
       <Component>
         <File Id="vpnsvc.exe" Source="$(var.BinDir)\vpnsvc.exe" KeyPath="yes" />
         <!-- Started after InstallService has registered it; stopped before its files go. -->
-        <ServiceControl Id="StartStopService" Name="CustomVPNClient" Start="install" Stop="uninstall" Wait="yes" />
+        <ServiceControl Id="StartStopService" Name="Splitway" Start="install" Stop="uninstall" Wait="yes" />
       </Component>
       <Component>
         <File Id="vpnui.exe" Source="$(var.BinDir)\vpnui.exe" KeyPath="yes">
-          <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="CustomVPNClient" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
+          <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="Splitway" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
         </File>
       </Component>
       <!-- On the public desktop when the install page's checkbox is ticked (DESKTOPSHORTCUT, from
            the bundle). A component needs a key path; a file shortcut cannot be one. -->
       <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT = 1">
-        <Shortcut Id="DesktopShortcut" Name="CustomVPNClient" Target="[INSTALLFOLDER]vpnui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
-        <RegistryValue Root="HKLM" Key="Software\CustomVPNClient\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <Shortcut Id="DesktopShortcut" Name="Splitway" Target="[INSTALLFOLDER]vpnui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        <RegistryValue Root="HKLM" Key="Software\Splitway\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
       <Component Directory="EnginesDir">
         <File Source="$(var.EnginesDir)\engines.lock" KeyPath="yes" />

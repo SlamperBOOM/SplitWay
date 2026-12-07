@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 // policyClient serves the policy handlers over a temp store; changes counts change callbacks.
@@ -25,7 +25,7 @@ func policyClient(t *testing.T, inUse bool) (*ipc.Client, string, *atomic.Int32)
 	var changes atomic.Int32
 	r := ipc.NewRouter()
 	ipc.RegisterPolicy(r, repo, func() { changes.Add(1) })
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-policy-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-policy-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"slices"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
+	"splitway/internal/ipc"
+	"splitway/internal/session"
+	"splitway/internal/store"
 )
 
 // Snapshot is the GUI's latest view of the service (T009), kept from the service's events and

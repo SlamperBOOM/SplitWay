@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/store"
-	"customvpnclient/internal/subscription"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/store"
+	"splitway/internal/subscription"
 )
 
 func TestIPCSubscription(t *testing.T) {
@@ -52,7 +52,7 @@ func TestIPCSubscription(t *testing.T) {
 	r := ipc.NewRouter()
 	server := ipc.NewServer(r)
 	ipc.RegisterSubscription(r, svc, server.Publish)
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-sub-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-sub-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

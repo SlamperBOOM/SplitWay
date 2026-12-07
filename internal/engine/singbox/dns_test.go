@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 type dnsView struct {

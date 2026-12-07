@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 // policyEnv is a connected-session environment whose policy and rule list the test edits.
@@ -50,6 +50,12 @@ func newPolicyEnv(t *testing.T) *policyEnv {
 func (pe *policyEnv) routeSet(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(pe.dir, singbox.RouteSetTag+".json"))
+	// The refresh loop renames a new file over this one every 20 ms; Windows refuses an open
+	// while that rename is in progress.
+	for i := 0; err != nil && i < 10; i++ {
+		time.Sleep(10 * time.Millisecond)
+		b, err = os.ReadFile(filepath.Join(pe.dir, singbox.RouteSetTag+".json"))
+	}
 	if err != nil {
 		t.Fatalf("route rule-set: %v", err)
 	}

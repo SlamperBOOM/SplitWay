@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/platform/windows"
 )
 
-var sidecars = []string{`C:\Program Files\CustomVPNClient\engines\sing-box.exe`, `C:\Program Files\CustomVPNClient\engines\openvpn.exe`}
+var sidecars = []string{`C:\Program Files\Splitway\engines\sing-box.exe`, `C:\Program Files\Splitway\engines\openvpn.exe`}
 
 func input() Input {
 	return Input{SidecarApps: sidecars, TunInterface: "CustomVPN", AllowLocalNetwork: true, ExitHasIPv6: true}

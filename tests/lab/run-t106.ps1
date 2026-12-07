@@ -1,5 +1,5 @@
 #Requires -RunAsAdministrator
-# T106: the full quickstart V1-V15 on the build installed by CustomVPNClientSetup.exe, run INSIDE
+# T106: the full quickstart V1-V15 on the build installed by SplitwaySetup.exe, run INSIDE
 # the lab VM from an elevated PowerShell with any VPN on the host or router switched off:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\t106\run-t106.ps1
 #   ... the script ends by killing the service and the GUI mid-session and rebooting (V13); sign
@@ -34,7 +34,7 @@ function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write
 # Service crash dumps written during this run, from each panic line, and the install log (002:
 # per-script diagnostics printed only tails, which never showed the panic).
 function Diagnostics {
-    $logs = Join-Path $env:ProgramData 'CustomVPNClient\logs'
+    $logs = Join-Path $env:ProgramData 'Splitway\logs'
     $crash = Join-Path $logs 'crash.log'
     if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) {
         $l = @(Get-Content $crash)
@@ -79,7 +79,7 @@ try {
         return
     }
 
-    if (-not (Test-Path (Join-Path $here 'CustomVPNClientSetup.exe'))) { throw 'CustomVPNClientSetup.exe missing next to this script' }
+    if (-not (Test-Path (Join-Path $here 'SplitwaySetup.exe'))) { throw 'SplitwaySetup.exe missing next to this script' }
     # A VPN on the host or router to the same server makes the own address equal the exit
     # address, and the server drops one of the two sessions (lab run 2026-11-29 21:46). Addresses
     # are compared, never written to the results.

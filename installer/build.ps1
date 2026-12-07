@@ -1,4 +1,4 @@
-# Builds installer\out\CustomVPNClientSetup.exe: a Burn bundle around CustomVPNClient.msi
+# Builds installer\out\SplitwaySetup.exe: a Burn bundle around Splitway.msi
 # (service, GUI, and every engine privately: sing-box, OpenVPN files, ovpn-dco, wintun.dll).
 # Every engine file is verified against engines\engines.lock first; a mismatch stops the build.
 # Needs: Go, Node (frontend), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
@@ -46,13 +46,13 @@ try {
 # The 5.0.x Bal package names its dll differently from the package, so `-ext <name>` misses it.
 $bal = Join-Path $env:USERPROFILE ".wix\extensions\WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll"
 if (-not (Test-Path $bal)) { throw "missing the WiX Bal extension (run: wix extension add -g WixToolset.Bal.wixext/5.0.2)" }
-$msi = Join-Path $bin "CustomVPNClient.msi"
+$msi = Join-Path $bin "Splitway.msi"
 wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
-    -o $msi (Join-Path $PSScriptRoot "CustomVPNClient.wxs")
+    -o $msi (Join-Path $PSScriptRoot "Splitway.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
 wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" `
-    -o (Join-Path $out "CustomVPNClientSetup.exe") (Join-Path $PSScriptRoot "Bundle.wxs")
+    -o (Join-Path $out "SplitwaySetup.exe") (Join-Path $PSScriptRoot "Bundle.wxs")
 if ($LASTEXITCODE) { throw "wix build (bundle) failed" }
 Remove-Item (Join-Path $out "*.wixpdb") -ErrorAction SilentlyContinue
 Remove-Item $bin -Recurse -Force
-Write-Host "installer ready: $(Join-Path $out 'CustomVPNClientSetup.exe')"
+Write-Host "installer ready: $(Join-Path $out 'SplitwaySetup.exe')"

@@ -1,7 +1,7 @@
 ﻿#Requires -RunAsAdministrator
 # US1 tray and notifications (feature 003 T018, quickstart Q1), run INSIDE the lab VM from an
-# elevated PowerShell with any VPN on the host or router switched off, with CustomVPNClient
-# installed by CustomVPNClientSetup.exe (run\upgrade installs it):
+# elevated PowerShell with any VPN on the host or router switched off, with Splitway
+# installed by SplitwaySetup.exe (run\upgrade installs it):
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\tray\run-tray.ps1
 # Installs nothing. Drives the service over the pipe (connect, a 30 s server outage made with a
 # firewall block on the engine as run-us5.ps1 does, disconnect, service stop) and asks the tester
@@ -13,7 +13,7 @@
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $lab = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
+$dest = Join-Path $env:ProgramFiles 'Splitway'
 $res = Join-Path $lab ("results\tray-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
@@ -42,7 +42,7 @@ function Block([bool]$on) {
 # The engine goes away the way a dead server surfaces (see run-us5.ps1 DropEngine).
 function DropEngine([string]$protocol) {
     if ($protocol -eq 'openvpn') { Stop-Process -Name openvpn -Force -ErrorAction SilentlyContinue }
-    else { Disable-NetAdapter -Name CustomVPNClient-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue }
+    else { Disable-NetAdapter -Name Splitway-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue }
 }
 
 # Through Explorer, so the app runs as the signed-in user, not elevated like this script: the
@@ -52,7 +52,7 @@ function StartGui { Start-Process explorer.exe (Join-Path $dest 'vpnui.exe'); St
 # --- pipe client (same protocol as the GUI)
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -99,13 +99,13 @@ try {
     $null = Rpc 'profile.update' @{ id = $p.id; killSwitch = $true }
     Log "profile '$($p.name)' [$($p.protocol)], kill switch on for the run (was $origKill)"
 
-    Ask 'disconnected' @('tray icon: grey ("off" look); tooltip "CustomVPNClient: Disconnected"',
+    Ask 'disconnected' @('tray icon: grey ("off" look); tooltip "Splitway: Disconnected"',
         'right-click menu: "Disconnected" (greyed), then "Connect <last used profile>" if one was used before, "Profiles" submenu, "Open", "Quit"')
 
     $null = Rpc 'session.connect' @{ profileId = $p.id }
     $s = WaitSession @('Connected', 'Failed') 60
     Check 'connected' ($s.state -eq 'Connected') "$($s.state) $($s.lastError.message)"
-    Ask 'connected' @('icon: green; tooltip "CustomVPNClient: Connected - ' + $p.name + '"',
+    Ask 'connected' @('icon: green; tooltip "Splitway: Connected - ' + $p.name + '"',
         'menu: "Connected - ' + $p.name + '" (greyed), "Disconnect", "Profiles" with ' + $p.name + ' ticked, "Open", "Quit"',
         'no notification for this connect (you started it)')
 
@@ -119,14 +119,14 @@ try {
     Start-Sleep 10
 
     Block $false
-    Enable-NetAdapter -Name CustomVPNClient-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue
+    Enable-NetAdapter -Name Splitway-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue
     $s = WaitSession @('Connected') 120
     Check 'connected again' ($s.state -eq 'Connected') "$($s.state)"
     Ask 'connection restored' @('one notification "Connection restored": "The VPN is back."', 'icon: green again')
 
     # "Keep VPN running after Quit" on: Quit closes only the app.
     $null = Rpc 'settings.set' @{ keepRunning = $true }
-    Check 'start type Automatic with keepRunning on' ((Get-Service CustomVPNClient).StartType -eq 'Automatic') "$((Get-Service CustomVPNClient).StartType)"
+    Check 'start type Automatic with keepRunning on' ((Get-Service Splitway).StartType -eq 'Automatic') "$((Get-Service Splitway).StartType)"
     Ask 'quit, keep running on' @('click "Quit" in the tray menu: no question; the tray icon goes away')
     Check 'app gone' (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) ''
     Check 'still connected after Quit (keepRunning on)' ((Rpc 'session.status').state -eq 'Connected') ''
@@ -135,16 +135,16 @@ try {
 
     # Off: Quit disconnects and stops the service; opening the app starts it again (no UAC prompt).
     $null = Rpc 'settings.set' @{ keepRunning = $false }
-    Check 'start type Manual with keepRunning off' ((Get-Service CustomVPNClient).StartType -eq 'Manual') "$((Get-Service CustomVPNClient).StartType)"
+    Check 'start type Manual with keepRunning off' ((Get-Service Splitway).StartType -eq 'Manual') "$((Get-Service Splitway).StartType)"
     Ask 'quit, keep running off' @('click "Quit" in the tray menu: no question; the tray icon goes away')
     $script:pipe.Dispose(); $script:pipe = $null
     $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Service CustomVPNClient).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-    Check 'service stopped by Quit' ((Get-Service CustomVPNClient).Status -eq 'Stopped') "$((Get-Service CustomVPNClient).Status)"
+    while ((Get-Service Splitway).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check 'service stopped by Quit' ((Get-Service Splitway).Status -eq 'Stopped') "$((Get-Service Splitway).Status)"
     StartGui
     $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Service CustomVPNClient).Status -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-    Check 'service started by the app (no UAC prompt)' ((Get-Service CustomVPNClient).Status -eq 'Running') "$((Get-Service CustomVPNClient).Status)"
+    while ((Get-Service Splitway).Status -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check 'service started by the app (no UAC prompt)' ((Get-Service Splitway).Status -eq 'Running') "$((Get-Service Splitway).Status)"
     Open-Pipe
     Ask 'app started the service' @('no UAC prompt appeared; the window opens, the tray icon is grey (Disconnected) within 5 s')
     $null = Rpc 'session.connect' @{ profileId = $p.id }
@@ -155,21 +155,21 @@ try {
     Ask 'user disconnect' @('no notification', 'icon: grey; menu has "Connect ' + $p.name + '"')
 
     $script:pipe.Dispose(); $script:pipe = $null
-    Stop-Service CustomVPNClient -Force
-    Ask 'service stopped' @('within 5 s: icon with the "down" look; tooltip "CustomVPNClient: Service not reachable"',
+    Stop-Service Splitway -Force
+    Ask 'service stopped' @('within 5 s: icon with the "down" look; tooltip "Splitway: Service not reachable"',
         'menu: "Service not reachable" (greyed), "Start service", "Open", "Quit"; no Connect or Profiles',
         'click "Start service": no UAC prompt; the icon turns grey (Disconnected) within 5 s')
-    Check 'service running after "Start service"' ((Get-Service CustomVPNClient).Status -eq 'Running') ''
+    Check 'service running after "Start service"' ((Get-Service Splitway).Status -eq 'Running') ''
     Open-Pipe
 } catch {
     Check 'run' $false "$_"
     # A broken pipe mid-run: was the service stopped (Quit with keepRunning off) or did it crash?
-    Log ("service {0}, start type {1}; vpnui {2}" -f (Get-Service CustomVPNClient).Status, (Get-Service CustomVPNClient).StartType,
+    Log ("service {0}, start type {1}; vpnui {2}" -f (Get-Service Splitway).Status, (Get-Service Splitway).StartType,
         $(if ($g = Get-Process vpnui -ErrorAction SilentlyContinue) { "running since {0:HH:mm:ss}" -f ($g | Select-Object -First 1).StartTime } else { 'not running' }))
 } finally {
     Block $false
-    Enable-NetAdapter -Name CustomVPNClient-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue
-    if ((Get-Service CustomVPNClient).Status -ne 'Running') { Start-Service CustomVPNClient }
+    Enable-NetAdapter -Name Splitway-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue
+    if ((Get-Service Splitway).Status -ne 'Running') { Start-Service Splitway }
     try {
         if (-not $script:pipe) { Open-Pipe }
         $null = Rpc 'session.disconnect'

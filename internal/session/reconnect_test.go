@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/platform/windows"
+	"splitway/internal/platform/windows"
 )
 
 func TestReconnectPause(t *testing.T) {

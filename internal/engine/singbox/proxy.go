@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/profile"
 )
 
 // ProxyDNS is the exit resolver of proxy profiles, asked over TCP through the outbound.

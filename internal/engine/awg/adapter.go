@@ -11,13 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/platform/windows"
+	"splitway/internal/profile"
 )
 
 // TunnelName is the alias of the Wintun adapter the in-process device creates.
-const TunnelName = "CustomVPNClient-AmneziaWG"
+const TunnelName = "Splitway-AmneziaWG"
 
 // Adapter runs AmneziaWG inside the service on amneziawg-go as an Interface exit (feature 002,
 // research R1). The socket to the server belongs to the service process, so the WFP permit

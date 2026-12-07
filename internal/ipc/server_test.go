@@ -14,7 +14,7 @@ import (
 
 func startServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-test-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-test-%d`, time.Now().UnixNano())
 	l, err := Listen(name)
 	if err != nil {
 		t.Fatal(err)

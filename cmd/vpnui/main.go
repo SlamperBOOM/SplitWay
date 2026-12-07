@@ -9,9 +9,9 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
-	"customvpnclient/frontend"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/platform/windows"
+	"splitway/frontend"
+	"splitway/internal/ipc"
+	"splitway/internal/platform/windows"
 )
 
 // trayFlag starts the GUI hidden in the tray; the logon entry passes it (FR-024).
@@ -23,11 +23,11 @@ func main() {
 	// Toasts for an unpackaged exe (T002): the service registers the app's AppUserModelID in HKCU.
 	notifier := notifications.New()
 	app := application.New(application.Options{
-		Name:        "CustomVPNClient",
+		Name:        "Splitway",
 		Description: "VPN client with split tunneling",
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets())},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "com.customvpnclient.ui",
+			UniqueID: "com.splitway.ui",
 			// Opening the app again (Start menu, a click on a notification) shows the running one.
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if window != nil {
@@ -36,10 +36,15 @@ func main() {
 			},
 		},
 		Services: []application.Service{application.NewService(vpn), application.NewService(notifier)},
+		// SC-004: an idle client sends nothing. WebView2 otherwise phones Microsoft by itself
+		// (component updates, variations), 003 final lab run 2026-12-08.
+		Windows: application.WindowsOptions{AdditionalBrowserArgs: []string{
+			"--disable-background-networking", "--disable-component-update", "--disable-domain-reliability", "--no-pings",
+		}},
 	})
 
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "CustomVPNClient",
+		Title:  "Splitway",
 		Width:  960,
 		Height: 720,
 		// The track plans need this much room; narrower, Status and Rules would scroll sideways.

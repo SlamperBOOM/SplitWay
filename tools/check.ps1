@@ -1,4 +1,5 @@
-# Merge gate (constitution: go vet, linting, and unit tests must pass before merge).
+# Merge gate (constitution: go vet, linting, and unit tests must pass before merge), plus the
+# frontend typecheck and a check that licenses/THIRD-PARTY-NOTICES.txt matches the dependencies.
 # -Race adds the race detector on the concurrent packages; it needs gcc (cgo).
 param([switch]$Race)
 $ErrorActionPreference = 'Stop'
@@ -17,6 +18,7 @@ if (-not (Get-Command golangci-lint -ErrorAction SilentlyContinue)) {
 Step 'golangci-lint' { golangci-lint run }
 Step 'go test' { go test ./... }
 Step 'frontend typecheck' { Push-Location frontend; try { npm run typecheck } finally { Pop-Location } }
+Step 'licence notices' { go run ./tools/notices -check }
 if ($Race) {
     if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
         Write-Error 'go test -race needs gcc (MinGW-w64) on PATH; install: winget install BrechtSanders.WinLibs.POSIX.UCRT, then open a new terminal'

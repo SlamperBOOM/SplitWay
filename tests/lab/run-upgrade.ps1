@@ -1,8 +1,8 @@
 #Requires -RunAsAdministrator
 # Setup over a running window, and uninstall with and without the user's data. Run INSIDE the lab
-# VM from an elevated PowerShell, with CustomVPNClient already installed by an earlier setup:
+# VM from an elevated PowerShell, with Splitway already installed by an earlier setup:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\upgrade\run-upgrade.ps1
-# 1. Starts vpnui.exe, runs the new CustomVPNClientSetup.exe /quiet over the installed version:
+# 1. Starts vpnui.exe, runs the new SplitwaySetup.exe /quiet over the installed version:
 #    exit 0 (no restart), the window was closed, no file of the client waits for a reboot, the
 #    bundle reports the new version, the service runs.
 # 2. Runs the same setup again over itself: still exit 0 and the service runs.
@@ -10,17 +10,17 @@
 # 3. Uninstall: the data folder stays. Reinstall without the desktop shortcut.
 # 4. Uninstall with RemoveUserData=1 (the uninstall page's checkbox): the data folder is gone.
 #    The data folder is copied aside first and put back, and the client reinstalled, at the end.
-# 5. Asks the tester to open Settings > Apps > CustomVPNClient > Uninstall, look at the checkbox
+# 5. Asks the tester to open Settings > Apps > Splitway > Uninstall, look at the checkbox
 #    and press Cancel; the answer goes into the results file.
 # Writes <lab>\results\upgrade-<time>.txt.
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
-$data = Join-Path $env:ProgramData 'CustomVPNClient'
+$dest = Join-Path $env:ProgramFiles 'Splitway'
+$data = Join-Path $env:ProgramData 'Splitway'
 $backup = Join-Path $env:TEMP 'cvpn-data-backup'
-$desktopLink = Join-Path $env:PUBLIC 'Desktop\CustomVPNClient.lnk'
+$desktopLink = Join-Path $env:PUBLIC 'Desktop\Splitway.lnk'
 $res = Join-Path $lab ("results\upgrade-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
@@ -30,19 +30,19 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
     if (-not $ok) { $script:fails++ }
     Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
 }
-function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath } | Select-Object -First 1 }
+function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath } | Select-Object -First 1 }
 function BurnLogTail([string]$path) { if (Test-Path $path) { Log "setup log tail:`n$((Get-Content $path -Tail 40) -join "`n")" } }
-# Every Apps entry named CustomVPNClient, for the log: which key, version, hidden or not, bundle or MSI.
+# Every Apps entry named Splitway, for the log: which key, version, hidden or not, bundle or MSI.
 function Entries {
     @(Get-ChildItem 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object {
         $e = Get-ItemProperty $_.PSPath
-        if ($e.DisplayName -eq 'CustomVPNClient') {
+        if ($e.DisplayName -eq 'Splitway') {
             '{0} v{1} {2}{3}' -f $_.PSChildName, $e.DisplayVersion, $(if ($e.BundleCachePath) { 'bundle' } else { 'msi' }), $(if ($e.SystemComponent -eq 1) { ' hidden' } else { '' })
         }
     })
 }
-function Pending { @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ -match 'CustomVPNClient' }) }
-function ServiceRunning { (Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status -eq 'Running' }
+function Pending { @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ -match 'Splitway' }) }
+function ServiceRunning { (Get-Service Splitway -ErrorAction SilentlyContinue).Status -eq 'Running' }
 # Data files that hold the user's state (logs change on every run and are left out).
 function DataFiles { @(Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\logs\\' } | ForEach-Object { $_.FullName.Substring($data.Length) } | Sort-Object) }
 
@@ -67,9 +67,9 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "upgrade run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 try {
     $before = Product
-    if (-not $before) { throw 'install CustomVPNClient with an earlier CustomVPNClientSetup.exe first' }
-    $script:setup = Join-Path $env:TEMP 'CustomVPNClientSetup.exe' # msiexec refuses packages on \\tsclient
-    Copy-Item "$bundle\CustomVPNClientSetup.exe" $script:setup -Force
+    if (-not $before) { throw 'install Splitway with an earlier SplitwaySetup.exe first' }
+    $script:setup = Join-Path $env:TEMP 'SplitwaySetup.exe' # msiexec refuses packages on \\tsclient
+    Copy-Item "$bundle\SplitwaySetup.exe" $script:setup -Force
     $want = (Get-Item $script:setup).VersionInfo.ProductVersion
     Log "installed $($before.DisplayVersion), setup $want"
     $files = DataFiles
@@ -133,10 +133,10 @@ try {
 
 # --- 5. the checkbox, by eye
 Write-Host ''
-Write-Host 'Open Settings > Apps > Installed apps > CustomVPNClient > Uninstall.'
+Write-Host 'Open Settings > Apps > Installed apps > Splitway > Uninstall.'
 Write-Host 'The setup window should show the checkbox "Also delete my profiles, keys, rules, settings and logs", unticked, fully readable.'
 Write-Host 'Press Cancel there (do not uninstall).'
-Write-Host 'Also: double-click the CustomVPNClient icon on the desktop; the window opens with the app icon.'
+Write-Host 'Also: double-click the Splitway icon on the desktop; the window opens with the app icon.'
 $a = Read-Host 'Checkbox shown, unticked and readable, and the desktop icon works? (y/n, or a note)'
 Check 'uninstall page shows the checkbox (tester)' ($a -match '^y') $a
 

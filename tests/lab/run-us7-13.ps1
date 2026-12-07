@@ -2,7 +2,7 @@
 # Feature 003 US7, US13, T145 in one go (T072, T073, T154, Hysteria2), run INSIDE the lab VM from
 # an elevated PowerShell with any VPN on the host or router switched off:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\us7-13\run-us7-13.ps1
-# The bundle folder holds CustomVPNClientSetup.exe and the lab scripts. Runs, each writing its
+# The bundle folder holds SplitwaySetup.exe and the lab scripts. Runs, each writing its
 # own results file:
 #   run-installer -InstallOnly  installs or upgrades to the bundle's setup: no OpenVPN adapter
 #                               after setup (US13), the driver package installed, one connect
@@ -50,7 +50,7 @@ function Need([string]$file, [string]$script) {
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US7/US13/Hysteria2 on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 try {
-    if (-not (Test-Path (Join-Path $here 'CustomVPNClientSetup.exe'))) { throw "CustomVPNClientSetup.exe is not in $here" }
+    if (-not (Test-Path (Join-Path $here 'SplitwaySetup.exe'))) { throw "SplitwaySetup.exe is not in $here" }
     # A VPN on the host or router to a lab server makes the own address equal that server's, and
     # the server drops one of the two sessions (run-t106.ps1). Addresses are compared, never logged.
     $own = ((& curl.exe -s --max-time 8 'https://1.1.1.1/cdn-cgi/trace' 2>&1 | Select-String '^ip=').Line -replace '^ip=', '').Trim()

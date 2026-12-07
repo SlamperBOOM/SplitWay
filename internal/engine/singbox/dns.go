@@ -3,7 +3,7 @@ package singbox
 import (
 	"net/netip"
 
-	"customvpnclient/internal/policy"
+	"splitway/internal/policy"
 )
 
 // splitDNS keeps DNS consistent with the policy (FR-014): names the policy bypasses are

@@ -1,6 +1,6 @@
 #Requires -RunAsAdministrator
 # US11 validation (feature 003 T109, quickstart Q11), run INSIDE the lab VM from an elevated
-# PowerShell on a client installed by CustomVPNClientSetup.exe:
+# PowerShell on a client installed by SplitwaySetup.exe:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\subscription\run-subscription.ps1
 # Reads the test subscription URL from <lab>\subscription-url.txt (supplied by the user, never
 # in the repository; the URL is not written to the results).
@@ -35,7 +35,7 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -89,8 +89,8 @@ try {
             if ($ips -contains $own) { throw "the VM's public address equals a lab VPN server: switch off the VPN on the host or router, then run again" }
         }
     }
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'CustomVPNClient is not installed: install it with CustomVPNClientSetup.exe first' }
-    Start-Service CustomVPNClient
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
 
@@ -129,6 +129,11 @@ try {
     $before = ($ps | ForEach-Object { $_.id } | Sort-Object) -join ','
     $r = Rpc 'subscription.refresh' @{ id = $sub.id }
     Check 'subscription.refresh' (-not $r.error) "$($r.error.code) $($r.error.message) $(if (-not $r.error) { Describe $r.result.subscription })"
+    if ($r.error) {
+        # Same URL from curl (never logged): does the whole system fail to reach it right now?
+        $code = & curl.exe -s -o NUL -w '%{http_code} in %{time_total} s' --max-time 15 $url 2>&1
+        Log "after the failed refresh, curl to the subscription URL: $code (exit $LASTEXITCODE)"
+    }
     $after = SubProfiles $sub.id
     Check 'refresh keeps the profile ids (FR-024)' ((($after | ForEach-Object { $_.id } | Sort-Object) -join ',') -eq $before) ''
     $f = $after | Where-Object { $_.id -eq $first.id }
@@ -168,8 +173,8 @@ try {
             if ($office) { $null = Rpc 'policy.delete' @{ id = $office.id } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); address $(Ip)"
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip)"
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Select-Object -Last 150) -join "`n")" } else { Log 'no service log' }
     Log "US11 subscription done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null

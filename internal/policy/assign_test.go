@@ -3,8 +3,8 @@ package policy
 import (
 	"testing"
 
-	"customvpnclient/internal/rules"
-	"customvpnclient/internal/store"
+	"splitway/internal/rules"
+	"splitway/internal/store"
 )
 
 // Two profiles use two policies with different modes over one shared rule list: an edit of the

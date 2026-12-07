@@ -1,7 +1,7 @@
 #Requires -RunAsAdministrator
 # US8 validation (feature 003 T084, quickstart Q8), run INSIDE the lab VM from an elevated
 # PowerShell with any VPN on the host or router switched off, on a client installed by
-# CustomVPNClientSetup.exe:
+# SplitwaySetup.exe:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\failover\run-failover.ps1
 # Needs one OpenVPN and one AmneziaWG profile (imported from the lab folder when none exist).
 #   1. profile.latency answers for every profile within 5 s, disconnected and connected.
@@ -16,12 +16,12 @@ $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
+$dest = Join-Path $env:ProgramFiles 'Splitway'
 $res = Join-Path $lab ("results\failover-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
 $fwRule = 'CVPN-US8-primary-down'
-$ours = @('CustomVPNClient-Rules', 'CustomVPNClient-AmneziaWG', 'CustomVPNClient-OpenVPN')
+$ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Ip([string]$url, [string[]]$extra = @()) {
@@ -42,7 +42,7 @@ function Block([bool]$on) {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses; events are kept
 $script:pipe = $null; $script:id = 0; $script:events = New-Object System.Collections.ArrayList
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -112,8 +112,8 @@ try {
     Log "baseline address: $own; physical NIC '$nic' $nicIp"
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
     $leakArgs = @('--interface', $nic)
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'CustomVPNClient is not installed: install it with CustomVPNClientSetup.exe first' }
-    Start-Service CustomVPNClient
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
 
@@ -183,10 +183,10 @@ try {
             if ($primary) { Update $primary @{ failoverProfileId = '' } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 200) -join "`n")" } else { Log 'no service log' }
-    $crash = Join-Path $env:ProgramData 'CustomVPNClient\logs\crash.log'
+    $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'
     if ((Test-Path $crash) -and (Get-Item $crash).LastWriteTime -ge $started) { Log "CRASH LOG:`n$((Get-Content $crash -Tail 80) -join "`n")" }
     Log "US8 failover done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null

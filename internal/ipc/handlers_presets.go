@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 // CodePresetInvalid: a preset update failed to parse or is not newer (feature 003 contract).

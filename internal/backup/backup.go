@@ -25,7 +25,7 @@ import (
 var (
 	ErrPassword      = errors.New("wrong backup password")
 	ErrDamaged       = errors.New("the backup file is damaged")
-	ErrNewer         = errors.New("the backup was made by a newer version of CustomVPNClient")
+	ErrNewer         = errors.New("the backup was made by a newer version of Splitway")
 	ErrShortPassword = fmt.Errorf("the backup password must have at least %d characters", MinPassword)
 )
 
@@ -33,7 +33,7 @@ var (
 const MinPassword = 10
 
 const (
-	format   = "cvpn-backup"
+	format   = "cvpn-backup" // the old name; kept so backups made by CustomVPNClient still open
 	version  = 1
 	kdfName  = "argon2id"
 	checkMsg = "cvpn-backup check"
@@ -90,7 +90,7 @@ func gcm(key []byte) cipher.AEAD {
 	return a
 }
 
-// Seal encrypts plain under password into a .cvpnbackup file.
+// Seal encrypts plain under password into a .splitway-backup file.
 func Seal(plain []byte, password string) ([]byte, error) {
 	if utf8.RuneCountInString(password) < MinPassword {
 		return nil, ErrShortPassword
@@ -110,7 +110,7 @@ func Seal(plain []byte, password string) ([]byte, error) {
 	return json.Marshal(e)
 }
 
-// Open checks and decrypts a .cvpnbackup file. A wrong password gives ErrPassword, any change
+// Open checks and decrypts a .splitway-backup file. A wrong password gives ErrPassword, any change
 // to the file ErrDamaged, a file from a newer format ErrNewer.
 func Open(file []byte, password string) ([]byte, error) {
 	var e envelope

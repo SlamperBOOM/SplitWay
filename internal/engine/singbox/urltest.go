@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 // TestURL is what the real-delay check requests: sing-box's own URL test default. The

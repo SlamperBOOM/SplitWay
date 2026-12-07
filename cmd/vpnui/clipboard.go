@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // maxClipboardText is the largest clipboard text offered for import (FR-008).

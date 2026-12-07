@@ -222,7 +222,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   RefreshSubscription: (id: string) => new Promise((ok) => setTimeout(() => ok(subs.find((x) => x.id === id)), 700)),
   DeleteSubscription: (id: string) => void (subs = subs.filter((x) => x.id !== id)),
   ExportBackup: () => new Promise((ok) => setTimeout(() => ok(true), 400)),
-  PickBackup: () => "CustomVPNClient.cvpnbackup",
+  PickBackup: () => "Splitway.splitway-backup",
   ImportBackup: (password: string) =>
     password === "wrong password"
       ? Promise.reject(new Error("BACKUP_PASSWORD: wrong backup password"))

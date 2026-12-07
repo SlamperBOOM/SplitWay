@@ -1,8 +1,12 @@
 Written offer for source code (GNU GPL version 2, section 3(b); GPL version 3, section 6(b))
 ==========================================================================================
 
-CustomVPNClient includes, unmodified, these programs licensed under the GNU
-General Public License. They run as separate processes; CustomVPNClient's own
+Splitway's own source (GPL-3.0-or-later, see README.txt) is published in
+the project's public repository with one tag per release (v<version>); the
+offer below covers it too.
+
+Splitway includes, unmodified, these programs licensed under the GNU
+General Public License. They run as separate processes; Splitway's own
 code is not linked with them.
 
 1. OpenVPN 2.7.9, Windows installer build OpenVPN-2.7.9-I001
@@ -21,10 +25,11 @@ code is not linked with them.
        SHA-256 0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18
 
 For at least three years from the date you received this copy, the
-distributor of CustomVPNClient will give anyone who asks a complete
-machine-readable copy of the corresponding source of the components above,
+distributor of Splitway will give anyone who asks a complete
+machine-readable copy of the corresponding source of Splitway and of
+the components above,
 on a medium customarily used for software interchange, for no more than the
 cost of physically performing the distribution. Ask through the channel you
-received CustomVPNClient from.
+received Splitway from.
 
 The hashes above are also recorded in engines\engines.lock ("source" fields).

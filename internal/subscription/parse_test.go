@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // Fake links only: documentation addresses, a made-up UUID and passwords.

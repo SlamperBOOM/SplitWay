@@ -5,14 +5,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // Rule-set tags; each lives in <RuleDir>/<tag>.json.
 const (
 	RouteSetTag = "cvpn-route"
 	DNSSetTag   = "cvpn-dns"
+	AppSetTag   = "cvpn-apps" // app rules only, for the IPv6 reject of bypassed applications (US12)
 )
 
 // ruleSetVersion 3 is the source format of sing-box 1.11+ (S-2 used it with 1.14.4).
@@ -38,7 +39,7 @@ func RuleSetFiles(p policy.Plan) (map[string][]byte, error) {
 		return map[string][]byte{}, nil
 	}
 	files := map[string][]byte{}
-	for tag, rs := range map[string][]headless{RouteSetTag: routeRules(p), DNSSetTag: dnsRules(p)} {
+	for tag, rs := range map[string][]headless{RouteSetTag: routeRules(p), DNSSetTag: dnsRules(p), AppSetTag: appRules(p)} {
 		b, err := json.MarshalIndent(ruleSetFile{Version: ruleSetVersion, Rules: rs}, "", "  ")
 		if err != nil {
 			return nil, err
@@ -74,7 +75,7 @@ func RemoveRuleSets(dir string) {
 	if dir == "" {
 		return
 	}
-	for _, tag := range []string{RouteSetTag, DNSSetTag} {
+	for _, tag := range []string{RouteSetTag, DNSSetTag, AppSetTag} {
 		_ = os.Remove(filepath.Join(dir, tag+".json"))
 	}
 }

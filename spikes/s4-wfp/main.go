@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"customvpnclient/internal/platform/windows/wfp"
+	"splitway/internal/platform/windows/wfp"
 )
 
 func main() {

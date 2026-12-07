@@ -38,7 +38,7 @@ rights on the service, so the GUI starts and stops it without a UAC prompt.
 | `rules.presets.update` | `{presetId, content}` | `{version}`; refused unless newer than the embedded or stored version and every line is valid | US5 |
 | `profile.latency` | none | `{results: {<profileId>: {rttMs, via} \| {noAnswer: true, via}}}` within 5 s; `via` is `proxy` (a request through the proxy outbound from the physical network), `tunnel` (a request through the connected tunnel) or `icmp` (ping to the server) | US8 |
 | `profile.update` | gains `failoverProfileId` (empty clears; not the profile itself; must exist) | `{profile}` | US8 |
-| `backup.export` | `{password}` (at least 10 characters; shorter gives `BAD_REQUEST`) | `{content}` (the `.cvpnbackup` file, see backup-format.md) | US9 |
+| `backup.export` | `{password}` (at least 10 characters; shorter gives `BAD_REQUEST`) | `{content}` (the `.splitway-backup` file, see backup-format.md) | US9 |
 | `backup.import` | `{content, password, mode: "merge"\|"replace"}` | `{profiles, policies, lists}` counts added; replace disconnects first | US9 |
 | `subscription.add` | `{url}` (https only) | `{subscription}` after the first fetch | US11 |
 | `subscription.list` | none | `[subscription]` (no URL: it is a secret) | US11 |

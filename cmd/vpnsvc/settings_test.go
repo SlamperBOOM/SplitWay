@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/store"
+	"splitway/internal/session"
+	"splitway/internal/store"
 )
 
 func TestConnectOnStart(t *testing.T) {

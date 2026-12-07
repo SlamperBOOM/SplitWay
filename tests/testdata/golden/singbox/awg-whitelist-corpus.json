@@ -33,7 +33,7 @@
     {
       "type": "tun",
       "tag": "tun-in",
-      "interface_name": "CustomVPNClient-Rules",
+      "interface_name": "Splitway-Rules",
       "address": [
         "198.18.0.1/30",
         "fdfe:dcba:9876::1/126"
@@ -71,13 +71,13 @@
         "type": "local",
         "tag": "cvpn-route",
         "format": "source",
-        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-route.json"
+        "path": "C:\\ProgramData\\Splitway\\run\\cvpn-route.json"
       },
       {
         "type": "local",
         "tag": "cvpn-dns",
         "format": "source",
-        "path": "C:\\ProgramData\\CustomVPNClient\\run\\cvpn-dns.json"
+        "path": "C:\\ProgramData\\Splitway\\run\\cvpn-dns.json"
       }
     ],
     "rules": [

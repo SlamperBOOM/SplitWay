@@ -11,8 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/profile"
 )
 
 // Settings is the profile.Settings shape the fake adapter reads.

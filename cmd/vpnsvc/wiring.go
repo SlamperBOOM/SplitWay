@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/awg"
-	"customvpnclient/internal/engine/openvpn"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
-	"customvpnclient/internal/subscription"
+	"splitway/internal/engine"
+	"splitway/internal/engine/awg"
+	"splitway/internal/engine/openvpn"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/ipc"
+	"splitway/internal/platform/windows"
+	"splitway/internal/profile"
+	"splitway/internal/session"
+	"splitway/internal/subscription"
 )
 
 // engines locates the pinned files, all inside the install folder (feature 002): sing-box and

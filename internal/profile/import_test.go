@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/store"
+	"splitway/internal/store"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")

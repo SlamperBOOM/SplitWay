@@ -5,7 +5,7 @@
 # description: Russian domain zones (.ru, .su, .рф) and Russian services on other domains go around the VPN: banks, government services, marketplaces, mail, maps, media.
 # description-ru: Российские доменные зоны (.ru, .su, .рф) и российские сервисы на других доменах идут мимо VPN: банки, госуслуги, маркетплейсы, почта, карты, медиа.
 # mode: blacklist
-# source: compiled by hand from the services' own domains (CustomVPNClient repository, tools/presets/src/ru-direct.txt)
+# source: compiled by hand from the services' own domains (Splitway repository, tools/presets/src/ru-direct.txt)
 
 # Russian domain zones: banks (sberbank.ru, tbank.ru, vtb.ru), government (gosuslugi.ru,
 # nalog.gov.ru, mos.ru), marketplaces (ozon.ru, wildberries.ru, avito.ru), mail.ru, ya.ru, ...

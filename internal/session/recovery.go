@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/store"
+	"splitway/internal/platform/windows"
+	"splitway/internal/store"
 )
 
 const snapshotDoc = "netsnapshot"

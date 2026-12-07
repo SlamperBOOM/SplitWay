@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"customvpnclient/internal/store"
+	"splitway/internal/store"
 )
 
 // MaxImportSize is the largest accepted import (contracts/profile-import.md).

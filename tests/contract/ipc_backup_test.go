@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/backup"
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/store"
+	"splitway/internal/backup"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/store"
 )
 
 // backupClient serves profile.* and backup.* over a fresh store; disconnects counts the

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/rules"
+	"splitway/internal/rules"
 )
 
 // Resolver keeps the addresses of exact domain rules current (FR-013a) and hands out immutable

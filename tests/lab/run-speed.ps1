@@ -2,7 +2,7 @@
 # Throughput and latency per protocol, run INSIDE the lab VM from an elevated PowerShell with any
 # VPN on the host or router switched off:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\speed\run-speed.ps1 [-DownMB 25] [-UpMB 10] [-Runs 3] [-Only <name part>]
-# Needs the installed client (CustomVPNClientSetup.exe or run-us1.ps1). Measures the direct
+# Needs the installed client (SplitwaySetup.exe or run-us1.ps1). Measures the direct
 # connection first, then connects each profile over the service pipe like the GUI does, measures
 # the same way, and disconnects. Test traffic goes to speed.cloudflare.com (single TCP stream).
 # Writes <lab>\results\speed-<time>.txt. No addresses or keys are written to the results.
@@ -54,7 +54,7 @@ function Measure-Link([string]$label) {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(10000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -87,7 +87,7 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "speed run on $env:COMPUTERNAME: download $DownMB MB, upload $UpMB MB, $Runs runs each"
 $rows = @()
 try {
-    if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'the client is not installed: run CustomVPNClientSetup.exe or run-us1.ps1 first' }
+    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'the client is not installed: run SplitwaySetup.exe or run-us1.ps1 first' }
     # Same precheck as run-t106.ps1: a VPN on the host to a lab server makes every number meaningless.
     $own = PublicIP
     if (-not $own) { throw 'no internet in the VM before the test' }
@@ -104,7 +104,7 @@ try {
     $script:upFile = Join-Path $env:TEMP 'cvpn-speed-up.bin'
     $buf = New-Object byte[] ($UpMB * 1MB); (New-Object Random).NextBytes($buf); [IO.File]::WriteAllBytes($script:upFile, $buf)
 
-    Start-Service CustomVPNClient
+    Start-Service Splitway
     Open-Pipe
     $null = Rpc 'session.disconnect'
     $null = WaitSession @('Disconnected') 15
@@ -143,7 +143,7 @@ try {
     if ($script:pipe) { try { $null = Rpc 'session.disconnect' } catch {} }
     if ($rows.Count) { Log "summary (medians):`n$(($rows | Format-Table -AutoSize | Out-String).TrimEnd())" }
     if ($script:fails) {
-        $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+        $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
         if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40) -join "`n")" }
     }
     if ($script:upFile) { Remove-Item $script:upFile -ErrorAction SilentlyContinue }

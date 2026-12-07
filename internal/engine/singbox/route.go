@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"slices"
 
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/rules"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // listRoute sends the targets of the route rule-set to outbound: "bypass" in blacklist mode
@@ -48,14 +48,30 @@ func routeRules(p policy.Plan) []headless {
 	if len(h.IPCIDR)+len(h.Domain)+len(h.DomainSuffix) > 0 {
 		out = append(out, h)
 	}
+	return append(out, appRules(p)...)
+}
+
+// appRules is the content of the apps rule-set: the app rules alone.
+func appRules(p policy.Plan) []headless {
 	var apps []string
 	for _, a := range p.Apps {
 		apps = append(apps, appRegex(a))
 	}
-	if len(apps) > 0 {
-		out = append(out, headless{ProcessPathRegex: apps})
+	if len(apps) == 0 {
+		return []headless{}
 	}
-	return out
+	return []headless{{ProcessPathRegex: apps}}
+}
+
+// appsIPv4Only refuses IPv6 from bypassed applications (blacklist on an exit with IPv6, US12).
+// Applications resolve through the Windows DNS client, so they get AAAA answers from the exit
+// resolver; their IPv6 would go to a physical network that often has none and hang. A reset
+// makes them fall back to IPv4 at once. The rule comes before sniff: a TUN connection rejected
+// after sniffing was already accepted and is only closed. no_drop keeps the reset: by default
+// sing-box drops instead after 50 rejects in 30 s, which brings the hang back.
+func appsIPv4Only(r *routeCfg, dir string) {
+	r.RuleSet = append(r.RuleSet, localSet(dir, AppSetTag))
+	r.Rules = slices.Insert(r.Rules, 0, routeRule{Action: "reject", IPVersion: 6, RuleSet: []string{AppSetTag}, NoDrop: true})
 }
 
 // appRegex matches an app rule's folder subtree, or only the executable itself where

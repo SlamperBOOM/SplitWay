@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/engine/singbox"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/engine/singbox"
+	"splitway/internal/profile"
 )
 
 // Latency is one profile's result of profile.latency (FR-017): RTTMs is the real delay of one

@@ -10,9 +10,9 @@ $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
-# T106: a client installed by CustomVPNClientSetup.exe is tested as installed and never replaced.
-$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath })
+$dest = Join-Path $env:ProgramFiles 'Splitway'
+# T106: a client installed by SplitwaySetup.exe is tested as installed and never replaced.
+$setupInstalled = [bool](Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath })
 $res = Join-Path $lab ("results\us2-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 $work = 'C:\cvpn-us2' # app rule targets: copies of curl.exe at fixed paths
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
@@ -36,13 +36,13 @@ function Expect([string]$what, [string]$got, [string]$want, [string]$label) {
 }
 function Leftovers {
     $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
-    $tun = [bool](Get-NetAdapter -Name CustomVPNClient-Rules -ErrorAction SilentlyContinue)
+    $tun = [bool](Get-NetAdapter -Name Splitway-Rules -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun"
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service CustomVPNClient -ErrorAction SilentlyContinue) {
-        Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
+    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
+        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
         & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
@@ -51,7 +51,7 @@ function StopService {
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses; events are kept
 $script:pipe = $null; $script:id = 0; $script:events = New-Object System.Collections.ArrayList
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(10000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -106,14 +106,14 @@ try {
         Copy-Item $curl $p -Force
     }
 
-    if ($setupInstalled) { Log "using the client installed by CustomVPNClientSetup.exe" } else {
+    if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
         Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
         Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }
-    Start-Service CustomVPNClient
+    Start-Service Splitway
     Start-Sleep 2
     Open-Pipe
     $h = Rpc 'hello' @{ clientVersion = 'lab-us2' }
@@ -150,7 +150,7 @@ try {
         $s = WaitSession @('Connected', 'Disconnected') 40
         Log ("state {0} after {1:N1} s{2}" -f $s.state, ((Get-Date) - $t0).TotalSeconds, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
         if ($s.state -ne 'Connected') { $script:fails++; continue }
-        $run = Join-Path $env:ProgramData 'CustomVPNClient\run'
+        $run = Join-Path $env:ProgramData 'Splitway\run'
         Log "rule-set files: $((Get-ChildItem $run -Filter 'cvpn-*.json' | ForEach-Object { "$($_.Name) $($_.Length) B" }) -join ', ')"
 
         $vpn = Ip 'https://1.1.1.1/cdn-cgi/trace'
@@ -158,7 +158,24 @@ try {
         if ($vpn -eq $own -or $vpn -like 'FAILED*') { $script:fails++; Log 'FAIL unlisted target did not use the VPN; the remaining checks are meaningless'; }
         # IPv4 compared with IPv4; an exit with IPv6 (OpenVPN) answers IPv6 probes with its own IPv6.
         Expect 'unlisted domain ifconfig.me' (Ip 'https://ifconfig.me/ip' 'curl.exe' '-4') $vpn 'VPN'
-        Log "unlisted domain over IPv6 (exit IPv6 address or FAILED, never the own address): $(Ip 'https://ifconfig.me/ip' 'curl.exe' '-6')"
+        $v6 = Ip 'https://ifconfig.me/ip' 'curl.exe' '-6'
+        Log "unlisted domain over IPv6 (exit IPv6 address or FAILED, never the own address): $v6"
+        if ($v6 -like '*:*') {
+            # Q12 (US12): on an exit with IPv6 a bypassed app gets AAAA answers; its IPv6 is reset
+            # at once, so it falls back to IPv4 instead of hanging on a network without IPv6.
+            # Windows itself resends a SYN twice after a reset (about 2 s, final lab run 2026-12-08);
+            # a hang would run into curl's 8 s limit. Dual-stack apps race IPv4 and are not slowed.
+            $t1 = Get-Date
+            $r6 = Ip 'https://ifconfig.me/ip' "$work\app\appcurl.exe" '-6'
+            $s6 = ((Get-Date) - $t1).TotalSeconds
+            $ok = $r6 -like 'FAILED*' -and $s6 -le 4
+            if (-not $ok) { $script:fails++ }
+            Log ("{0} Q12 listed app over IPv6: {1} after {2:N1} s (want FAILED within 4 s)" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $r6, $s6)
+            $t1 = Get-Date
+            $r4 = Ip 'https://ifconfig.me/ip' "$work\app\appcurl.exe"
+            Log ("Q12 listed app dual-stack took {0:N1} s" -f ((Get-Date) - $t1).TotalSeconds)
+            Expect 'Q12 listed app dual-stack ifconfig.me' $r4 $own 'own'
+        } else { Log 'Q12 skipped: this exit has no IPv6' }
         Expect 'listed domain www.cloudflare.com' (Ip 'https://www.cloudflare.com/cdn-cgi/trace') $own 'own'
         Expect 'listed wildcard api.ipify.org' (Ip 'https://api.ipify.org') $own 'own'
         Expect 'listed CIDR 1.0.0.1' (Ip 'https://1.0.0.1/cdn-cgi/trace') $own 'own'
@@ -195,8 +212,8 @@ try {
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     if ($pol -and $script:pipe) { try { $pol = SetMode $pol 'off'; Log "policy back to mode $($pol.mode)" } catch { Log "restoring mode off failed: $_" } }
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status); $(Leftovers)"
-    $log = Join-Path $env:ProgramData 'CustomVPNClient\logs\vpnsvc.log'
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); $(Leftovers)"
+    $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40) -join "`n")" } else { Log 'no service log' }
     try {
         $d = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-5) })

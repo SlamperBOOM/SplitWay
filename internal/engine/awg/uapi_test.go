@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // sample imports the AWG 3.1 test profile, as the service would have stored it.

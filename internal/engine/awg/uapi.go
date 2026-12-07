@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // keyOrder is the canonical order of AmneziaWG options in the written config.

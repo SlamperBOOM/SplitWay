@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"customvpnclient/internal/store"
+	"splitway/internal/store"
 )
 
 // ApplySubscription stores a subscription refresh in one save (003 US11): update replaces the

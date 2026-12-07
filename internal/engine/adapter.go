@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/netip"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 // Adapter is the contract every protocol exit implements (contracts/engine-adapter.md).

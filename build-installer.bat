@@ -1,7 +1,7 @@
 @echo off
-rem Builds installer\out\CustomVPNClientSetup.exe from a clean checkout.
+rem Builds installer\out\SplitwaySetup.exe from a clean checkout.
 rem Usage: build-installer.bat [version]      (default 0.2.0)
-rem Needs Go, Node.js and the .NET SDK on PATH; installs WiX 5, its Bal extension,
+rem Needs Go, Node.js and the .NET SDK on PATH; installs WiX 5, its Bal and Util extensions,
 rem the frontend packages and the pinned engines itself when they are missing.
 setlocal
 set "SELF=%~nx0"
@@ -24,6 +24,11 @@ if not exist "%BAL%" (
     wix extension add -g WixToolset.Bal.wixext/5.0.2 || goto :fail
 )
 
+if not exist "%USERPROFILE%\.wix\extensions\WixToolset.Util.wixext\5.0.2" (
+    echo [setup] Installing the WiX Util extension...
+    wix extension add -g WixToolset.Util.wixext/5.0.2 || goto :fail
+)
+
 if not exist "frontend\node_modules" (
     echo [setup] Installing frontend packages...
     call npm --prefix frontend ci || goto :fail
@@ -39,7 +44,7 @@ where pwsh >nul 2>&1 || (set "PS=powershell" & set "PSModulePath=")
 %PS% -NoProfile -ExecutionPolicy Bypass -File "installer\build.ps1" -Version %VERSION% || goto :fail
 
 echo.
-echo Done: %CD%\installer\out\CustomVPNClientSetup.exe
+echo Done: %CD%\installer\out\SplitwaySetup.exe
 popd
 call :pause_if_clicked
 exit /b 0

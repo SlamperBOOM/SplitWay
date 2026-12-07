@@ -19,7 +19,7 @@ $lab = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $res = Join-Path $lab ("results\v15diag-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date))
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 
-$exe = Join-Path $env:ProgramFiles 'CustomVPNClient\vpnui.exe'
+$exe = Join-Path $env:ProgramFiles 'Splitway\vpnui.exe'
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $dir = Join-Path $env:ProgramData 'CVPN-diag' # admin-owned: the logon user can read, not change it
 $wrapper = Join-Path $dir 'logon.ps1'
@@ -35,7 +35,7 @@ function Events([hashtable]$f, [string]$title) {
 if ($History) {
     $since = (Get-Date).AddDays(-3)
     Log "vpnui running now: $(Procs)"
-    Log "Run value now: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).CustomVPNClient)"
+    Log "Run value now: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Splitway)"
     Events @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-General'; Id = 12, 13; StartTime = $since } 'OS start (12) / shutdown (13)'
     Events @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Winlogon'; Id = 7001, 7002; StartTime = $since } 'Winlogon logon (7001) / logoff (7002)'
     Events @{ LogName = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id = 21, 23, 24, 25; StartTime = $since } 'sessions: logon 21, logoff 23, disconnect 24, reconnect 25'
@@ -60,7 +60,7 @@ try {
     L "wrapper started: $($me.Name), session $((Get-Process -Id $PID).SessionId), elevated $admin, boot $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)"
     L "explorer: $(@(Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) session $($_.SessionId) started $($_.StartTime)" }) -join '; ')"
     L "vpnui before start: $(@(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'" | ForEach-Object { "pid $($_.ProcessId) session $($_.SessionId): $($_.CommandLine)" }) -join '; ')"
-    $exe = Join-Path $env:ProgramFiles 'CustomVPNClient\vpnui.exe'
+    $exe = Join-Path $env:ProgramFiles 'Splitway\vpnui.exe'
     $out = Join-Path (Split-Path $log) 'vpnui-out.txt'; $err = Join-Path (Split-Path $log) 'vpnui-err.txt'
     $p = Start-Process $exe -ArgumentList '--tray' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     L "vpnui started: pid $($p.Id)"
@@ -73,16 +73,16 @@ try {
 } catch { L "wrapper error: $_" }
 L 'wrapper done'
 '@
-    Log "Run value before: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).CustomVPNClient)"
+    Log "Run value before: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Splitway)"
     foreach ($hive in 'HKLM', 'HKCU') {
-        $v = (Get-ItemProperty "${hive}:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue).CustomVPNClient
+        $v = (Get-ItemProperty "${hive}:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" -ErrorAction SilentlyContinue).Splitway
         # First byte 02 (or 06) = enabled, 03 (or 07) = switched off in Startup apps.
-        Log "$hive StartupApproved\Run CustomVPNClient: $(if ($v) { ($v | ForEach-Object { '{0:X2}' -f $_ }) -join ' ' } else { 'not set' })"
+        Log "$hive StartupApproved\Run Splitway: $(if ($v) { ($v | ForEach-Object { '{0:X2}' -f $_ }) -join ' ' } else { 'not set' })"
     }
     Remove-Item $userLog -ErrorAction SilentlyContinue
     $cmd = if ($Real) { "`"$exe`" --tray" } else { "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$wrapper`"" }
-    Set-ItemProperty $runKey -Name CustomVPNClient -Value $cmd
-    Log "Run value now: $((Get-ItemProperty $runKey).CustomVPNClient)"
+    Set-ItemProperty $runKey -Name Splitway -Value $cmd
+    Log "Run value now: $((Get-ItemProperty $runKey).Splitway)"
     Log "vpnui running now: $(Procs)"
     $sc = Get-WinEvent -ListLog 'Microsoft-Windows-Shell-Core/Operational' -ErrorAction SilentlyContinue
     Log "Shell-Core/Operational log enabled: $($sc.IsEnabled)"
@@ -94,14 +94,14 @@ L 'wrapper done'
 $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
 Log "booted $boot"
 Log "vpnui running now: $(Procs)"
-Log "Run value: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).CustomVPNClient)"
+Log "Run value: $((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).Splitway)"
 Log "wrapper log ($userLog):"
 if (Test-Path $userLog) { Get-Content $userLog | ForEach-Object { Log "  $_" } } else { Log '  missing (expected after -Arm -Real; after -Arm: Windows did not run the wrapper, or ran it as another user)' }
 # 9705/9706 start/finish of the Run key, 9707/9708 start/finish of each command in it.
 $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Shell-Core/Operational'; Id = 9705, 9706, 9707, 9708; StartTime = $boot } -ErrorAction SilentlyContinue | Sort-Object TimeCreated)
 Log "Shell-Core Run events since boot: $($ev.Count)"
 $ev | ForEach-Object { Log ("  {0:HH:mm:ss} [{1}] {2}" -f $_.TimeCreated, $_.Id, ($_.Message -replace '\s+', ' ')) }
-Remove-ItemProperty $runKey -Name CustomVPNClient -ErrorAction SilentlyContinue
+Remove-ItemProperty $runKey -Name Splitway -ErrorAction SilentlyContinue
 Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
 Log 'Run value and wrapper removed (the client setting "start with Windows" is off; turn it on again in the GUI if needed)'
 Log "done. Results: $res"

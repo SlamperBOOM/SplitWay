@@ -45,7 +45,7 @@ func (a *arena) Alloc(length uintptr) unsafe.Pointer {
 	if length == 0 {
 		panic("can't allocate zero bytes")
 	}
-	// CustomVPNClient patch: keep every allocation 8-byte aligned. Structs holding pointers are
+	// Splitway patch: keep every allocation 8-byte aligned. Structs holding pointers are
 	// written here with write barriers, and the Go runtime throws on unaligned destinations.
 	length = (length + 7) &^ 7
 	if length > a.remaining {

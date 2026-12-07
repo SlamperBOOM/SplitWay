@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/session"
+	"splitway/internal/ipc"
+	"splitway/internal/profile"
+	"splitway/internal/session"
 )
 
 var trayProfiles = []ipc.ProfileInfo{

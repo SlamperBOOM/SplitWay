@@ -1,8 +1,8 @@
 package main
 
 import (
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/session"
+	"splitway/internal/ipc"
+	"splitway/internal/session"
 )
 
 // Note is one Windows notification.

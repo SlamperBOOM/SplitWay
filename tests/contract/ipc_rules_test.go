@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/ipc"
-	"customvpnclient/internal/policy"
-	"customvpnclient/internal/profile"
-	"customvpnclient/internal/rules"
+	"splitway/internal/ipc"
+	"splitway/internal/policy"
+	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 func TestIPCRulesImportExport(t *testing.T) {
@@ -74,7 +74,7 @@ func TestIPCRulesExplain(t *testing.T) {
 		rule := rules.Rule{Kind: rules.Domain, Value: "bank.example"}
 		return policy.Explanation{Action: rules.Bypass, MatchedRule: &rule, ResolvedIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}, SharedIPWarning: "shared"}, nil
 	})
-	name := fmt.Sprintf(`\\.\pipe\CustomVPNClient-contract-explain-%d`, time.Now().UnixNano())
+	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-explain-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
 		t.Fatal(err)

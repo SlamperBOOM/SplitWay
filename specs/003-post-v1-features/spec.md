@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-04
 
-**Status**: Draft (backlog spec; run `/speckit-clarify` per story before implementing it)
+**Status**: Implemented except US6 (update check) and the preset update fetch (T055), both waiting for the public repository; lab runs listed in quickstart.md
 
 **Input**: User description: "11 features after v1: GUI redesign with impeccable, a proper tray, import from QR and clipboard, ready-made rule presets kept in the repository, server latency and an opt-in failover, update check through GitHub with 'skip this version', backup and transfer of settings, proxy protocols VLESS/VMess/Trojan/Shadowsocks, Happ subscriptions, Russian UI, and technical follow-ups from the v1 review (MTU, race detector, driver store, kill-switch DHCP filter, merge gate)."
 
@@ -16,7 +16,9 @@ Features 001 and 002 shipped a Windows 11 client for AmneziaWG 3.1 and OpenVPN w
 - Failover to a backup profile MUST be switched on by the user; it is never automatic by default.
 - Update check: tell the user a new version exists and offer the download; when the user declines a version, remember it and stay quiet until the next version.
 - Rule presets live in the repository and ship with the client; updating them later from the repository is optional.
-- Import of Amnezia `vpn://` links and pasted configs already exists (`internal/profile/amnezia.go`, Profiles view); this feature adds QR codes and one-click clipboard import only.
+- Import of Amnezia `vpn://` links and pasted configs already exists (`internal/profile/amnezia.go`, Profiles view); this feature adds one-click clipboard import (QR import was built and removed again, T144).
+
+The client was renamed from CustomVPNClient to Splitway on 2026-12-07 (T156); names in this spec are the new ones.
 
 Each user story is independent and ships on its own. Constitution VI applies to every story: no network calls except those the user configured, so update checks, preset updates and subscriptions are opt-in.
 
@@ -175,7 +177,7 @@ The user exports profiles (with their keys), policies, rule lists and settings i
 
 **Acceptance Scenarios**:
 
-1. **Given** the user enters a password of at least 10 characters twice, **When** exporting, **Then** one `.cvpnbackup` file is saved; its keys and passwords are never readable without the password.
+1. **Given** the user enters a password of at least 10 characters twice, **When** exporting, **Then** one `.splitway-backup` file is saved; its keys and passwords are never readable without the password.
 2. **Given** a backup and the right password, **When** importing in "merge" mode, **Then** profiles, policies and lists are added; name clashes get a " (2)" suffix and policy links stay correct.
 3. **Given** "replace" mode, **When** importing, **Then** the client disconnects, removes its profiles, policies and lists, and restores the backup.
 4. **Given** a wrong password or a damaged file, **When** importing, **Then** nothing changes and the message says which.
@@ -215,13 +217,30 @@ The user adds a subscription URL. The client fetches it, creates one profile per
 
 ---
 
+### User Story 12 - Bypassed applications fall back to IPv4 (Priority: P2)
+
+Added 2026-12-05 at the user's request. Spotify lost its connection with an application rule in the blacklist but worked with domain rules. Names are resolved by the Windows DNS client, not by the application, so on a profile whose exit has IPv6 a bypassed application gets AAAA answers from the VPN resolver; its IPv6 connection then goes to the physical network, which often has no IPv6, and hangs instead of falling back to IPv4.
+
+**Why this priority**: Application rules are the only way to bypass programs whose servers change; they must work on every exit.
+
+**Independent Test**: OpenVPN profile with an IPv6 exit, blacklist with an application rule for a copy of `curl.exe`: `curl -6` to a dual-stack site fails within 2 s, plain `curl` to the same site succeeds and shows the own address, other programs still show the VPN address.
+
+**Acceptance Scenarios**:
+
+1. **Given** a blacklist with an application rule and an exit with IPv6, **When** the application connects over IPv6, **Then** the connection is refused at once (TCP reset) and the application reaches the site over IPv4 directly.
+2. **Given** the same blacklist, **When** another program connects over IPv6, **Then** it still goes through the VPN.
+3. **Given** an exit without IPv6, whitelist mode or mode off, **When** the profile connects, **Then** nothing changes (IPv6 is already refused or tunneled as before).
+4. **Given** a path copied with Explorer's "Copy as path", **When** it is added as an application rule, **Then** the surrounding quotes are removed.
+
+---
+
 ### User Story 13 - The OpenVPN adapter exists only while connected (Priority: P2)
 
-Added 2026-12-07 at the user's request. Before, `vpnsvc install` created a permanent ovpn-dco adapter `CustomVPNClient-OpenVPN` that stayed in Network Connections all the time. Now the installer always installs everything (no protocol choice) and the adapter exists only while an OpenVPN session runs, like the AmneziaWG and rules adapters.
+Added 2026-12-07 at the user's request. Before, `vpnsvc install` created a permanent ovpn-dco adapter `Splitway-OpenVPN` that stayed in Network Connections all the time. Now the installer always installs everything (no protocol choice) and the adapter exists only while an OpenVPN session runs, like the AmneziaWG and rules adapters.
 
 **Why this priority**: A permanent adapter of a VPN client in Network Connections confuses users and other software; nothing of the client should be visible while disconnected.
 
-**Independent Test**: After install or upgrade there is no `CustomVPNClient-OpenVPN` (nor 0.1.x `cvpn-ovpn`) and the ovpn-dco driver package is in the driver store; connecting an OpenVPN profile creates the adapter, disconnecting removes it; a reconnect after a server outage keeps it between attempts; after killing `vpnsvc.exe` while connected, the restarted service leaves no adapter; with the driver package removed, connect fails with `DRIVER_MISSING` and Repair restores it.
+**Independent Test**: After install or upgrade there is no `Splitway-OpenVPN` (nor 0.1.x `cvpn-ovpn`) and the ovpn-dco driver package is in the driver store; connecting an OpenVPN profile creates the adapter, disconnecting removes it; a reconnect after a server outage keeps it between attempts; after killing `vpnsvc.exe` while connected, the restarted service leaves no adapter; with the driver package removed, connect fails with `DRIVER_MISSING` and Repair restores it.
 
 **Acceptance Scenarios**:
 
@@ -274,13 +293,15 @@ Dropped with this story (2026-12-07): the install-time protocol checkboxes (old 
 - **FR-022** (US10): Proxy profiles MUST run as a sing-box outbound inside the existing data plane (engine.Exit.Outbound); no new process.
 - **FR-023** (US11): A subscription MUST store its URL in the secret store; refresh interval MUST come from `profile-update-interval` (hours, default 24, minimum 1) and MUST be user-configured (Constitution VI).
 - **FR-024** (US11): Subscription profiles MUST be matched across refreshes by protocol, server, port and user id/password hash so local settings survive a refresh.
-- **FR-025** (US13): Setup MUST install every engine and the ovpn-dco driver package without creating a network adapter, and MUST delete the client's OpenVPN adapters an older version left (`CustomVPNClient-OpenVPN`, `cvpn-ovpn`).
+- **FR-025** (US13): Setup MUST install every engine and the ovpn-dco driver package without creating a network adapter, and MUST delete the client's OpenVPN adapters an older version left (`Splitway-OpenVPN`, `cvpn-ovpn`).
 - **FR-026** (US13): The OpenVPN engine MUST create its adapter at connect and the session MUST delete it when the session ends, not between reconnect attempts; service start recovery MUST delete a left-over adapter; uninstall keeps removing the adapter and the driver (002 FR-006).
 - **FR-027** (US13): When the ovpn-dco driver package is not in the driver store, an OpenVPN connect MUST fail with `DRIVER_MISSING` before running `tapctl`, with a message pointing to Repair.
+- **FR-028** (US12): In blacklist mode on an exit with IPv6, IPv6 connections of programs matched by an application rule MUST be refused with a TCP reset (ICMP unreachable for UDP) before the data plane accepts them, every time, so the program falls back to IPv4; IPv6 address rules and other programs MUST stay unaffected.
+- **FR-029** (US12): An application rule's path MAY be given in double quotes; the quotes MUST be removed before validation.
 
 ### Key Entities
 
-- **Settings** (extended): `notifications` (bool, default true), `language` ("system" | "en" | "ru"), `updateCheck` ("unset" | "on" | "off"), `skippedVersion` (string), `lastUpdateCheck` (time), `presetUpdates` (bool, default false), `keepRunning` (bool, default false).
+- **Settings** (extended): `muteNotifications` (bool, default false; shown inverted as "Show notifications"), `language` ("system" | "en" | "ru"), `updateCheck` ("unset" | "on" | "off"), `skippedVersion` (string), `lastUpdateCheck` (time), `presetUpdates` (bool, default false), `keepRunning` (bool, default false).
 - **Rule** (extended): `source` (preset id, empty for user rules).
 - **Preset**: id, name, description, mode hint (blacklist | whitelist), version (date), source note, rules.
 - **Profile** (extended): `failoverProfileId` (optional), `subscriptionId` (optional), new protocols `vless`, `vmess`, `trojan`, `shadowsocks`, `hysteria2`.

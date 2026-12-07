@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 var fakeBin string
@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	fakeBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "customvpnclient/tests/fakeengine").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
 	code := m.Run()

@@ -93,9 +93,9 @@ func (h redactingHandler) WithGroup(name string) slog.Handler {
 	return redactingHandler{h.Handler.WithGroup(name)}
 }
 
-// DefaultDir is %ProgramData%\CustomVPNClient\logs.
+// DefaultDir is %ProgramData%\Splitway\logs.
 func DefaultDir() string {
-	return filepath.Join(os.Getenv("ProgramData"), "CustomVPNClient", "logs")
+	return filepath.Join(os.Getenv("ProgramData"), "Splitway", "logs")
 }
 
 // RotatingFile is a size-rotated log file keeping `keep` numbered backups.

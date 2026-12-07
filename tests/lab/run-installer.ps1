@@ -8,14 +8,14 @@
 # run-t106.ps1 uses two more modes: -InstallOnly (install checks and one connect, no V14 and no
 # settings) and -Final (after all other runs: connect, V14 over everything they logged, both
 # settings on; the session stays connected for the crash-and-reboot step).
-# Default: removes a lab-script install, runs CustomVPNClientSetup.exe /passive, checks
+# Default: removes a lab-script install, runs SplitwaySetup.exe /passive, checks
 # service, recovery actions, files, shortcut; imports the lab profiles if the store has none;
 # connects one; V14 greps the data directory and logs.export for the lab configs' keys and
 # passwords; turns on both settings (FR-024) and checks the logon entry.
 # -AfterReboot (V15): the GUI started at logon hidden in the tray and the service connected the
 # last profile (judged from the service log since boot); then
 # both settings are turned off again and the logon entry must be gone.
-# -Uninstall: the bundle's /uninstall; service, files, shortcut, logon entry, the CustomVPNClient-* adapters
+# -Uninstall: the bundle's /uninstall; service, files, shortcut, logon entry, the Splitway-* adapters
 # must be gone; the ovpn-dco driver package is gone unless an official OpenVPN is installed
 # (feature 002 FR-006, then the official OpenVPN must still start).
 # Feature 002: every engine ships inside the client. The install checks also require that no
@@ -27,9 +27,9 @@ $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = Split-Path (Split-Path $bundle -Parent) -Parent
-$dest = Join-Path $env:ProgramFiles 'CustomVPNClient'
-$data = Join-Path $env:ProgramData 'CustomVPNClient'
-$shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\CustomVPNClient.lnk'
+$dest = Join-Path $env:ProgramFiles 'Splitway'
+$data = Join-Path $env:ProgramData 'Splitway'
+$shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Splitway.lnk'
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $res = Join-Path $lab ("results\installer-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
@@ -57,15 +57,15 @@ function LogSince([datetime]$since) {
     }
 }
 function Brief($p) { "$($p.name) [$($p.protocol)] killSwitch=$($p.killSwitch)" }
-function RunValue { (Get-ItemProperty $runKey -Name CustomVPNClient -ErrorAction SilentlyContinue).CustomVPNClient }
+function RunValue { (Get-ItemProperty $runKey -Name Splitway -ErrorAction SilentlyContinue).Splitway }
 # The bundle's Apps entry (the MSI's own entry is hidden and has no BundleCachePath).
-function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'CustomVPNClient' -and $_.BundleCachePath } | Select-Object -First 1 }
+function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath } | Select-Object -First 1 }
 function BurnLogTail([string]$path) { if (Test-Path $path) { Log "setup log tail:`n$((Get-Content $path -Tail 40) -join "`n")" } }
 
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:id = 0
 function Open-Pipe {
-    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'CustomVPNClient', [IO.Pipes.PipeDirection]::InOut)
+    $script:pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'Splitway', [IO.Pipes.PipeDirection]::InOut)
     $script:pipe.Connect(30000)
     $script:pipeOut = New-Object IO.StreamWriter($script:pipe); $script:pipeOut.AutoFlush = $true
     $script:pipeIn = New-Object IO.StreamReader($script:pipe)
@@ -135,8 +135,8 @@ Log "installer run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Vers
 try {
     if ($Uninstall) {
         $p = Product
-        if (-not $p) { throw 'CustomVPNClient is not installed by CustomVPNClientSetup.exe' }
-        $rec = Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -ErrorAction SilentlyContinue
+        if (-not $p) { throw 'Splitway is not installed by SplitwaySetup.exe' }
+        $rec = Get-ItemProperty 'HKLM:\SOFTWARE\Splitway' -ErrorAction SilentlyContinue
         $ourInf, $shared = $rec.DcoDriver, ($rec.DcoDriverShared -eq 1)
         Log "our driver package: $ourInf, shared before install: $shared"
         $burnLog = Join-Path $env:TEMP 'cvpn-uninstall.log'
@@ -144,16 +144,16 @@ try {
         Check 'setup /uninstall' ($x.ExitCode -in 0, 3010) "exit $($x.ExitCode)"
         if ($x.ExitCode -notin 0, 3010) { BurnLogTail $burnLog }
         Check 'Apps entry removed' (-not (Product)) ''
-        Check 'service removed' (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) ''
+        Check 'service removed' (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) ''
         Check 'files removed' (-not (Test-Path "$dest\vpnsvc.exe")) "$dest"
         Check 'shortcut removed' (-not (Test-Path $shortcut)) ''
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
         Check 'no engine process left' (@(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
-        Check 'no own adapters left' (@(Get-NetAdapter -Name CustomVPNClient-AmneziaWG, CustomVPNClient-OpenVPN, cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
+        Check 'no own adapters left' (@(Get-NetAdapter -Name Splitway-AmneziaWG, Splitway-OpenVPN, cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
         $official = $shared -or (Test-Path 'HKLM:\SOFTWARE\OpenVPN') # the FR-006 keep rule
         # Only the package the client recorded counts; an official program may leave its own.
         $dco = [bool]$ourInf -and [bool]((& pnputil.exe /enum-drivers) -match "\b$([regex]::Escape($ourInf))\b")
-        $recorded = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue)
+        $recorded = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Splitway' -Name DcoDriver -ErrorAction SilentlyContinue)
         Check 'driver record kept exactly when the package is kept' ($recorded -eq $dco) "record $recorded, package $dco"
         if ($official) {
             # The rule follows the registry key, which an official uninstall may leave behind.
@@ -197,7 +197,7 @@ try {
     if ($AfterReboot) {
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
         Log "booted $boot"
-        if (-not (Get-Service CustomVPNClient -ErrorAction SilentlyContinue)) { throw 'the CustomVPNClient service is not installed; run the install step first' }
+        if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'the Splitway service is not installed; run the install step first' }
         # Explorer runs the Run key 1-2.5 min after logon (Shell-Core 9707); 002 runs 8-10 checked
         # before that. Wait for Explorer to start the entry, up to 5 min.
         $t0 = Get-Date
@@ -253,13 +253,13 @@ try {
     }
 
     # --- remove a lab-script install (same folder, service registered by hand)
-    if ((Get-Service CustomVPNClient -ErrorAction SilentlyContinue) -and -not (Product)) {
-        Stop-Service CustomVPNClient -Force -ErrorAction SilentlyContinue
+    if ((Get-Service Splitway -ErrorAction SilentlyContinue) -and -not (Product)) {
+        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
         if (Test-Path "$dest\vpnsvc.exe") {
             & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
             Log "removed the lab-script install"
         } else { # a rolled-back setup before 0.2.11 left the service registered without files
-            & sc.exe delete CustomVPNClient | Out-Null
+            & sc.exe delete Splitway | Out-Null
             Log "removed a service registration without files"
         }
         Start-Sleep 2
@@ -270,19 +270,19 @@ try {
     Log "official programs before setup: OpenVPN $($officialBefore.OpenVPN), AmneziaWG $($officialBefore.AmneziaWG)"
 
     # --- install through the setup exe, as a user would (local copy: msiexec refuses \\tsclient)
-    $setup = Join-Path $env:TEMP 'CustomVPNClientSetup.exe'
-    Copy-Item "$bundle\CustomVPNClientSetup.exe" $setup -Force
+    $setup = Join-Path $env:TEMP 'SplitwaySetup.exe'
+    Copy-Item "$bundle\SplitwaySetup.exe" $setup -Force
     $burnLog = Join-Path $env:TEMP 'cvpn-setup.log'
     $t0 = Get-Date
     $x = Start-Process $setup -ArgumentList '/passive', '/norestart', '/log', "`"$burnLog`"" -Wait -PassThru
-    Check 'CustomVPNClientSetup.exe' ($x.ExitCode -in 0, 3010) ("exit {0} in {1:N0} s{2}" -f $x.ExitCode, ((Get-Date) - $t0).TotalSeconds, $(if ($x.ExitCode -eq 3010) { ' (restart requested)' }))
+    Check 'SplitwaySetup.exe' ($x.ExitCode -in 0, 3010) ("exit {0} in {1:N0} s{2}" -f $x.ExitCode, ((Get-Date) - $t0).TotalSeconds, $(if ($x.ExitCode -eq 3010) { ' (restart requested)' }))
     if ($x.ExitCode -notin 0, 3010) { BurnLogTail $burnLog; throw 'setup failed' }
 
-    $svc = Get-Service CustomVPNClient -ErrorAction SilentlyContinue
+    $svc = Get-Service Splitway -ErrorAction SilentlyContinue
     Check 'service installed and running' ($svc -and $svc.Status -eq 'Running') "$($svc.Status)"
     # FailureActions (SERVICE_FAILURE_ACTIONS): action array at byte 20, 8 bytes each, type 1 = restart.
     # Read from the registry because sc.exe qfailure output is localized.
-    $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\CustomVPNClient' -ErrorAction SilentlyContinue).FailureActions
+    $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Splitway' -ErrorAction SilentlyContinue).FailureActions
     $acts = if ($fa -and $fa.Length -ge 20) { @(for ($i = 20; $i + 8 -le $fa.Length; $i += 8) { "type $([BitConverter]::ToUInt32($fa, $i)) after $([BitConverter]::ToUInt32($fa, $i + 4)) ms" }) } else { @() }
     Check 'restart on failure' ($acts.Count -gt 0 -and $acts[0] -like 'type 1 *') ($acts -join ', ')
     foreach ($f in 'vpnsvc.exe', 'vpnui.exe', 'wintun.dll', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll',
@@ -294,8 +294,8 @@ try {
     Check 'Start menu shortcut' (Test-Path $shortcut) $shortcut
     # 003 US13: no adapter after install or upgrade (0.3.x made a permanent one); driver installed.
     $dcoNames = @(& "$dest\engines\openvpn\tapctl.exe" list --hwid ovpn-dco 2>$null | ForEach-Object { $f = "$_".Trim() -split "`t"; if ($f.Count -ge 2) { $f[1].Trim() } })
-    Check 'no CustomVPNClient-OpenVPN or cvpn-ovpn adapter after setup (US13)' (@($dcoNames | Where-Object { $_ -like 'CustomVPNClient-OpenVPN*' -or $_ -eq 'cvpn-ovpn' }).Count -eq 0) "ovpn-dco adapters: $($dcoNames -join ', ')"
-    $dcoRec = (Get-ItemProperty 'HKLM:\SOFTWARE\CustomVPNClient' -Name DcoDriver -ErrorAction SilentlyContinue).DcoDriver
+    Check 'no Splitway-OpenVPN or cvpn-ovpn adapter after setup (US13)' (@($dcoNames | Where-Object { $_ -like 'Splitway-OpenVPN*' -or $_ -eq 'cvpn-ovpn' }).Count -eq 0) "ovpn-dco adapters: $($dcoNames -join ', ')"
+    $dcoRec = (Get-ItemProperty 'HKLM:\SOFTWARE\Splitway' -Name DcoDriver -ErrorAction SilentlyContinue).DcoDriver
     Check 'driver record and package in the driver store' ([bool]$dcoRec -and (Test-Path (Join-Path $env:windir "INF\$dcoRec"))) "$dcoRec"
     $oldPkgs = @(Get-ChildItem (Join-Path $env:windir 'INF') -Filter 'oem*.inf' | Where-Object { $_.Name -ne $dcoRec -and (Select-String -Path $_.FullName -Pattern 'ovpn-dco' -SimpleMatch -Quiet) })
     Log "other ovpn-dco packages in the driver store (an official OpenVPN, or ours before T068): $(($oldPkgs | ForEach-Object { $_.Name }) -join ', ')"
@@ -313,7 +313,7 @@ try {
     Log "settings before: startWithWindows $($set.startWithWindows), connectOnStart $($set.connectOnStart)"
     # 003 keepRunning: on keeps the service Automatic, off leaves it Manual for the GUI to start.
     $wantStart = if ($set.keepRunning) { 'Automatic' } else { 'Manual' }
-    Check "service start type follows keepRunning ($($set.keepRunning))" ((Get-Service CustomVPNClient).StartType -eq $wantStart) "$((Get-Service CustomVPNClient).StartType)"
+    Check "service start type follows keepRunning ($($set.keepRunning))" ((Get-Service Splitway).StartType -eq $wantStart) "$((Get-Service Splitway).StartType)"
     $profiles = @((Rpc 'profile.list').result | Where-Object { $_ })
     if ($profiles.Count -eq 0) {
         foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.vpn', '.conf', '.ovpn' })) {
@@ -338,7 +338,7 @@ try {
         $null = Rpc 'session.disconnect'
         $null = WaitSession @('Disconnected') 15
         if ($q.protocol -eq 'openvpn') {
-            Check 'OpenVPN adapter gone after disconnect (US13)' (-not (Get-NetAdapter -Name CustomVPNClient-OpenVPN -ErrorAction SilentlyContinue)) ''
+            Check 'OpenVPN adapter gone after disconnect (US13)' (-not (Get-NetAdapter -Name Splitway-OpenVPN -ErrorAction SilentlyContinue)) ''
         }
     }
     if ($InstallOnly) {
@@ -361,7 +361,7 @@ try {
     $script:fails++
 } finally {
     if ($script:pipe) { $script:pipe.Dispose() }
-    Log "service: $((Get-Service CustomVPNClient -ErrorAction SilentlyContinue).Status)"
+    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status)"
     $log = Join-Path $data 'logs\vpnsvc.log'
     if ($script:fails -and (Test-Path $log)) { Log "service log tail:`n$((Get-Content $log -Tail 30) -join "`n")" }
     $crash = Join-Path $data 'logs\crash.log'

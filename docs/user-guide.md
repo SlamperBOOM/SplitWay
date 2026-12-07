@@ -1,8 +1,11 @@
-# CustomVPNClient user guide
+# Splitway user guide
 
-CustomVPNClient connects Windows 11 to your own AmneziaWG or OpenVPN server and decides, per
-site, address, or application, which traffic goes through the VPN and which goes directly
-through your own internet connection (split tunneling).
+[Русская версия](user-guide.ru.md)
+
+Splitway connects Windows 11 to your AmneziaWG, WireGuard or OpenVPN server, or to a
+VLESS, VMess, Trojan, Shadowsocks or Hysteria2 proxy, and decides, per site, address, or
+application, which traffic goes through the VPN and which goes directly through your own
+internet connection (split tunneling).
 
 The client has two parts: a background service that does the networking (installed once, with
 administrator rights) and the window you work in. If the service is stopped, the window says
@@ -10,24 +13,28 @@ so, offers **Start service**, and hides **Connect**.
 
 ## Install and remove
 
-Run `CustomVPNClientSetup.exe` and confirm the administrator prompt. It installs the service
-and the window with everything they need for both protocols, and adds CustomVPNClient to the
-Start menu and, unless you untick **Create a desktop shortcut**, to the desktop. No separate OpenVPN or AmneziaWG program is installed: the client carries its own
-copies, plus the OpenVPN network driver (ovpn-dco). No network adapter is added: see
+Run `SplitwaySetup.exe` and confirm the administrator prompt. It installs the service
+and the window with everything they need for both protocols, and adds Splitway to the
+Start menu and, unless you untick **Create a desktop shortcut**, to the desktop. No separate
+OpenVPN or AmneziaWG program is installed: the client carries its own copies, plus the OpenVPN
+network driver (ovpn-dco). No network adapter is added: see
 [Network adapters](#network-adapters). An OpenVPN or AmneziaWG program you installed yourself is
 left alone and not used.
 
-To update, run the new `CustomVPNClientSetup.exe` over the installed one. Setup closes the
+To update, run the new `SplitwaySetup.exe` over the installed one. Setup closes the
 window and the tray icon if they are running (the VPN service is stopped and started again);
 press **Launch** at the end to open the window again.
 
-To remove it, use **Settings → Apps → CustomVPNClient**. This removes the client and the
+To remove it, use **Settings → Apps → Splitway**. This removes the client and the
 ovpn-dco driver, unless another OpenVPN on the computer uses that driver. Your profiles,
-keys, rules, settings and logs stay in `%ProgramData%\CustomVPNClient` unless you tick **Also
+keys, rules, settings and logs stay in `%ProgramData%\Splitway` unless you tick **Also
 delete my profiles, keys, rules, settings and logs** before pressing **Uninstall**.
 
-Version 0.1 installed OpenVPN and AmneziaWG as separate programs. Updating keeps them installed
-(you may use them for other things); remove them in Apps if you don't.
+Splitway was called CustomVPNClient up to version 0.3.4. Remove CustomVPNClient in **Settings →
+Apps** before installing Splitway: setup refuses while it is installed. Profiles are not carried
+over by themselves (they stay in `%ProgramData%\CustomVPNClient` unless you delete them at
+uninstall). To keep them, save a backup in CustomVPNClient first (**Settings → Backup**) and
+restore it in Splitway: its `.cvpnbackup` files open as they are.
 
 Licences of the included components, and where to get the source of the GPL ones, are in the
 `licenses` folder of the install folder (`README.txt`, `SOURCE-OFFER.txt`).
@@ -37,15 +44,15 @@ Licences of the included components, and where to get the source of the GPL ones
 The client adds network adapters only while a VPN is connected, and removes them when it
 disconnects, so nothing of it stays in Network Connections while you are not connected:
 
-- `CustomVPNClient-Rules`: the split-tunneling adapter of the routing engine, for every protocol.
-- `CustomVPNClient-AmneziaWG`: while an AmneziaWG profile is connected.
-- `CustomVPNClient-OpenVPN`: while an OpenVPN profile is connected. It stays between reconnect
+- `Splitway-Rules`: the split-tunneling adapter of the routing engine, for every protocol.
+- `Splitway-AmneziaWG`: while an AmneziaWG profile is connected.
+- `Splitway-OpenVPN`: while an OpenVPN profile is connected. It stays between reconnect
   attempts after a drop and goes when the session ends. If the service stops unexpectedly, the
   adapter is removed the next time it starts.
 
 The ovpn-dco driver that OpenVPN needs stays installed and is removed with the program. If it was
 removed by hand, connecting an OpenVPN profile says the driver is missing: repair the installation
-in **Settings → Apps → CustomVPNClient**. VLESS, VMess, Trojan, Shadowsocks and Hysteria2 need
+in **Settings → Apps → Splitway**. VLESS, VMess, Trojan, Shadowsocks and Hysteria2 need
 nothing installed.
 
 ## Profiles
@@ -57,19 +64,19 @@ nothing installed.
   (`hy2://`) link. Supported: VLESS (tcp, ws, grpc, http/2; TLS or Reality), VMess, Trojan,
   Shadowsocks with AEAD or 2022 methods, and Hysteria2 (optionally with salamander obfuscation).
   XHTTP, KCP and QUIC transports, Shadowsocks plugins, Hysteria2 port hopping and certificate
-  pinning, `ssr://`, `hysteria://` (v1) and `tuic://` are refused with the reason. These profiles run inside the routing engine, so split
-  tunneling and the kill switch work as for the other protocols; the status shows no traffic
-  counters for them.
+  pinning, `ssr://`, `hysteria://` (v1) and `tuic://` are refused with the reason. These
+  profiles run inside the routing engine, so split tunneling and the kill switch work as for the
+  other protocols; the status shows no traffic counters for them.
 - **Clipboard**: when the window comes to the front and the clipboard holds a `vpn://` link or a
   config, a banner offers to import it. Nothing is sent before you press **Import**; **Dismiss**
-  hides the offer for that clipboard content until the app restarts. **From clipboard**, or Ctrl+V anywhere on
-  Profiles outside a text field, imports the clipboard text at any time.
+  hides the offer for that clipboard content until the app restarts. **From clipboard**, or
+  Ctrl+V anywhere on Profiles outside a text field, imports the clipboard text at any time.
 - Keys and passwords are stored encrypted by Windows (DPAPI) and are readable only by the
   service. They never appear in the window, in the profile list, or in the logs.
 - You can rename and delete a profile, and switch its kill switch on or off.
 - **Latency**: **Check latency** measures every profile and shows the result next to the
-  protocol. A VLESS, VMess, Trojan or Shadowsocks profile, and the connected profile, get a real
-  request through them (to `www.gstatic.com/generate_204`, the handshake included), so the
+  protocol. A VLESS, VMess, Trojan, Shadowsocks or Hysteria2 profile, and the connected profile,
+  get a real request through them (to `www.gstatic.com/generate_204`, the handshake included), so the
   number is the delay a connection actually has. An AmneziaWG or OpenVPN profile that is not
   connected can only be pinged: it shows "ping N ms" (three pings, the median). Nothing is sent
   until you press the button.
@@ -88,6 +95,7 @@ and with **Refresh**. A refresh keeps each profile's name, policy and kill switc
 links are gone are removed, the connected one only after you disconnect. **Delete** removes the
 subscription and, if you leave the box ticked, its profiles. The link is stored encrypted like a
 password and is never shown again.
+
 ## Connecting
 
 Choose a profile and press **Connect**. The status shows the state (Connecting, Connected,
@@ -143,6 +151,17 @@ An application rule covers its folder, not only the one file: two programs insta
 same folder share their rules. Exception: a program directly in a drive root, directly in a
 top-level folder, or under `C:\Windows\` matches only itself. A rule whose program no longer
 exists stays in the list and is marked with a warning.
+
+You can paste a path copied with Explorer's "Copy as path": the quotes around it are removed.
+
+In a blacklist, programs covered by an application rule use IPv4 only while the VPN server
+gives an IPv6 address. Windows looks up names for every program through the VPN, so such a
+program would otherwise try IPv6 on a network that may have none and hang; the client refuses
+that IPv6 at once and the program falls back to IPv4.
+
+Traffic that a program hands to a Windows service is not matched by the program's rule: the
+Microsoft Store, Windows Update and background downloads (BITS) run inside `svchost.exe`. Use
+domain or address rules for them.
 
 When several rules match, the most specific one decides: application, then IP address, then
 domain, then wildcard domain (the longer one wins), then address range (the narrower one
@@ -211,8 +230,8 @@ program.
 
 **Keep the local network reachable** lets printers, file servers (NAS), your router, and other
 devices on private addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local,
-multicast, and their IPv6 counterparts) stay reachable while connected. These addresses then always go directly, even if a whitelist
-names a range inside them.
+multicast, and their IPv6 counterparts) stay reachable while connected. These addresses then
+always go directly, even if a whitelist names a range inside them.
 
 ## Kill switch
 
@@ -236,7 +255,8 @@ hand, run `vpnsvc.exe --repair` as administrator.
 ## IPv6
 
 If the VPN server gives no IPv6 address, the client blocks IPv6 traffic while connected, so
-nothing leaves directly over IPv6.
+nothing leaves directly over IPv6. If it gives one, IPv6 goes through the VPN like IPv4, except
+for programs bypassed by an application rule (see Rule kinds).
 
 ## Settings
 
@@ -253,7 +273,7 @@ nothing leaves directly over IPv6.
   menu and notifications switch at once. Names, codes and paths stay as they are; a service error
   with a code the app does not know is shown in English.
 - **Backup**: **Save…** writes profiles with their keys, policies, rule lists and settings to one
-  `.cvpnbackup` file encrypted with a password of at least 10 characters; keep the password, it
+  `.splitway-backup` file encrypted with a password of at least 10 characters; keep the password, it
   cannot be recovered. **Restore** reads such a file: **Merge** adds it next to what you have
   (clashing names get " (2)"), **Replace** disconnects and removes everything first. Subscriptions
   are not in a backup; their profiles come back as ordinary ones.
@@ -262,4 +282,4 @@ nothing leaves directly over IPv6.
 
 **Export logs…** saves the service logs to a text file for troubleshooting. Keys, passwords,
 and share links are removed from them. The logs are kept in
-`%ProgramData%\CustomVPNClient\logs` (readable by administrators only).
+`%ProgramData%\Splitway\logs` (readable by administrators only).

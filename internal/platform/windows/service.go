@@ -12,7 +12,7 @@ import (
 )
 
 // ServiceName is the Windows service name.
-const ServiceName = "CustomVPNClient"
+const ServiceName = "Splitway"
 
 // ErrServiceExists is returned by InstallService when the service is already registered.
 var ErrServiceExists = errors.New("service already exists")
@@ -29,8 +29,8 @@ func InstallService(exePath string) error {
 		return fmt.Errorf("%s: %w", ServiceName, ErrServiceExists)
 	}
 	s, err := m.CreateService(ServiceName, exePath, mgr.Config{
-		DisplayName:  "CustomVPNClient Service",
-		Description:  "Privileged part of CustomVPNClient: VPN engines, split-tunnel routing, kill switch.",
+		DisplayName:  "Splitway Service",
+		Description:  "Privileged part of Splitway: VPN engines, split-tunnel routing, kill switch.",
 		StartType:    mgr.StartAutomatic,
 		ErrorControl: mgr.ErrorNormal,
 	}, "run")
@@ -127,6 +127,18 @@ type NoopDNS struct{}
 
 func (NoopDNS) Snapshot() (DNSSnapshot, error) { return DNSSnapshot{}, nil }
 func (NoopDNS) Restore(DNSSnapshot) error      { return nil }
+
+var flushDNS = win.NewLazySystemDLL("dnsapi.dll").NewProc("DnsFlushResolverCache")
+
+// FlushDNS empties the Windows DNS cache, as ipconfig /flushdns does. While sing-box runs, the
+// cache fills with answers from the VPN's resolver; after the session they can name addresses
+// that are unreachable directly (003 final lab run 2026-12-08: a direct fetch hung for 15 s).
+func FlushDNS() error {
+	if r, _, err := flushDNS.Call(); r == 0 {
+		return fmt.Errorf("DnsFlushResolverCache: %w", err)
+	}
+	return nil
+}
 
 // DeleteServiceIfExists stops (waiting up to 5 s) and deletes a service if it is registered.
 // Used once for the 0.1.x AmneziaWG tunnel service (002 research R5).

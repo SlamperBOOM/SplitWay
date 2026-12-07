@@ -3,8 +3,8 @@ package session
 import (
 	"testing"
 
-	"customvpnclient/internal/platform/windows/fake"
-	"customvpnclient/internal/store"
+	"splitway/internal/platform/windows/fake"
+	"splitway/internal/store"
 )
 
 // The service dies while connected with the kill switch on: the filters outlive it (no leak in

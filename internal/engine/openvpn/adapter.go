@@ -22,9 +22,9 @@ import (
 
 	win "golang.org/x/sys/windows"
 
-	"customvpnclient/internal/engine"
-	"customvpnclient/internal/platform/windows"
-	"customvpnclient/internal/profile"
+	"splitway/internal/engine"
+	"splitway/internal/platform/windows"
+	"splitway/internal/profile"
 )
 
 // Adapter runs openvpn.exe as an Interface exit (contracts/engine-adapter.md).
@@ -101,7 +101,7 @@ func (a *Adapter) ensureAdapter(ctx context.Context) error {
 		return nil
 	}
 	if a.DriverInstalled != nil && !a.DriverInstalled() {
-		return engine.Errorf(engine.DriverMissing, "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > CustomVPNClient.")
+		return engine.Errorf(engine.DriverMissing, "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > Splitway.")
 	}
 	start := time.Now()
 	if err := a.runTapctl(ctx, a.Tapctl, "create", "--hwid", "ovpn-dco", "--name", DCOAdapter); err != nil {

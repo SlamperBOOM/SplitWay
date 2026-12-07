@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"customvpnclient/internal/profile"
+	"splitway/internal/profile"
 )
 
 const ca = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTESTONLY\n-----END CERTIFICATE-----"
@@ -20,24 +20,24 @@ func settings() profile.OpenVPNSettings {
 }
 
 func TestArgs(t *testing.T) {
-	a := Args(`C:\ProgramData\CustomVPNClient\run\ovpn.conf`, 49152, `C:\ProgramData\CustomVPNClient\run\mgmt.pw`, `C:\ProgramData\CustomVPNClient\run\ovpn.log`)
+	a := Args(`C:\ProgramData\Splitway\run\ovpn.conf`, 49152, `C:\ProgramData\Splitway\run\mgmt.pw`, `C:\ProgramData\Splitway\run\ovpn.log`)
 	joined := strings.Join(a, " ")
 	for _, want := range []string{
 		"--route-nopull", "--pull-filter ignore redirect-gateway", "--windows-driver ovpn-dco",
-		"--dev-node CustomVPNClient-OpenVPN",
+		"--dev-node Splitway-OpenVPN",
 		"--management 127.0.0.1 49152", "--management-hold", "--management-query-passwords", "--verb 3",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args lack %q: %s", want, joined)
 		}
 	}
-	if DCOAdapter != "CustomVPNClient-OpenVPN" {
+	if DCOAdapter != "Splitway-OpenVPN" {
 		t.Errorf("DCOAdapter = %q; the client must use its own adapter (002 FR-005)", DCOAdapter)
 	}
 	if i := slices.Index(a, "--management"); i < 0 || a[i+1] != "127.0.0.1" {
 		t.Error("management must bind to 127.0.0.1")
 	}
-	if !slices.Contains(a, `C:\ProgramData\CustomVPNClient\run\mgmt.pw`) {
+	if !slices.Contains(a, `C:\ProgramData\Splitway\run\mgmt.pw`) {
 		t.Error("management interface without a password file")
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"customvpnclient/internal/engine"
+	"splitway/internal/engine"
 )
 
 // dnsServer answers queries on 127.0.0.1 with a header-only reply after ignoring the first
