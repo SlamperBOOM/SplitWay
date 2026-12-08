@@ -268,3 +268,21 @@ func TestAdapterMTUFromLink(t *testing.T) {
 		}
 	}
 }
+
+// 004 FR-007: the tunnel's own subnets come from [Interface] Address, masked.
+func TestPrepareSubnets(t *testing.T) {
+	a, _, p, sec := newFake(t)
+	var s profile.AWGSettings
+	if err := json.Unmarshal(p.Settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Address = []netip.Prefix{netip.MustParsePrefix("10.8.0.2/24"), netip.MustParsePrefix("fd00:8::2/64")}
+	p.Settings, _ = json.Marshal(s)
+	x, err := a.Prepare(context.Background(), p, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(x.Subnets) != 2 || x.Subnets[0].String() != "10.8.0.0/24" || x.Subnets[1].String() != "fd00:8::/64" {
+		t.Fatalf("subnets %v", x.Subnets)
+	}
+}

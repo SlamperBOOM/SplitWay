@@ -171,14 +171,10 @@ func xorB(b []byte) []byte {
 
 func newRepo(t *testing.T) (*Repo, string) {
 	dir := t.TempDir()
-	policies := 0
 	return &Repo{
-		Store:   store.New(dir),
-		Secrets: &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorP{}},
-		DefaultPolicy: func() (string, error) {
-			policies++
-			return "00000000-0000-4000-8000-000000000001", nil
-		},
+		Store:        store.New(dir),
+		Secrets:      &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorP{}},
+		PolicyExists: func(id string) bool { return id == "pol-1" },
 	}, dir
 }
 
@@ -189,7 +185,7 @@ func TestRepoImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p1.Name != "Home" || p1.SecretRef == "" || !p1.KillSwitch || p1.PolicyID == "" || p1.ID == "" {
+	if p1.Name != "Home" || p1.SecretRef == "" || !p1.KillSwitch || p1.PolicyID != "" || p1.ID == "" {
 		t.Fatalf("profile %+v", p1)
 	}
 	p2, err := r.Import(content, "home.conf")
@@ -255,5 +251,25 @@ func TestRepoUpdateDelete(t *testing.T) {
 	}
 	if err := r.Delete(a.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delete twice: %v", err)
+	}
+}
+
+// 004 FR-003: a profile's policy can be set and cleared; an unknown policy is refused.
+func TestUpdatePolicy(t *testing.T) {
+	r, _ := newRepo(t)
+	content, _ := readSample(t, filepath.Join(testdata, "profiles/valid/awg-basic.conf"))
+	p, err := r.Import(content, "Home.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, empty, unknown := "pol-1", "", "pol-2"
+	if p, err = r.Update(p.ID, Update{PolicyID: &set}); err != nil || p.PolicyID != "pol-1" {
+		t.Fatalf("set: %+v, %v", p, err)
+	}
+	if p, err = r.Update(p.ID, Update{PolicyID: &empty}); err != nil || p.PolicyID != "" {
+		t.Fatalf("clear: %+v, %v", p, err)
+	}
+	if _, err = r.Update(p.ID, Update{PolicyID: &unknown}); err == nil || err.Error() != "policy pol-2 does not exist" {
+		t.Fatalf("unknown: %v", err)
 	}
 }

@@ -1,56 +1,80 @@
-import { useEffect, useRef, useState } from "react";
-import { api, message, on, protocolLabel, type Latency, type Policy, type Profile, type RuleList, type Status } from "../api";
-import { t } from "../i18n";
-import { Subscriptions } from "./Subscriptions";
+import { Fragment, useEffect, useState } from "react";
+import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type Status, type Subscription } from "../api";
+import { language, t } from "../i18n";
+import { AddProfile } from "./AddProfile";
+import { Menu } from "./Menu";
 
 interface Props {
   profiles: Profile[];
   status: Status;
   visible: boolean;
   onChanged: () => void;
+  expand?: string; // a profile to open, from a link on Rules
+  onExpanded: () => void;
 }
 
 // Inline forms and confirms hand focus back to a control that is still on the page once they close.
 const focusId = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+// Go's zero time ("0001-01-01T00:00:00Z") means never.
+const when = (iso?: string) => (iso && !iso.startsWith("0001") ? new Date(iso).toLocaleString(language()) : "");
 
-export function Profiles({ profiles, status, visible, onChanged }: Props) {
-  const [paste, setPaste] = useState("");
+const chevron = (
+  <svg className="chev" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M6 3.5 10.5 8 6 12.5" />
+  </svg>
+);
+
+export function Profiles({ profiles, status, visible, onChanged, expand, onExpanded }: Props) {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
+  const [open, setOpen] = useState<string>();
+  const [rowNote, setRowNote] = useState<string>(); // the open strip's status line
   const [editing, setEditing] = useState<string>();
   const [deleting, setDeleting] = useState<string>();
   const [name, setName] = useState("");
-  const [policies, setPolicies] = useState<Record<string, Policy>>({});
-  const [lists, setLists] = useState<Record<string, RuleList>>({});
+  const [policies, setPolicies] = useState<Policy[]>([]);
+  const [subs, setSubs] = useState<Subscription[]>([]);
+  const [subBusy, setSubBusy] = useState<string>();
+  const [subDeleting, setSubDeleting] = useState<string>();
+  const [withProfiles, setWithProfiles] = useState(true);
   const [latency, setLatency] = useState<Record<string, Latency>>({});
   const [measuring, setMeasuring] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState(false);
+  const [fresh, setFresh] = useState<string>(); // a just-imported profile, highlighted briefly
   const s = status.state;
-  const busy = s === "Connecting" || s === "Reconnecting";
 
-  // Each row names the rules its profile follows: the policy's mode and the list that mode uses.
+  const loadSubs = () => api.subscriptions().then(setSubs, (e) => setError(message(e)));
   useEffect(() => {
-    if (!visible) return;
-    let live = true;
-    const load = async () => {
-      try {
-        const ps = await api.listPolicies();
-        const ids = [...new Set(ps.map((p) => (p.mode === "whitelist" ? p.whitelistListId : p.blacklistListId)))];
-        const ls = await Promise.all(ids.map((id) => api.getRuleList(id).catch(() => undefined)));
-        if (!live) return;
-        setPolicies(Object.fromEntries(ps.map((p) => [p.id, p])));
-        setLists(Object.fromEntries(ls.filter((l): l is RuleList => !!l).map((l) => [l.id, l])));
-      } catch {
-        /* the rules column stays empty; the Rules tab reports policy errors */
-      }
-    };
-    void load();
-    const off = on("policy.applied", () => void load());
-    return () => {
-      live = false;
-      off();
-    };
+    void loadSubs();
+    // The service refreshes on its own schedule too.
+    return on("subscription.updated", () => {
+      void loadSubs();
+      onChanged();
+    });
+  }, []);
+  useEffect(() => {
+    if (visible) void api.listPolicies().then(setPolicies, () => undefined);
   }, [visible, profiles]);
+
+  // A link on Rules opens that profile's strip.
+  useEffect(() => {
+    if (!expand || !visible) return;
+    setOpen(expand);
+    setRowNote(undefined);
+    onExpanded();
+    requestAnimationFrame(() => {
+      const row = document.getElementById(`row-${expand}`);
+      row?.scrollIntoView({ block: "nearest" });
+      row?.focus();
+    });
+  }, [expand, visible]);
+
+  useEffect(() => {
+    if (!fresh) return;
+    requestAnimationFrame(() => document.getElementById(`row-${fresh}`)?.scrollIntoView({ block: "nearest" }));
+    const timer = setTimeout(() => setFresh(undefined), 2400);
+    return () => clearTimeout(timer);
+  }, [fresh]);
 
   const run = async (action: () => Promise<unknown>, done?: string) => {
     setError(undefined);
@@ -66,44 +90,28 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
     }
   };
 
-  const importText = async (content: string, source: string) => {
-    let imported: Profile | undefined;
-    const ok = await run(async () => {
-      imported = await api.importProfile(content, source);
-    });
-    if (ok && imported) setNote(t("profiles.imported", { name: imported.name }));
-    return ok;
-  };
-
-  // Clipboard import.
-  const importFrom = async (fn: () => Promise<Profile>) => {
-    let imported: Profile | undefined;
-    const ok = await run(async () => {
-      imported = await fn();
-    });
-    if (ok && imported?.id) setNote(t("profiles.imported", { name: imported.name }));
+  const imported = (p: Profile, text: string) => {
+    setAdding(false);
+    setNote(text);
+    setFresh(p.id);
+    onChanged();
   };
 
   // Ctrl+V outside a text field imports a profile copied as text (US4).
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || adding) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (!(e.ctrlKey && e.key.toLowerCase() === "v") || el.closest("input, textarea, select, [contenteditable]")) return;
       e.preventDefault();
-      void importFrom(api.importClipboard);
+      void api.importClipboard().then(
+        (p) => imported(p, t("profiles.imported", { name: p.name })),
+        (err) => setError(message(err)),
+      );
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-
-  const importFile = async (file: File) => {
-    if (file.size > 1024 * 1024) {
-      setError(t("profiles.tooLarge"));
-      return;
-    }
-    await importText(await file.text(), file.name);
-  };
 
   // Latency (US8): measured only on click; results stay until the next check.
   const measure = async () => {
@@ -119,18 +127,314 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
   };
   const latencyText = (p: Profile) => {
     const l = latency[p.id];
-    if (!l) return undefined;
+    if (!l) return "—";
     if (l.noAnswer) return t("profiles.noAnswer");
     return t(l.via === "icmp" ? "profiles.pingMs" : "profiles.ms", { n: l.rttMs });
   };
 
-  const rulesOf = (p: Profile) => {
-    const pol = policies[p.policyId];
-    if (!pol) return undefined;
-    const list = lists[pol.mode === "whitelist" ? pol.whitelistListId : pol.blacklistListId];
-    const count = list ? `${t("count.rules", { n: list.rules.length })} · ${list.name}` : "";
-    return { mode: t(`mode.${pol.mode}`), detail: pol.mode === "off" ? t("profiles.everythingVpn") : count, policy: pol.name };
+  const subRun = async (what: string, action: () => Promise<string | undefined>) => {
+    setError(undefined);
+    setNote(undefined);
+    setSubBusy(what);
+    try {
+      setNote(await action());
+      return true;
+    } catch (e) {
+      setError(message(e));
+      return false;
+    } finally {
+      setSubBusy(undefined);
+      void loadSubs();
+      onChanged();
+    }
   };
+
+  const subMeta = (sub: Subscription) => {
+    const used = formatBytes(sub.usage.upload + sub.usage.download);
+    const parts = [t("subs.kind")];
+    if (sub.usage.total > 0) parts.push(t("subs.used", { used, total: formatBytes(sub.usage.total) }));
+    else if (sub.usage.upload + sub.usage.download > 0) parts.push(t("subs.usedOnly", { used }));
+    if (sub.usage.expire) parts.push(t("subs.expires", { date: new Date(sub.usage.expire * 1000).toLocaleDateString(language()) }));
+    return parts.join(" · ");
+  };
+
+  // A change to how a connected profile routes reconnects it (service rule); say so in the strip.
+  const routeChange = async (p: Profile, action: () => Promise<unknown>) => {
+    const connected = s === "Connected" && status.profileId === p.id;
+    if (await run(action)) setRowNote(connected ? t("policy.reconnectApply") : undefined);
+  };
+
+  const fromSub = new Map<string, Subscription>();
+  for (const sub of subs) for (const id of sub.profileIds ?? []) fromSub.set(id, sub);
+  const manual = profiles.filter((p) => !fromSub.has(p.id));
+  const grouped = subs.length > 0;
+
+  const row = (p: Profile) => {
+    const running = status.profileId === p.id && (s === "Connecting" || s === "Connected" || s === "Reconnecting");
+    const lamp = !running ? "off" : s === "Connected" ? "go" : s === "Reconnecting" && p.killSwitch ? "blocked" : "wait";
+    const isOpen = open === p.id;
+    const sub = fromSub.get(p.id);
+    const where = [protocolLabel(p), p.server].filter(Boolean).join(" · ");
+    return (
+      <li key={p.id} className={["profile", isOpen && "open", fresh === p.id && "fresh"].filter(Boolean).join(" ")}>
+        <button
+          id={`row-${p.id}`}
+          type="button"
+          className="prow"
+          aria-expanded={isOpen}
+          aria-controls={`detail-${p.id}`}
+          onClick={() => {
+            setOpen(isOpen ? undefined : p.id);
+            setRowNote(undefined);
+            setEditing(undefined);
+            setDeleting(undefined);
+          }}
+        >
+          <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
+          <span className="p-id">
+            <strong title={p.name}>{p.name}</strong>
+            <span className="p-sub" title={where}>
+              {where}
+            </span>
+          </span>
+          <span className="p-lat">{latencyText(p)}</span>
+          <span className={`p-state lamp-text-${lamp}`}>{running ? t(`state.${s}`) : ""}</span>
+          {chevron}
+        </button>
+        {isOpen && (
+          <div className="pdetail" id={`detail-${p.id}`}>
+            {editing === p.id ? (
+              <form
+                className="rename"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(() => api.updateProfile(p.id, name.trim(), p.killSwitch)).then((ok) => {
+                    if (!ok) return;
+                    setEditing(undefined);
+                    focusId(`rename-${p.id}`);
+                  });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  setEditing(undefined);
+                  focusId(`rename-${p.id}`);
+                }}
+              >
+                <input aria-label={t("profiles.newName", { name: p.name })} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
+                <button type="submit" disabled={!name.trim()}>
+                  {t("common.save")}
+                </button>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setEditing(undefined);
+                    focusId(`rename-${p.id}`);
+                  }}
+                >
+                  {t("common.cancel")}
+                </button>
+              </form>
+            ) : (
+              <div className="pd-line">
+                <label>
+                  {t("profiles.rules")}
+                  <select value={p.policyId} onChange={(e) => void routeChange(p, () => api.setProfilePolicy(p.id, e.target.value))}>
+                    <option value="">{t("profiles.noPolicy")}</option>
+                    {policies.map((pol) => (
+                      <option key={pol.id} value={pol.id}>
+                        {pol.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="pd-ks" title={t("profiles.ksTitle")}>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    checked={p.killSwitch}
+                    onChange={(e) => void routeChange(p, () => api.updateProfile(p.id, p.name, e.target.checked))}
+                  />
+                  {t("status.killSwitch")}
+                </label>
+                {profiles.length > 1 && (
+                  <label title={t("profiles.backupTitle")}>
+                    {t("profiles.backup")}
+                    <select value={p.failoverProfileId ?? ""} onChange={(e) => void run(() => api.setFailover(p.id, e.target.value))}>
+                      <option value="">{t("profiles.backupNone")}</option>
+                      {profiles
+                        .filter((o) => o.id !== p.id)
+                        .map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                {sub && <span className="pd-from">{t("profiles.fromSub", { name: sub.title })}</span>}
+              </div>
+            )}
+            {/* The note has a fixed slot, so the controls never move when it comes or goes. */}
+            <div className="pd-foot">
+              <p className="pd-note grow" role="status">
+                {rowNote ?? ""}
+              </p>
+              {editing !== p.id && (
+                <>
+                  <button
+                    id={`rename-${p.id}`}
+                    type="button"
+                    className="link"
+                    aria-label={t("profiles.renameName", { name: p.name })}
+                    onClick={() => {
+                      setDeleting(undefined);
+                      setEditing(p.id);
+                      setName(p.name);
+                    }}
+                  >
+                    {t("profiles.rename")}
+                  </button>
+                  <button
+                    id={`delete-${p.id}`}
+                    type="button"
+                    className="link"
+                    aria-label={t("profiles.deleteName", { name: p.name })}
+                    disabled={running}
+                    title={running ? t("profiles.disconnectFirst") : undefined}
+                    onClick={() => {
+                      setEditing(undefined);
+                      setDeleting(p.id);
+                    }}
+                  >
+                    {t("profiles.delete")}
+                  </button>
+                </>
+              )}
+            </div>
+            {deleting === p.id && (
+              <div
+                className="row-confirm"
+                role="alert"
+                onKeyDown={(e) => {
+                  if (e.key !== "Escape") return;
+                  setDeleting(undefined);
+                  focusId(`delete-${p.id}`);
+                }}
+              >
+                <span>{t("profiles.confirmDelete", { name: p.name })}</span>
+                <button
+                  onClick={() =>
+                    void run(() => api.deleteProfile(p.id), t("profiles.deleted", { name: p.name })).then((ok) => {
+                      setDeleting(undefined);
+                      // The row is gone after a delete, so focus goes to the screen's heading.
+                      focusId(ok ? "profiles-title" : `delete-${p.id}`);
+                    })
+                  }
+                >
+                  {t("profiles.deleteProfile")}
+                </button>
+                {/* Focus starts on the safe choice. */}
+                <button
+                  className="link"
+                  autoFocus
+                  onClick={() => {
+                    setDeleting(undefined);
+                    focusId(`delete-${p.id}`);
+                  }}
+                >
+                  {t("common.cancel")}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const subHead = (sub: Subscription) => (
+    <li className="ghead">
+      <div className="ghead-line">
+        <b id={`sub-${sub.id}`}>{sub.title}</b>
+        {sub.lastError ? (
+          <span className="meta">
+            <span className="warn-text">{t("subs.failed", { error: sub.lastError })}</span>
+          </span>
+        ) : (
+          <span className="meta" title={when(sub.lastFetch) ? t("subs.updated", { time: when(sub.lastFetch) }) : t("subs.never")}>
+            {subMeta(sub)}
+          </span>
+        )}
+        <button
+          type="button"
+          className="link"
+          aria-label={t("subs.refreshName", { name: sub.title })}
+          disabled={!!subBusy}
+          onClick={() => void subRun(sub.id, async () => (await api.refreshSubscription(sub.id), undefined))}
+        >
+          {subBusy === sub.id ? t("subs.refreshing") : t("subs.refresh")}
+        </button>
+        <Menu
+          label="···"
+          name={t("subs.moreName", { name: sub.title })}
+          className="link more"
+          items={[
+            {
+              label: t("subs.deleteSub"),
+              onSelect: () => {
+                setWithProfiles(true);
+                setSubDeleting(sub.id);
+              },
+            },
+          ]}
+        />
+      </div>
+      {!!sub.rejected?.length && (
+        <details className="sub-rejected">
+          <summary>{t("subs.rejected", { n: sub.rejected.length })}</summary>
+          <ul>
+            {sub.rejected.map((r, i) => (
+              <li key={i}>
+                <b>{r.name}</b>: {r.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {subDeleting === sub.id && (
+        <div
+          className="row-confirm"
+          role="alert"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            setSubDeleting(undefined);
+            focusId(`sub-${sub.id}`);
+          }}
+        >
+          <span>{t("subs.confirmDelete", { name: sub.title })}</span>
+          <label className="sub-with-profiles">
+            <input type="checkbox" checked={withProfiles} onChange={(e) => setWithProfiles(e.target.checked)} />
+            {t("subs.deleteProfiles")}
+          </label>
+          <button
+            onClick={() =>
+              void subRun("delete", async () => (await api.deleteSubscription(sub.id, withProfiles), t("subs.deleted", { name: sub.title }))).then(() => {
+                setSubDeleting(undefined);
+                focusId("profiles-title");
+              })
+            }
+          >
+            {t("subs.deleteSub")}
+          </button>
+          <button className="link" autoFocus onClick={() => setSubDeleting(undefined)}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      )}
+    </li>
+  );
 
   return (
     <div className="screen profiles-screen">
@@ -143,13 +447,14 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
             {t("profiles.count", { n: profiles.length })} · {t("profiles.oneAtATime")}
           </p>
         </div>
-        {profiles.length > 0 && (
-          <div className="head-actions">
+        <div className="head-actions">
+          {profiles.length > 0 && (
             <button className="secondary" onClick={() => void measure()} disabled={measuring}>
               {measuring ? t("profiles.measuring") : t("profiles.checkLatency")}
             </button>
-          </div>
-        )}
+          )}
+          <button onClick={() => setAdding(true)}>{t("add.open")}</button>
+        </div>
       </div>
 
       {note && (
@@ -166,219 +471,47 @@ export function Profiles({ profiles, status, visible, onChanged }: Props) {
         </div>
       )}
 
-      {profiles.length === 0 ? (
+      {profiles.length === 0 && subs.length === 0 ? (
         <div className="profiles-empty">
           <h2>{t("common.noProfiles")}</h2>
           <p className="muted">{t("profiles.emptyText")}</p>
+          <button onClick={() => setAdding(true)}>{t("add.open")}</button>
         </div>
       ) : (
         <ul className="profile-list">
-          {profiles.map((p) => {
-            const running = status.profileId === p.id && (s === "Connecting" || s === "Connected" || s === "Reconnecting");
-            const lamp = !running ? "off" : s === "Connected" ? "go" : s === "Reconnecting" && p.killSwitch ? "blocked" : "wait";
-            const rules = rulesOf(p);
-            const where = [protocolLabel(p), latencyText(p), p.server].filter(Boolean).join(" · ");
+          {grouped && manual.length > 0 && (
+            <li className="ghead">
+              <div className="ghead-line">
+                <b>{t("profiles.manual")}</b>
+              </div>
+            </li>
+          )}
+          {manual.map(row)}
+          {subs.map((sub) => {
+            const own = profiles.filter((p) => fromSub.get(p.id) === sub);
             return (
-              <li key={p.id} className={["profile", running && "running", editing === p.id && "editing"].filter(Boolean).join(" ")}>
-                <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
-                <div className="p-id">
-                  {editing === p.id ? (
-                    <form
-                      className="rename"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void run(() => api.updateProfile(p.id, name.trim(), p.killSwitch)).then((ok) => {
-                          if (!ok) return;
-                          setEditing(undefined);
-                          focusId(`rename-${p.id}`);
-                        });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Escape") return;
-                        setEditing(undefined);
-                        focusId(`rename-${p.id}`);
-                      }}
-                    >
-                      <input aria-label={t("profiles.newName", { name: p.name })} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
-                      <button type="submit" disabled={!name.trim()}>
-                        {t("common.save")}
-                      </button>
-                      <button
-                        type="button"
-                        className="link"
-                        onClick={() => {
-                          setEditing(undefined);
-                          focusId(`rename-${p.id}`);
-                        }}
-                      >
-                        {t("common.cancel")}
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <strong title={p.name}>{p.name}</strong>
-                      <span className="p-sub" title={where}>
-                        {where}
-                      </span>
-                    </>
-                  )}
-                </div>
-                {editing !== p.id && (
-                  <div className="p-rules" title={rules && t("profiles.policyTitle", { name: rules.policy })}>
-                    {rules ? (
-                      <>
-                        <span>{rules.mode}</span>
-                        <span className="p-sub">{rules.detail}</span>
-                      </>
-                    ) : (
-                      <span className="p-sub">—</span>
-                    )}
-                    {profiles.length > 1 && (
-                      <label className="p-backup" title={t("profiles.backupTitle")}>
-                        {t("profiles.backup")}
-                        <select
-                          aria-label={t("profiles.backupFor", { name: p.name })}
-                          value={p.failoverProfileId ?? ""}
-                          onChange={(e) => void run(() => api.setFailover(p.id, e.target.value))}
-                        >
-                          <option value="">{t("profiles.backupNone")}</option>
-                          {profiles
-                            .filter((o) => o.id !== p.id)
-                            .map((o) => (
-                              <option key={o.id} value={o.id}>
-                                {o.name}
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-                )}
-                <label className="switch-line" title={t("profiles.ksTitle")}>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="switch"
-                    aria-label={t("profiles.ksFor", { name: p.name })}
-                    checked={p.killSwitch}
-                    onChange={(e) => void run(() => api.updateProfile(p.id, p.name, e.target.checked))}
-                  />
-                  {t("status.killSwitch")}
-                </label>
-                <div className="p-act">
-                  {running ? (
-                    <span className={`p-state lamp-text-${lamp}`}>{t(`state.${s}`)}</span>
-                  ) : (
-                    <button className="secondary" aria-label={t("profiles.connectName", { name: p.name })} onClick={() => void run(() => api.connect(p.id))} disabled={busy}>
-                      {t("common.connect")}
-                    </button>
-                  )}
-                  <button
-                    id={`rename-${p.id}`}
-                    className="link"
-                    aria-label={t("profiles.renameName", { name: p.name })}
-                    onClick={() => {
-                      setDeleting(undefined);
-                      setEditing(p.id);
-                      setName(p.name);
-                    }}
-                  >
-                    {t("profiles.rename")}
-                  </button>
-                  <button
-                    id={`delete-${p.id}`}
-                    className="link"
-                    aria-label={t("profiles.deleteName", { name: p.name })}
-                    disabled={running}
-                    title={running ? t("profiles.disconnectFirst") : undefined}
-                    onClick={() => {
-                      setEditing(undefined);
-                      setDeleting(p.id);
-                    }}
-                  >
-                    {t("profiles.delete")}
-                  </button>
-                </div>
-                {deleting === p.id && (
-                  <div
-                    className="row-confirm"
-                    role="alert"
-                    onKeyDown={(e) => {
-                      if (e.key !== "Escape") return;
-                      setDeleting(undefined);
-                      focusId(`delete-${p.id}`);
-                    }}
-                  >
-                    <span>{t("profiles.confirmDelete", { name: p.name })}</span>
-                    <button
-                      onClick={() =>
-                        void run(() => api.deleteProfile(p.id), t("profiles.deleted", { name: p.name })).then((ok) => {
-                          setDeleting(undefined);
-                          // The row is gone after a delete, so focus goes to the screen's heading.
-                          focusId(ok ? "profiles-title" : `delete-${p.id}`);
-                        })
-                      }
-                    >
-                      {t("profiles.deleteProfile")}
-                    </button>
-                    {/* Focus starts on the safe choice. */}
-                    <button
-                      className="link"
-                      autoFocus
-                      onClick={() => {
-                        setDeleting(undefined);
-                        focusId(`delete-${p.id}`);
-                      }}
-                    >
-                      {t("common.cancel")}
-                    </button>
-                  </div>
-                )}
-              </li>
+              <Fragment key={sub.id}>
+                {subHead(sub)}
+                {own.length === 0 ? <li className="gempty">{t("subs.empty")}</li> : own.map(row)}
+              </Fragment>
             );
           })}
         </ul>
       )}
 
-      <section className="import-sheet" aria-labelledby="import-title">
-        <h2 id="import-title">{t("profiles.importTitle")}</h2>
-        <div className="import-grid">
-          <div className="import-file">
-            <button onClick={() => fileInput.current?.click()}>{t("profiles.chooseFile")}</button>
-            <p className="muted">{t("profiles.fileHint")}</p>
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".conf,.ovpn,.vpn,.txt"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void importFile(f);
-              }}
-            />
-          </div>
-          <form
-            className="import-paste"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void importText(paste.trim(), "").then((ok) => ok && setPaste(""));
-            }}
-          >
-            <textarea aria-label={t("profiles.pasteLabel")} placeholder={t("profiles.pastePlaceholder")} value={paste} onChange={(e) => setPaste(e.target.value)} rows={3} />
-            <div className="import-actions">
-              <button type="submit" className="secondary" disabled={!paste.trim()}>
-                {t("profiles.importPasted")}
-              </button>
-              <button type="button" className="secondary" onClick={() => void importFrom(api.importClipboard)}>
-                {t("profiles.fromClipboard")}
-              </button>
-            </div>
-          </form>
-        </div>
-      </section>
-
-      <Subscriptions onChanged={onChanged} />
+      {adding && (
+        <AddProfile
+          onClose={() => setAdding(false)}
+          onImported={(p) => imported(p, t("profiles.imported", { name: p.name }))}
+          onSubscribed={(sub) => {
+            setAdding(false);
+            setNote(t("subs.added", { name: sub.title, n: sub.profileIds?.length ?? 0 }));
+            if (sub.profileIds?.[0]) setFresh(sub.profileIds[0]);
+            void loadSubs();
+            onChanged();
+          }}
+        />
+      )}
     </div>
   );
 }

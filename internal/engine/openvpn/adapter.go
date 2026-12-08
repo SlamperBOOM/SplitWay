@@ -43,7 +43,8 @@ type Adapter struct {
 	Resolve         func(ctx context.Context, host string) ([]netip.Addr, error)
 	StartProc       func(bin string, args ...string) (*engine.Process, error)
 	PickPort        func() (int, error)
-	Log             *slog.Logger // management lines during start (they carry no secrets)
+	Prefixes        func(alias string) ([]netip.Prefix, error) // the adapter's subnets once connected
+	Log             *slog.Logger                               // management lines during start (they carry no secrets)
 
 	adapterExists func(alias string) bool
 	runTapctl     func(ctx context.Context, bin string, args ...string) error
@@ -70,6 +71,7 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		},
 		StartProc:   engine.StartProcess,
 		PickPort:    freePort,
+		Prefixes:    windows.AdapterPrefixes,
 		Log:         slog.Default(),
 		events:      make(chan engine.Event, 256),
 		runTapctl:   runHidden,
@@ -252,6 +254,13 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 			// shortcut: no pushed resolver; use a public one through the tunnel. Replace with
 			// a per-profile DNS override setting if users hit this.
 			x.DNS = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+		}
+		if a.Prefixes != nil { // 004 FR-007: the tunnel subnet stays in the tunnel
+			if ps, err := a.Prefixes(DCOAdapter); err != nil {
+				a.Log.Warn("openvpn tunnel subnet unknown; only its DNS server stays in the tunnel", "err", err)
+			} else {
+				x.Subnets = ps
+			}
 		}
 		a.exit = x
 		a.Log.Info("openvpn engine connected", "engine", "openvpn "+a.Version) // FR-012

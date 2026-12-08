@@ -99,41 +99,48 @@ func writeAtomic(p string, b []byte, backup bool) error {
 // newer than maxVersion returns ErrUnsupportedVersion; a corrupt file falls back to the
 // previous version.
 func (s *Store) Load(name string, maxVersion int, v any) (found bool, err error) {
+	version, err := s.LoadVersion(name, maxVersion, v)
+	return version > 0, err
+}
+
+// LoadVersion is Load that also returns the schema version read, 0 when no file exists, so a
+// caller can convert an older document.
+func (s *Store) LoadVersion(name string, maxVersion int, v any) (version int, err error) {
 	p, err := s.path(name)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = loadFile(p, maxVersion, v)
+	version, err = loadFile(p, maxVersion, v)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return 0, nil
 	}
 	if err == nil || errors.Is(err, ErrUnsupportedVersion) {
-		return err == nil, err
+		return version, err
 	}
-	if berr := loadFile(p+".bak", maxVersion, v); berr == nil {
-		return true, nil
+	if bv, berr := loadFile(p+".bak", maxVersion, v); berr == nil {
+		return bv, nil
 	}
-	return false, fmt.Errorf("store: %s is corrupt and has no usable backup: %w", name, err)
+	return 0, fmt.Errorf("store: %s is corrupt and has no usable backup: %w", name, err)
 }
 
-func loadFile(p string, maxVersion int, v any) error {
+func loadFile(p string, maxVersion int, v any) (int, error) {
 	b, err := os.ReadFile(p) // #nosec G304 -- validated name
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var env envelope
 	if err := json.Unmarshal(b, &env); err != nil {
-		return err
+		return 0, err
 	}
 	if env.SchemaVersion < 1 {
-		return errors.New("schemaVersion missing")
+		return 0, errors.New("schemaVersion missing")
 	}
 	if env.SchemaVersion > maxVersion {
-		return fmt.Errorf("%w: file has %d, this build supports up to %d", ErrUnsupportedVersion, env.SchemaVersion, maxVersion)
+		return 0, fmt.Errorf("%w: file has %d, this build supports up to %d", ErrUnsupportedVersion, env.SchemaVersion, maxVersion)
 	}
-	return json.Unmarshal(env.Data, v)
+	return env.SchemaVersion, json.Unmarshal(env.Data, v)
 }
 
 // Delete removes document name and its backup; a missing document is not an error.

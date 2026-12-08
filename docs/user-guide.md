@@ -126,16 +126,17 @@ disconnecting yourself, and each new reconnect attempt, stay quiet. Turn them of
 
 ## Split tunneling
 
-Each profile uses a policy. A policy has a mode and two rule lists:
+A policy is a type plus one list of rules. A profile uses one policy, or none:
 
-| Mode | Effect |
-|------|--------|
-| Off | Everything goes through the VPN. |
-| Blacklist | Everything goes through the VPN except the targets in the blacklist, which go directly. |
-| Whitelist | Only the targets in the whitelist go through the VPN; everything else goes directly. |
+| Profile's policy | Effect |
+|------------------|--------|
+| None | Everything goes through the VPN. New and imported profiles, and profiles from a subscription, start without a policy. |
+| Blacklist | Everything goes through the VPN except the targets in the list, which go directly. |
+| Whitelist | Only the targets in the list go through the VPN; everything else goes directly. |
 
-Both lists are kept when you switch modes. Several profiles can share one policy, or a new
-policy can share the lists of another one.
+Several profiles can use the same policy: a rule you add applies to all of them. Changing a
+policy's type keeps its rules and changes what they mean. A policy that a profile uses cannot be
+deleted; the message names the profiles. Deleting a policy deletes its rules.
 
 ### Rule kinds
 
@@ -170,8 +171,8 @@ wins).
 ### Applying changes
 
 A rule change applies within seconds without reconnecting. It affects new connections only:
-connections that are already open keep their route until they close. A change of mode, of the
-local network option, or of the kill switch reconnects the session.
+connections that are already open keep their route until they close. A change of a policy's
+type, of the profile's policy, or of the kill switch reconnects the session.
 
 ### Import and export
 
@@ -228,10 +229,13 @@ program.
 
 ## Local network
 
-**Keep the local network reachable** lets printers, file servers (NAS), your router, and other
-devices on private addresses (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local,
-multicast, and their IPv6 counterparts) stay reachable while connected. These addresses then
-always go directly, even if a whitelist names a range inside them.
+Printers, file servers (NAS), your router, and other devices on private addresses
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, link-local, multicast, and their IPv6
+counterparts) are always reachable directly, on every profile, with or without a policy and with
+the kill switch on. There is no setting for it. Exceptions, which go through the VPN:
+
+- the VPN's own subnet and its DNS server, when they use a private address;
+- a private range or address that a whitelist names.
 
 ## Kill switch
 

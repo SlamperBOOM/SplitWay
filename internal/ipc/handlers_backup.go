@@ -90,6 +90,8 @@ func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconn
 			return backup.Counts{}, Errorf(CodeBackupPassword, "%s", err.Error())
 		case errors.Is(err, backup.ErrNewer):
 			return backup.Counts{}, Errorf(CodeBackupNewer, "%s", err.Error())
+		case errors.Is(err, backup.ErrOlder): // 004 FR-011
+			return backup.Counts{}, Errorf(CodeBadRequest, "%s", err.Error())
 		case err != nil:
 			return backup.Counts{}, Errorf(CodeBackupDamaged, "%s", err.Error())
 		}

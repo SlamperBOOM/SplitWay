@@ -16,10 +16,10 @@ interface Props {
   pointsTo: "vpn" | "direct";
 }
 
-const H = 292;
-const MID = 146;
-const VY = 82; // VPN track
-const DY = 210; // Direct track
+const H = 240;
+const MID = 120;
+const VY = 67; // VPN track
+const DY = 173; // Direct track
 const SX = 156; // switch
 const GAP_T = 0.2; // the route the points are not set for starts this far along its curve
 

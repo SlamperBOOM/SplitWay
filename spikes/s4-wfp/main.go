@@ -4,7 +4,7 @@
 // crash or Stop-Process, and the -hold timer is a second safety net.
 //
 //	s4 -apps "C:\a\sing-box.exe;C:\Program Files\AmneziaWG\amneziawg.exe" -tun cvpn-tun \
-//	   [-local] [-ipv6] [-hold 90s]
+//	   [-ipv6] [-hold 90s]
 package main
 
 import (
@@ -20,12 +20,11 @@ import (
 func main() {
 	apps := flag.String("apps", "", "sidecar executables, separated by ;")
 	tun := flag.String("tun", "cvpn-tun", "TUN interface alias")
-	local := flag.Bool("local", false, "allow the local network")
 	ipv6 := flag.Bool("ipv6", false, "exit has IPv6")
 	hold := flag.Duration("hold", 90*time.Second, "remove filters after this time")
 	flag.Parse()
 
-	in := wfp.Input{TunInterface: *tun, AllowLocalNetwork: *local, ExitHasIPv6: *ipv6}
+	in := wfp.Input{TunInterface: *tun, ExitHasIPv6: *ipv6}
 	for _, a := range strings.Split(*apps, ";") {
 		if a = strings.TrimSpace(a); a != "" {
 			in.SidecarApps = append(in.SidecarApps, a)

@@ -106,7 +106,7 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			return profile.Profile{ID: id, Name: id, Settings: s, PolicyID: "pol", KillSwitch: killSwitch, FailoverProfileID: backup}, nil
 		},
 		Secrets:  func(string) (map[string]string, error) { return nil, nil },
-		Policies: func(string) (policy.Policy, error) { return policy.New("pol", "Default", "b", "w"), nil },
+		Policies: func(string) (policy.Policy, bool, error) { return policy.None, true, nil },
 		Engine: func(p profile.Profile) (Engine, error) {
 			a := fakeadapter.New(fakeBin)
 			e.mu.Lock()

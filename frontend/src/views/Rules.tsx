@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { api, message, type ImportResult, type Preset, type RuleList } from "../api";
+import { api, message, type ImportResult, type PolicyMode, type Preset, type RuleList } from "../api";
 import { language, t } from "../i18n";
+import { Menu } from "./Menu";
 
 /** A preset's name in the window's language. */
 export const presetName = (p: Preset) => (language() === "ru" && p.nameRu) || p.name;
 
 interface PresetProps {
   list: RuleList;
-  which: "blacklist" | "whitelist"; // the list being edited: a preset made for the other mode works backwards here
+  which: PolicyMode; // the policy's type: a preset made for the other type works backwards here
   presets: Preset[];
   onApplied: (l: RuleList) => void;
   onError: (msg: string) => void;
@@ -117,7 +118,7 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
 
   const cancelReplace = () => {
     setConfirmReplace(false);
-    requestAnimationFrame(() => document.getElementById("replace-rules")?.focus());
+    requestAnimationFrame(() => document.getElementById("rule-file")?.focus());
   };
 
   const exportFile = async () => {
@@ -131,22 +132,15 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
 
   return (
     <>
-      <div className="file-tools">
-        <button className="secondary" disabled={busy} onClick={() => void importFile("append")}>
-          {t("rules.import")}
-        </button>
-        <button
-          id="replace-rules"
-          className="secondary"
-          disabled={busy}
-          onClick={() => (list.rules.length > 0 ? setConfirmReplace(true) : void importFile("replace"))}
-        >
-          {t("rules.replace")}
-        </button>
-        <button className="secondary" disabled={busy || list.rules.length === 0} onClick={() => void exportFile()}>
-          {t("rules.export")}
-        </button>
-      </div>
+      <Menu
+        id="rule-file"
+        label={t("rules.file")}
+        items={[
+          { label: t("rules.import"), disabled: busy, onSelect: () => void importFile("append") },
+          { label: t("rules.replace"), disabled: busy, onSelect: () => (list.rules.length > 0 ? setConfirmReplace(true) : void importFile("replace")) },
+          { label: t("rules.export"), disabled: busy || list.rules.length === 0, onSelect: () => void exportFile() },
+        ]}
+      />
       {confirmReplace && (
         <div
           className="banner warn file-banner"

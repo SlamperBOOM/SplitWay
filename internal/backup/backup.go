@@ -23,9 +23,11 @@ import (
 
 // Errors of Seal and Open.
 var (
-	ErrPassword      = errors.New("wrong backup password")
-	ErrDamaged       = errors.New("the backup file is damaged")
-	ErrNewer         = errors.New("the backup was made by a newer version of Splitway")
+	ErrPassword = errors.New("wrong backup password")
+	ErrDamaged  = errors.New("the backup file is damaged")
+	ErrNewer    = errors.New("the backup was made by a newer version of Splitway")
+	// ErrOlder is a backup of format 1 (policies with two lists), which 004 cannot restore (FR-011).
+	ErrOlder         = errors.New("This backup is from an older version of Splitway and cannot be restored.") //nolint:staticcheck // shown to the user as is (004 spec US3)
 	ErrShortPassword = fmt.Errorf("the backup password must have at least %d characters", MinPassword)
 )
 
@@ -34,7 +36,7 @@ const MinPassword = 10
 
 const (
 	format   = "cvpn-backup" // the old name; kept so backups made by CustomVPNClient still open
-	version  = 1
+	version  = 2             // 2: one list per policy, optional profile policy (feature 004)
 	kdfName  = "argon2id"
 	checkMsg = "cvpn-backup check"
 )
@@ -111,7 +113,7 @@ func Seal(plain []byte, password string) ([]byte, error) {
 }
 
 // Open checks and decrypts a .splitway-backup file. A wrong password gives ErrPassword, any change
-// to the file ErrDamaged, a file from a newer format ErrNewer.
+// to the file ErrDamaged, a file from a newer format ErrNewer, from an older one ErrOlder.
 func Open(file []byte, password string) ([]byte, error) {
 	var e envelope
 	dec := json.NewDecoder(bytes.NewReader(file))
@@ -120,12 +122,12 @@ func Open(file []byte, password string) ([]byte, error) {
 		return nil, ErrDamaged
 	}
 	switch {
-	case e.Format != format:
-		return nil, ErrDamaged
+	case e.Format != format, subtle.ConstantTimeCompare([]byte(e.digest()), []byte(e.SHA256)) != 1:
+		return nil, ErrDamaged // checked first: a changed version byte is damage, not another version
 	case e.Version > version:
 		return nil, ErrNewer
-	case e.Version != version, subtle.ConstantTimeCompare([]byte(e.digest()), []byte(e.SHA256)) != 1:
-		return nil, ErrDamaged
+	case e.Version < version:
+		return nil, ErrOlder
 	}
 	k := e.KDF
 	salt, err1 := b64.DecodeString(k.Salt)

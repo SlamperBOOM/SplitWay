@@ -24,7 +24,7 @@ const ago = (i: number, n: number) => {
 };
 
 /** Received and sent speed over the last five minutes of this session. */
-export function TrafficChart({ state }: { state: State }) {
+export function TrafficChart({ state, totals }: { state: State; totals?: { down: number; up: number } }) {
   const [samples, setSamples] = useState<Sample[]>([]);
   const last = useRef<{ bytesUp: number; bytesDown: number } | undefined>(undefined);
   const box = useRef<HTMLDivElement>(null);
@@ -95,10 +95,12 @@ export function TrafficChart({ state }: { state: State }) {
           <span className="swatch" aria-hidden="true" />
           {t("status.received")} <strong>{live && now ? rate((shown ?? now).down) : "—"}</strong>
         </span>
+        {totals && <span className="key-total">{t("chart.total", { n: formatBytes(totals.down) })}</span>}
         <span className="key key-up">
           <span className="swatch" aria-hidden="true" />
           {t("status.sent")} <strong>{live && now ? rate((shown ?? now).up) : "—"}</strong>
         </span>
+        {totals && <span className="key-total">{t("chart.total", { n: formatBytes(totals.up) })}</span>}
         <span className="traffic-when">{shown && hover !== undefined ? ago(hover, n) : live ? t("chart.last5") : ""}</span>
       </div>
       <div className="traffic-plot" ref={box}>

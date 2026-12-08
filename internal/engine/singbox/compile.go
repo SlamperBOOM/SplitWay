@@ -20,19 +20,12 @@ const TunName = "Splitway-Rules"
 // TUN addresses. System DNS is left alone: strict_route makes sing-box block DNS sent around
 // the TUN on Windows (research R1); verified by quickstart V8.
 const (
-	tunIPv4 = "198.18.0.1/30" // RFC 2544 benchmark range: never a LAN, never in localRanges
+	tunIPv4 = "198.18.0.1/30" // RFC 2544 benchmark range: never a LAN, never in policy.LocalRanges
 	tunIPv6 = "fdfe:dcba:9876::1/126"
 )
 
 // TunPrefix is the TUN's IPv4 subnet; a socket whose source falls in it goes through the TUN.
 var TunPrefix = netip.MustParsePrefix(tunIPv4).Masked()
-
-// Private and link-local ranges kept off the TUN when the local network is allowed (FR-021).
-// Same set as the WFP planner permits.
-var localRanges = []string{
-	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
-	"fe80::/10", "fc00::/7", "ff00::/8",
-}
 
 // Input is everything the compiler needs for one connection.
 type Input struct {
@@ -142,28 +135,36 @@ func Compile(in Input) ([]byte, error) {
 		return nil, errors.New("singbox: rule-set directory must be absolute")
 	}
 
-	exclude := make([]string, 0, len(x.ServerIPs)+len(localRanges))
+	exclude := make([]string, 0, len(x.ServerIPs)+len(policy.LocalRanges))
 	for _, ip := range x.ServerIPs {
 		ip = ip.Unmap()
 		exclude = append(exclude, netip.PrefixFrom(ip, ip.BitLen()).String())
 	}
-	if in.Plan.AllowLocalNetwork {
-		var b netipx.IPSetBuilder
-		for _, r := range localRanges {
-			b.AddPrefix(netip.MustParsePrefix(r))
+	// The local network always bypasses the TUN (004 FR-006), except what must stay in the
+	// tunnel: the exit resolver and the tunnel's own subnets, which often live in a private range
+	// (Amnezia: 172.29.172.254, OpenVPN: 10.8.0.1 in 10.8.0.0/24; FR-007), and in whitelist mode
+	// the private ranges the list names (FR-008).
+	var local netipx.IPSetBuilder
+	for _, p := range policy.LocalRanges {
+		local.AddPrefix(p)
+	}
+	for _, d := range x.DNS {
+		local.Remove(d.Unmap())
+	}
+	for _, s := range x.Subnets {
+		local.RemovePrefix(s.Masked())
+	}
+	if in.Plan.Mode == rules.Whitelist {
+		for _, p := range in.Plan.Prefixes {
+			local.RemovePrefix(p)
 		}
-		// The exit resolver often lives in a private range (Amnezia: 172.29.172.254, OpenVPN:
-		// 10.8.0.1) and is reachable only through the tunnel, so it is cut out of the exclusions.
-		for _, d := range x.DNS {
-			b.Remove(d.Unmap())
-		}
-		set, err := b.IPSet()
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range set.Prefixes() {
-			exclude = append(exclude, p.String())
-		}
+	}
+	set, err := local.IPSet()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range set.Prefixes() {
+		exclude = append(exclude, p.String())
 	}
 
 	rs := []routeRule{{Action: "sniff"}, {Action: "hijack-dns", Protocol: "dns"}}

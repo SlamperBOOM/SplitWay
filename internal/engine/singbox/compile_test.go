@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"go4.org/netipx"
+
 	"splitway/internal/engine"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
@@ -50,13 +52,17 @@ var proxyExit = func() engine.Exit {
 
 var cases = map[string]Input{
 	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\Splitway\run`,
-		Plan: policy.Plan{Mode: rules.Blacklist, AllowLocalNetwork: true, Domains: []string{"bank.example"}, Suffixes: []string{".example.org"}}},
-	"awg-off-local":   {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: true}},
-	"awg-off-nolocal": {Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: false}},
-	// Amnezia servers hand out a resolver inside a private range; it must stay in the tunnel.
-	"awg-off-private-dns": {Exit: engine.Exit{Interface: "cvpn-awg", DNS: addrs("172.29.172.254"), ServerIPs: addrs("198.51.100.77")}, Plan: policy.Plan{AllowLocalNetwork: true}},
+		Plan: policy.Plan{Mode: rules.Blacklist, Domains: []string{"bank.example"}, Suffixes: []string{".example.org"}}},
+	"awg-off-local": {Exit: awgExit},
+	// Amnezia servers hand out a resolver and a tunnel address inside a private range; both stay
+	// in the tunnel (004 FR-007).
+	"awg-off-private-dns": {Exit: engine.Exit{Interface: "cvpn-awg", DNS: addrs("172.29.172.254"), ServerIPs: addrs("198.51.100.77"),
+		Subnets: []netip.Prefix{netip.MustParsePrefix("172.29.172.0/24")}}},
 	"ovpn-off-ipv6": {Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
-		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true}, Plan: policy.Plan{AllowLocalNetwork: true}},
+		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}}},
+	// A whitelist naming private ranges pulls them into the tunnel (004 FR-008).
+	"awg-whitelist-private": {Exit: awgExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\Splitway\run`,
+		Plan: policy.Plan{Mode: rules.Whitelist, RuleCount: 2, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("192.168.5.7/32")}}},
 }
 
 // cfg is the subset of the sing-box config the assertions read.
@@ -137,8 +143,8 @@ func TestCompileStructure(t *testing.T) {
 				t.Errorf("TUN needs an IPv4 and an IPv6 address: %v", tun.Address)
 			}
 			tunNet := netip.MustParsePrefix(tun.Address[0])
-			for _, r := range localRanges {
-				if p := netip.MustParsePrefix(r); p.Overlaps(tunNet) {
+			for _, p := range policy.LocalRanges {
+				if p.Overlaps(tunNet) {
 					t.Errorf("TUN subnet %s overlaps excluded local range %s", tunNet, p)
 				}
 			}
@@ -150,9 +156,17 @@ func TestCompileStructure(t *testing.T) {
 					t.Errorf("server %s not excluded from the TUN", ip)
 				}
 			}
-			hasLocal := slices.Contains(tun.RouteExcludeAddress, "192.168.0.0/16") && slices.Contains(tun.RouteExcludeAddress, "fe80::/10")
-			if hasLocal != in.Plan.AllowLocalNetwork {
-				t.Errorf("local ranges excluded = %v, AllowLocalNetwork = %v", hasLocal, in.Plan.AllowLocalNetwork)
+			// 004 FR-006: the local network always bypasses; FR-007: the tunnel's subnets never.
+			ex := excluded(t, tun.RouteExcludeAddress)
+			for _, a := range []string{"fe80::1", "169.254.1.1", "224.0.0.251"} {
+				if !ex.Contains(netip.MustParseAddr(a)) {
+					t.Errorf("local address %s not excluded from the TUN", a)
+				}
+			}
+			for _, s := range in.Exit.Subnets {
+				if ex.OverlapsPrefix(s) {
+					t.Errorf("tunnel subnet %s excluded from the TUN", s)
+				}
 			}
 			// The exit resolver must never be excluded, even inside a private range (lab 2026-11-27).
 			for _, r := range tun.RouteExcludeAddress {
@@ -242,5 +256,50 @@ func TestCompileAcceptedBySingBox(t *testing.T) {
 		if err != nil || strings.Contains(string(out), "WARN") {
 			t.Errorf("%s: sing-box check: %v\n%s", name, err, out)
 		}
+	}
+}
+
+func excluded(t *testing.T, routes []string) *netipx.IPSet {
+	t.Helper()
+	var b netipx.IPSetBuilder
+	for _, r := range routes {
+		b.AddPrefix(netip.MustParsePrefix(r))
+	}
+	s, err := b.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// 004 FR-006..FR-008: which private addresses bypass the TUN in each mode.
+func TestLocalBypassCutOuts(t *testing.T) {
+	x := engine.Exit{Interface: "cvpn-awg", DNS: addrs("10.8.0.1", "172.29.172.254"), ServerIPs: addrs("198.51.100.77"),
+		Subnets: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}}
+	named := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("192.168.5.7/32")}
+	for _, mode := range []rules.Mode{rules.Off, rules.Blacklist, rules.Whitelist} {
+		t.Run(string(mode), func(t *testing.T) {
+			plan := policy.Plan{Mode: mode}
+			if mode != rules.Off {
+				plan.Prefixes = named
+			}
+			c, _ := compile(t, Input{Exit: x, Plan: plan, RuleDir: `C:\ProgramData\Splitway\run`})
+			ex := excluded(t, c.Inbounds[0].RouteExcludeAddress)
+			for _, a := range []string{"192.168.1.10", "10.9.0.1", "fe80::1", "fd00::1", "255.255.255.255"} {
+				if !ex.Contains(netip.MustParseAddr(a)) {
+					t.Errorf("local %s goes through the TUN", a)
+				}
+			}
+			for _, a := range []string{"10.8.0.1", "10.8.0.77", "172.29.172.254"} {
+				if ex.Contains(netip.MustParseAddr(a)) {
+					t.Errorf("exit DNS or tunnel subnet %s bypasses the TUN", a)
+				}
+			}
+			for _, a := range []string{"10.20.3.4", "192.168.5.7"} {
+				if got, want := ex.Contains(netip.MustParseAddr(a)), mode != rules.Whitelist; got != want {
+					t.Errorf("listed private %s excluded = %v, want %v", a, got, want)
+				}
+			}
+		})
 	}
 }

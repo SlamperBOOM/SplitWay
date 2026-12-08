@@ -96,6 +96,9 @@ func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
 	x := engine.Exit{Interface: TunnelName, ServerIPs: ips, DNS: s.DNS, HasIPv6: hasIPv6(s)}
+	for _, pr := range s.Address {
+		x.Subnets = append(x.Subnets, pr.Masked()) // 004 FR-007: the tunnel's subnet stays in the tunnel
+	}
 	if len(x.DNS) == 0 {
 		// shortcut: profile has no resolver; use a public one through the tunnel. Replace with
 		// a per-profile DNS override setting if users hit this.

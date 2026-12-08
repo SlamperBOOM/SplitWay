@@ -51,6 +51,7 @@ type Exit struct {
 	DNS       []netip.Addr    // resolver reachable only through this exit (FR-014)
 	HasIPv6   bool            // drives FR-015
 	ServerIPs []netip.Addr    // always bypass the tunnel so the VPN can reach its server
+	Subnets   []netip.Prefix  // the tunnel's own address prefixes: they stay in the tunnel (004 FR-007)
 }
 
 // EventKind distinguishes adapter events.

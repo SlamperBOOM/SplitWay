@@ -15,6 +15,7 @@ import (
 	"splitway/internal/ipc"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
+	"splitway/internal/rules"
 	"splitway/internal/session"
 	"splitway/internal/store"
 )
@@ -37,11 +38,12 @@ func profileClient(t *testing.T) (*ipc.Client, *atomic.Int32) {
 	dir := t.TempDir()
 	st := store.New(dir)
 	pol := &policy.Repo{Store: st}
-	repo := &profile.Repo{Store: st, Secrets: &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}, DefaultPolicy: pol.EnsureDefault,
+	repo := &profile.Repo{Store: st, Secrets: &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}},
 		PolicyExists: func(id string) bool { _, err := pol.Get(id); return err == nil }}
 	var changes atomic.Int32
 	r := ipc.NewRouter()
 	ipc.RegisterProfile(r, repo, func() { changes.Add(1) })
+	ipc.RegisterPolicy(r, pol, func() {})
 	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
@@ -99,7 +101,7 @@ func TestIPCProfileMethods(t *testing.T) {
 	var imported ipc.ProfileResult
 	_ = json.Unmarshal(raw, &imported)
 	p := imported.Profile
-	if p.Name != "Home" || p.Protocol != profile.AmneziaWG || p.PolicyID == "" {
+	if p.Name != "Home" || p.Protocol != profile.AmneziaWG || p.PolicyID != "" { // 004 FR-004: no policy
 		t.Fatalf("imported %+v", p)
 	}
 
@@ -132,8 +134,16 @@ func TestIPCProfileMethods(t *testing.T) {
 		t.Errorf("update notified the session %d times, want 1", changes.Load())
 	}
 	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": "missing"}, nil), ipc.CodeProfileInvalid)
-	if err := c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": p.PolicyID}, &upd); err != nil {
+	var work policy.Policy
+	if err := c.Call(ctx, "policy.save", ipc.PolicySaveParams{Name: "Work", Mode: rules.Whitelist}, &work); err != nil {
 		t.Fatal(err)
+	}
+	if err := c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": work.ID}, &upd); err != nil || upd.Profile.PolicyID != work.ID {
+		t.Fatalf("set policy %+v, %v", upd.Profile, err)
+	}
+	// 004 FR-003: "" clears the policy (everything through the VPN).
+	if err := c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "policyId": ""}, &upd); err != nil || upd.Profile.PolicyID != "" {
+		t.Fatalf("clear policy %+v, %v", upd.Profile, err)
 	}
 	wantCode(t, c.Call(ctx, "profile.update", map[string]any{"id": p.ID, "settings": map[string]any{}}, nil), ipc.CodeProfileInvalid)
 

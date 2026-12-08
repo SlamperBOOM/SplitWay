@@ -1,75 +1,47 @@
 package policy
 
 import (
+	"strings"
 	"testing"
 
 	"splitway/internal/rules"
-	"splitway/internal/store"
 )
 
 func TestPolicyValidate(t *testing.T) {
-	ok := New("p1", "Default", "bl", "wl")
-	if err := ok.Validate(); err != nil {
-		t.Fatal(err)
+	for _, m := range []rules.Mode{rules.Blacklist, rules.Whitelist} {
+		if err := (Policy{ID: "p", Name: "Banks", Mode: m, ListID: "l"}).Validate(); err != nil {
+			t.Fatalf("%s: %v", m, err)
+		}
 	}
-	if ok.Mode != rules.Off || !ok.AllowLocalNetwork {
-		t.Fatalf("defaults: %+v", ok)
-	}
-	for name, p := range map[string]Policy{
-		"empty name":     {ID: "p", Name: "", Mode: rules.Off, BlacklistListID: "b", WhitelistListID: "w"},
-		"bad mode":       {ID: "p", Name: "n", Mode: "split", BlacklistListID: "b", WhitelistListID: "w"},
-		"missing list":   {ID: "p", Name: "n", Mode: rules.Off, BlacklistListID: "b"},
-		"same list both": {ID: "p", Name: "n", Mode: rules.Off, BlacklistListID: "x", WhitelistListID: "x"},
+	for name, tc := range map[string]struct {
+		p   Policy
+		msg string
+	}{
+		"empty name": {Policy{Name: " ", Mode: rules.Blacklist, ListID: "l"}, "policy name must be 1-64 characters"},
+		"long name":  {Policy{Name: strings.Repeat("я", 65), Mode: rules.Blacklist, ListID: "l"}, "policy name must be 1-64 characters"},
+		"mode off":   {Policy{Name: "n", Mode: rules.Off, ListID: "l"}, `policy mode must be "blacklist" or "whitelist"`},
+		"empty mode": {Policy{Name: "n", ListID: "l"}, `policy mode must be "blacklist" or "whitelist"`},
+		"bad mode":   {Policy{Name: "n", Mode: "split", ListID: "l"}, `policy mode must be "blacklist" or "whitelist"`},
+		"no list":    {Policy{Name: "n", Mode: rules.Whitelist}, "policy needs a rule list"},
 	} {
-		if err := p.Validate(); err == nil {
-			t.Errorf("%s accepted", name)
+		if err := tc.p.Validate(); err == nil || err.Error() != tc.msg {
+			t.Errorf("%s: %v, want %q", name, err, tc.msg)
 		}
 	}
 }
 
-func TestActiveList(t *testing.T) {
-	p := New("p", "n", "bl", "wl")
-	for mode, want := range map[rules.Mode]string{rules.Off: "", rules.Blacklist: "bl", rules.Whitelist: "wl"} {
-		p.Mode = mode
-		if got := p.ActiveListID(); got != want {
-			t.Errorf("%s: %q, want %q", mode, got, want)
-		}
+func TestNoneAndActiveList(t *testing.T) {
+	if None.Mode != rules.Off || None.ID != "" || None.ActiveListID() != "" {
+		t.Fatalf("None = %+v", None)
 	}
-}
-
-// FR-010: switching mode keeps both lists and their rules.
-func TestModeSwitchKeepsLists(t *testing.T) {
-	r := &Repo{Store: store.New(t.TempDir())}
-	id, err := r.EnsureDefault()
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, _ := r.Get(id)
-	for _, lid := range []string{p.BlacklistListID, p.WhitelistListID} {
-		l, _ := r.GetList(lid)
-		l.Rules = []rules.Rule{{Kind: rules.Domain, Value: lid + ".example"}}
-		if _, err := r.SaveList(l); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, m := range []rules.Mode{rules.Whitelist, rules.Blacklist, rules.Off, rules.Whitelist} {
-		p.Mode = m
-		if _, err := r.SavePolicy(p); err != nil {
-			t.Fatal(err)
-		}
-		for _, lid := range []string{p.BlacklistListID, p.WhitelistListID} {
-			if l, err := r.GetList(lid); err != nil || len(l.Rules) != 1 {
-				t.Fatalf("after switching to %s list %s = %+v, %v", m, lid, l, err)
-			}
-		}
+	if got := (Policy{ID: "p", Name: "n", Mode: rules.Whitelist, ListID: "l"}).ActiveListID(); got != "l" {
+		t.Fatalf("ActiveListID = %q", got)
 	}
 }
 
 // An empty whitelist plans no tunneled target: everything goes direct (the session warns).
 func TestEmptyWhitelistPlansNothing(t *testing.T) {
-	p := New("p", "n", "bl", "wl")
-	p.Mode = rules.Whitelist
-	plan := BuildPlan(p, nil, nil)
+	plan := BuildPlan(Policy{ID: "p", Name: "n", Mode: rules.Whitelist, ListID: "l"}, nil, nil)
 	if plan.Mode != rules.Whitelist || plan.RuleCount != 0 || len(plan.Prefixes)+len(plan.Apps)+len(plan.Domains)+len(plan.Suffixes) != 0 {
 		t.Fatalf("empty whitelist plan %+v", plan)
 	}

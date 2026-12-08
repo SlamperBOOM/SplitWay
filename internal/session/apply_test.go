@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -29,12 +30,15 @@ type policyEnv struct {
 func newPolicyEnv(t *testing.T) *policyEnv {
 	t.Helper()
 	pe := &policyEnv{env: newEnv(t, map[string]string{"p1": "start-ok"}, true), dir: t.TempDir(), applied: make(chan AppliedEvent, 10)}
-	pe.pol = policy.New("pol", "Default", "bl", "wl")
-	pe.pol.Mode = rules.Blacklist
+	pe.pol = policy.Policy{ID: "pol", Name: "Default", Mode: rules.Blacklist, ListID: "bl"}
 	pe.list = rules.List{ID: "bl", Name: "bl", Rules: []rules.Rule{{Kind: rules.IP, Value: "203.0.113.7"}}}
 	d := &pe.m.d
 	d.RuleDir = pe.dir
-	d.Policies = func(string) (policy.Policy, error) { pe.mu.Lock(); defer pe.mu.Unlock(); return pe.pol, nil }
+	d.Policies = func(string) (policy.Policy, bool, error) {
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		return pe.pol, true, nil
+	}
 	d.Lists = func(string) (rules.List, error) { pe.mu.Lock(); defer pe.mu.Unlock(); return pe.list, nil }
 	d.LocalDNS = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("192.168.1.1")} }
 	states := d.Publish
@@ -103,24 +107,81 @@ func TestModeChangeReconnects(t *testing.T) {
 	}
 	pe.waitState(t, Connected)
 	pe.mu.Lock()
-	pe.pol.Mode = rules.Off
+	pe.pol.Mode = rules.Whitelist
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
-	for deadline := time.Now().Add(5 * time.Second); pe.dp.startCount() < 2 || pe.m.Status().State != Connected; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no reconnect for the mode change: starts %d, states %s", pe.dp.startCount(), pe.history())
-		}
-	}
-	if !strings.Contains(pe.history(), "Connected,Reconnecting,Connected") {
-		t.Errorf("states %s", pe.history())
-	}
-	if _, err := os.Stat(filepath.Join(pe.dir, singbox.RouteSetTag+".json")); !os.IsNotExist(err) {
-		t.Errorf("mode off left the rule-set behind: %v", err)
-	}
-	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
-		t.Error("mode off config still references the rule-set")
+	pe.waitHistory(t, "Connected,Reconnecting,Connected")
+	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
+		t.Errorf("reconnected config is not a whitelist: %s", pe.dp.cfg())
 	}
 }
+
+// 004 FR-003, FR-009: clearing the profile's policy reconnects with everything through the VPN.
+func TestPolicyClearedReconnects(t *testing.T) {
+	pe := newPolicyEnv(t)
+	polID := "pol"
+	d := &pe.m.d
+	profiles := d.Profiles
+	d.Profiles = func(id string) (profile.Profile, error) {
+		p, err := profiles(id)
+		pe.mu.Lock()
+		p.PolicyID = polID
+		pe.mu.Unlock()
+		return p, err
+	}
+	d.Policies = func(id string) (policy.Policy, bool, error) {
+		if id == "" {
+			return policy.None, true, nil
+		}
+		pe.mu.Lock()
+		defer pe.mu.Unlock()
+		return pe.pol, true, nil
+	}
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	pe.mu.Lock()
+	polID = ""
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	pe.waitHistory(t, "Connected,Reconnecting,Connected")
+	if _, err := os.Stat(filepath.Join(pe.dir, singbox.RouteSetTag+".json")); !os.IsNotExist(err) {
+		t.Errorf("no policy left the rule-set behind: %v", err)
+	}
+	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) || !strings.Contains(pe.dp.cfg(), `"final": "vpn"`) {
+		t.Errorf("no-policy config is not everything through the VPN: %s", pe.dp.cfg())
+	}
+}
+
+// A profile on a policy that no longer exists connects as "no policy" and logs a warning.
+func TestMissingPolicyConnectsWithoutRules(t *testing.T) {
+	pe := newPolicyEnv(t)
+	var logs strings.Builder
+	var lmu sync.Mutex
+	pe.m.d.Log = slog.New(slog.NewTextHandler(writerFunc(func(b []byte) (int, error) {
+		lmu.Lock()
+		defer lmu.Unlock()
+		return logs.Write(b)
+	}), nil))
+	pe.m.d.Policies = func(string) (policy.Policy, bool, error) { return policy.None, false, nil }
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
+		t.Error("missing policy applied rules")
+	}
+	lmu.Lock()
+	defer lmu.Unlock()
+	if !strings.Contains(logs.String(), "profile points at a missing policy") {
+		t.Errorf("no warning logged:\n%s", logs.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
 func TestResolvedDomainRefresh(t *testing.T) {
 	pe := newPolicyEnv(t)
@@ -198,8 +259,7 @@ func TestEmptyWhitelistWarns(t *testing.T) {
 func TestProfilePolicySwitchReconnects(t *testing.T) {
 	pe := newPolicyEnv(t)
 	polID := "pol"
-	work := policy.New("work", "Work", "bl", "wl")
-	work.Mode = rules.Whitelist
+	work := policy.Policy{ID: "work", Name: "Work", Mode: rules.Whitelist, ListID: "wl"}
 	d := &pe.m.d
 	profiles := d.Profiles
 	d.Profiles = func(id string) (profile.Profile, error) {
@@ -209,13 +269,13 @@ func TestProfilePolicySwitchReconnects(t *testing.T) {
 		pe.mu.Unlock()
 		return p, err
 	}
-	d.Policies = func(id string) (policy.Policy, error) {
+	d.Policies = func(id string) (policy.Policy, bool, error) {
 		pe.mu.Lock()
 		defer pe.mu.Unlock()
 		if id == "work" {
-			return work, nil
+			return work, true, nil
 		}
-		return pe.pol, nil
+		return pe.pol, true, nil
 	}
 	if err := pe.m.Connect("p1"); err != nil {
 		t.Fatal(err)

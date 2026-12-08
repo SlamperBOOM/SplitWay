@@ -1,28 +1,113 @@
 package policy
 
 import (
+	"errors"
 	"testing"
 
 	"splitway/internal/rules"
 	"splitway/internal/store"
 )
 
-func TestEnsureDefault(t *testing.T) {
-	r := &Repo{Store: store.New(t.TempDir())}
-	id, err := r.EnsureDefault()
+func newRepo(t *testing.T, inUse map[string][]string) *Repo {
+	t.Helper()
+	return &Repo{Store: store.New(t.TempDir()), InUse: func(id string) ([]string, error) { return inUse[id], nil }}
+}
+
+// D3: a policy owns its list; create makes it, rename renames it, delete removes it.
+func TestPolicyOwnsItsList(t *testing.T) {
+	r := newRepo(t, nil)
+	p, err := r.SavePolicy(Policy{Name: "Banks", Mode: rules.Blacklist, ListID: "ignored"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := r.EnsureDefault()
-	if err != nil || again != id {
-		t.Fatalf("second call created another policy: %q vs %q (%v)", again, id, err)
+	if p.ID == "" || p.ListID == "" || p.ListID == "ignored" {
+		t.Fatalf("created %+v", p)
 	}
-	p, err := r.Get(id)
-	if err != nil || p.Mode != rules.Off || !p.AllowLocalNetwork || p.Validate() != nil {
-		t.Fatalf("default policy %+v, %v", p, err)
+	p0List := p.ListID
+	l, err := r.GetList(p.ListID)
+	if err != nil || l.Name != "Banks" || len(l.Rules) != 0 {
+		t.Fatalf("list %+v, %v", l, err)
 	}
-	var lists []rules.List
-	if _, err := r.Store.Load("rulelists", 1, &lists); err != nil || len(lists) != 2 {
-		t.Fatalf("lists %v, %v", lists, err)
+
+	other, err := r.SavePolicy(Policy{Name: "Other", Mode: rules.Whitelist})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveList(rules.List{Name: "x"}); err == nil {
+		t.Fatal("a list without a policy was created")
+	}
+	p.Name, p.Mode, p.ListID = "Banks and government", rules.Whitelist, other.ListID
+	saved, err := r.SavePolicy(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ListID != p0List || saved.Mode != rules.Whitelist {
+		t.Fatalf("update changed the list or lost the mode: %+v", saved)
+	}
+	if l, _ := r.GetList(saved.ListID); l.Name != "Banks and government" {
+		t.Fatalf("list not renamed: %q", l.Name)
+	}
+
+	if err := r.DeletePolicy(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.GetList(saved.ListID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("list kept after delete: %v", err)
+	}
+	if _, err := r.Get(p.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("policy kept: %v", err)
+	}
+}
+
+func TestSavePolicyUnknownID(t *testing.T) {
+	r := newRepo(t, nil)
+	if _, err := r.SavePolicy(Policy{ID: "nope", Name: "n", Mode: rules.Blacklist}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDeleteUsedPolicyNamesProfiles(t *testing.T) {
+	r := newRepo(t, nil)
+	p, err := r.SavePolicy(Policy{Name: "Banks", Mode: rules.Blacklist})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.InUse = func(id string) ([]string, error) {
+		if id == p.ID {
+			return []string{"Home — Amsterdam", "Provider NL — Amsterdam"}, nil
+		}
+		return nil, nil
+	}
+	err = r.DeletePolicy(p.ID)
+	var inv *InvalidError
+	if !errors.As(err, &inv) || inv.Msg != "the policy is used by: Home — Amsterdam, Provider NL — Amsterdam" {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := r.Get(p.ID); err != nil {
+		t.Fatal("refused delete removed the policy")
+	}
+}
+
+func TestForProfile(t *testing.T) {
+	r := newRepo(t, nil)
+	p, err := r.SavePolicy(Policy{Name: "Work", Mode: rules.Whitelist})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, found, err := r.ForProfile(""); err != nil || !found || got != None {
+		t.Fatalf("empty ID: %+v %v %v", got, found, err)
+	}
+	if got, found, err := r.ForProfile("missing"); err != nil || found || got != None {
+		t.Fatalf("missing ID: %+v %v %v", got, found, err)
+	}
+	if got, found, err := r.ForProfile(p.ID); err != nil || !found || got != p {
+		t.Fatalf("existing: %+v %v %v", got, found, err)
+	}
+	// A store that cannot be read fails the lookup; it never becomes "no policy" (fail-closed).
+	if err := r.Store.Save(policiesDoc, docVersion+1, []Policy{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.ForProfile(p.ID); err == nil {
+		t.Fatal("read error swallowed")
 	}
 }

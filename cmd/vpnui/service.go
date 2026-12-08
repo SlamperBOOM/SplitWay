@@ -244,11 +244,11 @@ func (v *VPN) GetPolicy(id string) (policy.Policy, error) {
 	return p, v.call("policy.get", ipc.IDParams{ID: id}, &p)
 }
 
-// SavePolicy stores a policy; a connected session reconnects if its mode or local-network
-// setting changed.
+// SavePolicy renames a policy or changes its type; a connected session that uses it reconnects
+// when the type changed. The list stays the policy's own (004).
 func (v *VPN) SavePolicy(p policy.Policy) (policy.Policy, error) {
 	var out policy.Policy
-	return out, v.call("policy.save", p, &out)
+	return out, v.call("policy.save", ipc.PolicySaveParams{ID: p.ID, Name: p.Name, Mode: p.Mode}, &out)
 }
 
 // GetRuleList returns a rule list.
@@ -301,32 +301,20 @@ func (v *VPN) ListPolicies() ([]policy.Policy, error) {
 	return ps, v.call("policy.list", nil, &ps)
 }
 
-// CreatePolicy adds a policy in mode off. With shareFrom set it reuses that policy's two rule
-// lists (edits then apply to both); otherwise it gets two new empty lists.
-func (v *VPN) CreatePolicy(name, shareFrom string) (policy.Policy, error) {
-	p := policy.Policy{Name: name, Mode: rules.Off}
-	if shareFrom != "" {
-		from, err := v.GetPolicy(shareFrom)
-		if err != nil {
-			return p, err
-		}
-		p.BlacklistListID, p.WhitelistListID = from.BlacklistListID, from.WhitelistListID
-	} else {
-		for _, l := range []struct {
-			id   *string
-			name string
-		}{{&p.BlacklistListID, name + " blacklist"}, {&p.WhitelistListID, name + " whitelist"}} {
-			created, err := v.SaveRuleList(rules.List{Name: l.name, Rules: []rules.Rule{}})
-			if err != nil {
-				return p, err
-			}
-			*l.id = created.ID
-		}
-	}
-	return v.SavePolicy(p)
+// CreatePolicy adds a policy of type mode (blacklist or whitelist); the service creates its empty
+// rule list, named like it (004 FR-002).
+func (v *VPN) CreatePolicy(name string, mode rules.Mode) (policy.Policy, error) {
+	return v.SavePolicy(policy.Policy{Name: name, Mode: mode})
 }
 
-// SetProfilePolicy assigns a policy to a profile; a connected profile reconnects with it.
+// DeletePolicy deletes a policy and its rule list; the service refuses while profiles use it and
+// names them.
+func (v *VPN) DeletePolicy(id string) error {
+	return v.call("policy.delete", ipc.IDParams{ID: id}, nil)
+}
+
+// SetProfilePolicy assigns a policy to a profile; "" clears it, which sends everything through
+// the VPN. A connected profile reconnects with the change.
 func (v *VPN) SetProfilePolicy(profileID, policyID string) (profile.Profile, error) {
 	var r ipc.ProfileResult
 	err := v.call("profile.update", ipc.ProfileUpdateParams{ID: profileID, PolicyID: &policyID}, &r)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, formatBytes, isProxy, message, on, protocolLabel, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
+import { api, isProxy, message, on, protocolLabel, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
 import { errorText, t } from "../i18n";
 import { TrackPlan, type Track } from "./TrackPlan";
 import { TrafficChart } from "./TrafficChart";
@@ -64,12 +64,18 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   // The plan describes the running session's profile, else the picked one; refetch when Status comes back into view.
   const policyId = (running ? active : selected)?.policyId;
   useEffect(() => {
-    if (!policyId || !visible) return;
+    if (!visible) return;
+    if (!policyId) {
+      // No policy: everything through the VPN.
+      setPolicy(undefined);
+      setList(undefined);
+      return;
+    }
     let live = true;
     const load = async () => {
       try {
         const p = await api.getPolicy(policyId);
-        const l = await api.getRuleList(p.mode === "whitelist" ? p.whitelistListId : p.blacklistListId);
+        const l = await api.getRuleList(p.listId);
         if (live) {
           setPolicy(p);
           setList(l);
@@ -122,9 +128,8 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   }
 
   // Tracks: the heavy one carries "everything else"; listed rules ride the other.
-  const mode = policy?.mode ?? "blacklist";
+  const mode = policyId ? (policy?.mode ?? "blacklist") : "off";
   const rules = list ? `${t("count.rules", { n: list.rules.length })} · ${list.name}` : t("plan.listedRules");
-  const local = policy?.allowLocalNetwork ? t("plan.plusLocal") : "";
   const killSwitch = (running ? active : selected)?.killSwitch ?? true;
   const blocked = s === "Reconnecting" && killSwitch;
   const vpnUp = s === "Connected" || blocked;
@@ -132,9 +137,10 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   const vpn: Track = { title: t("plan.vpn"), note: "", look: "idle", heavy: false };
   const direct: Track = { title: t("plan.direct"), note: "", look: "ink", heavy: false };
   const policyNotes = () => {
-    if (mode === "whitelist") return { v: rules, d: `${t("plan.everythingElse")}${local}` };
-    if (mode === "off") return { v: t("plan.everything"), d: policy?.allowLocalNetwork ? t("plan.localOnly") : t("plan.nothing") };
-    return { v: t("plan.everythingElse"), d: `${rules}${local}` };
+    // The local network always goes direct (004 FR-006).
+    if (mode === "whitelist") return { v: list?.rules.length === 0 ? t("plan.noRulesVpn") : rules, d: t("plan.everythingElse") };
+    if (mode === "off") return { v: t("plan.everything"), d: t("plan.localOnly") };
+    return { v: t("plan.everythingElse"), d: `${rules}${t("plan.plusLocal")}` };
   };
   const n = policyNotes();
   if (s === "Connected") {
@@ -153,7 +159,6 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
     Object.assign(vpn, { note: t("status.notConnected") });
     Object.assign(direct, { note: t("plan.everything"), heavy: true });
   }
-  if (mode === "off" && direct.note === t("plan.nothing")) direct.look = "idle";
 
   const lamp = running ? (s === "Connected" ? "go" : blocked ? "blocked" : "wait") : s === "Failed" ? "blocked" : "off";
   const subtitle = (() => {
@@ -172,7 +177,15 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
         <div className="state-text" aria-live="polite">
           <h1>{t(`state.${s}`)}</h1>
-          <p title={subtitle}>{subtitle}</p>
+          <p>
+            <span className="state-sub" title={subtitle}>
+              {subtitle}
+            </span>
+            <span className="ks-inline">
+              <span className={`lamp small lamp-${killSwitch ? "go" : "off"}`} aria-hidden="true" />
+              {killSwitch ? t("status.ksOn") : t("status.ksOffShort")}
+            </span>
+          </p>
         </div>
         <div className="state-actions">
           <select aria-label={t("common.profile")} value={selected?.id} onChange={(e) => setChosen(e.target.value)} disabled={busy}>
@@ -284,33 +297,8 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         )}
       </div>
 
-      {!isProxy(active) && <TrafficChart state={s} />}
+      {!isProxy(active) && <TrafficChart state={s} totals={s === "Connected" ? { down: status.bytesDown, up: status.bytesUp } : undefined} />}
 
-      <dl className="summary">
-        <div>
-          <dt>{t("status.mode")}</dt>
-          <dd>{policy ? t(`mode.${policy.mode}`) : "—"}</dd>
-        </div>
-        <div>
-          <dt>{t("status.ruleSet")}</dt>
-          <dd title={list && `${list.name}, ${t("count.rules", { n: list.rules.length })}`}>{list && mode !== "off" ? `${list.rules.length} · ${list.name}` : "—"}</dd>
-        </div>
-        <div>
-          <dt>{t("status.killSwitch")}</dt>
-          <dd>
-            <span className={`lamp small lamp-${killSwitch ? "go" : "off"}`} aria-hidden="true" />
-            {killSwitch ? t("common.on") : t("common.off")}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("status.received")}</dt>
-          <dd>{s === "Connected" && !isProxy(active) ? formatBytes(status.bytesDown) : "—"}</dd>
-        </div>
-        <div>
-          <dt>{t("status.sent")}</dt>
-          <dd>{s === "Connected" && !isProxy(active) ? formatBytes(status.bytesUp) : "—"}</dd>
-        </div>
-      </dl>
     </div>
   );
 }

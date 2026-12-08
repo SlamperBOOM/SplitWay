@@ -14,7 +14,7 @@ export interface Profile {
   id: string;
   name: string;
   protocol: Protocol;
-  policyId: string;
+  policyId: string; // "" = no policy: everything through the VPN
   killSwitch: boolean;
   failoverProfileId?: string; // backup connected after 3 failed reconnect attempts
   createdAt: string;
@@ -64,16 +64,15 @@ export interface Status {
   lastError?: ErrorInfo;
 }
 
-export type Mode = "off" | "blacklist" | "whitelist";
+export type Mode = "off" | "blacklist" | "whitelist"; // "off" = no policy, for plans
+export type PolicyMode = "blacklist" | "whitelist";
 export type RuleKind = "domain" | "domainWildcard" | "ip" | "cidr" | "app";
 
 export interface Policy {
   id: string;
   name: string;
-  mode: Mode;
-  blacklistListId: string;
-  whitelistListId: string;
-  allowLocalNetwork: boolean;
+  mode: PolicyMode;
+  listId: string; // the policy's own rule list, named after it
 }
 
 export interface Rule {
@@ -89,7 +88,7 @@ export interface Preset {
   nameRu?: string;
   description: string;
   descriptionRu?: string;
-  mode: "blacklist" | "whitelist";
+  mode: PolicyMode;
   version: string; // YYYY-MM-DD
   source: string;
   ruleCount: number;
@@ -173,8 +172,10 @@ export const api = {
   saveRuleList: (l: RuleList) => call<RuleList>("SaveRuleList", l),
   pickExecutable: () => call<string>("PickExecutable"),
   listPolicies: async () => (await call<Policy[] | null>("ListPolicies")) ?? [],
-  createPolicy: (name: string, shareFrom: string) => call<Policy>("CreatePolicy", name, shareFrom),
-  setProfilePolicy: (profileId: string, policyId: string) => call<Profile>("SetProfilePolicy", profileId, policyId),
+  createPolicy: (name: string, mode: PolicyMode) => call<Policy>("CreatePolicy", name, mode),
+  deletePolicy: (id: string) => call<void>("DeletePolicy", id), // refused while a profile uses it
+  setProfilePolicy: (profileId: string, policyId: string) => // "" clears it
+    call<Profile>("SetProfilePolicy", profileId, policyId),
   importRules: (listId: string, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", listId, content, mode),
   exportRules: (listId: string) => call<string>("ExportRules", listId),
   listPresets: async () => (await call<Preset[] | null>("ListPresets")) ?? [],

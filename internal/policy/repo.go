@@ -1,12 +1,13 @@
 package policy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"splitway/internal/rules"
 	"splitway/internal/store"
@@ -25,25 +26,53 @@ func (e *InvalidError) Error() string { return e.Msg }
 
 const (
 	policiesDoc, rulelistsDoc = "policies", "rulelists"
-	docVersion                = 1
+	// docVersion 2: one list per policy (feature 004); version 1 is converted on first load.
+	docVersion = 2
 )
 
-// Repo persists policies and rule lists.
+// Repo persists policies and the rule lists they own (004 FR-002).
 type Repo struct {
 	Store *store.Store
-	// InUse reports whether a profile uses a policy; such a policy cannot be deleted.
-	InUse func(policyID string) (bool, error)
+	// InUse returns the names of the profiles that use a policy; such a policy cannot be deleted.
+	InUse func(policyID string) ([]string, error)
+	Log   *slog.Logger // optional; records the one-time conversion
 	mu    sync.Mutex
 }
 
+// load reads both documents, converting version-1 data once (004 FR-010). Callers hold r.mu.
 func (r *Repo) load() ([]Policy, []rules.List, error) {
-	var ps []Policy
-	var ls []rules.List
-	if _, err := r.Store.Load(policiesDoc, docVersion, &ps); err != nil {
+	var raw json.RawMessage
+	v, err := r.Store.LoadVersion(policiesDoc, docVersion, &raw)
+	if err != nil {
 		return nil, nil, err
 	}
+	var ls []rules.List
 	if _, err := r.Store.Load(rulelistsDoc, docVersion, &ls); err != nil {
 		return nil, nil, err
+	}
+	if v == 1 {
+		var old []policyV1
+		if err := json.Unmarshal(raw, &old); err != nil {
+			return nil, nil, err
+		}
+		ps, cls := convertV1(old, ls)
+		// Lists first: a policy must never point at a list that does not exist.
+		if err := r.Store.Save(rulelistsDoc, docVersion, cls); err != nil {
+			return nil, nil, err
+		}
+		if err := r.Store.Save(policiesDoc, docVersion, ps); err != nil {
+			return nil, nil, err
+		}
+		if r.Log != nil {
+			r.Log.Info("converted policies to version 2", "before", len(old), "after", len(ps))
+		}
+		return ps, cls, nil
+	}
+	var ps []Policy
+	if raw != nil {
+		if err := json.Unmarshal(raw, &ps); err != nil {
+			return nil, nil, err
+		}
 	}
 	return ps, ls, nil
 }
@@ -56,43 +85,55 @@ func (r *Repo) ListPolicies() ([]Policy, error) {
 	return ps, err
 }
 
-// SavePolicy creates (empty ID) or replaces a policy. Both its lists must exist; switching the
-// mode keeps both lists (FR-010).
+// SavePolicy creates (empty ID) or replaces a policy (004 plan D3). Create makes the policy's
+// empty list, named after it; update keeps the stored list whatever ListID says and renames the
+// list with the policy.
 func (r *Repo) SavePolicy(p Policy) (Policy, error) {
-	if err := p.Validate(); err != nil {
-		return Policy{}, &InvalidError{Msg: err.Error()}
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ps, ls, err := r.load()
 	if err != nil {
 		return Policy{}, err
 	}
-	for _, id := range []string{p.BlacklistListID, p.WhitelistListID} {
-		if !slices.ContainsFunc(ls, func(l rules.List) bool { return l.ID == id }) {
-			return Policy{}, &InvalidError{Msg: fmt.Sprintf("rule list %s does not exist", id)}
+	i := -1
+	if p.ID != "" {
+		if i = slices.IndexFunc(ps, func(q Policy) bool { return q.ID == p.ID }); i < 0 {
+			return Policy{}, ErrNotFound
+		}
+		p.ListID = ps[i].ListID
+	} else {
+		p.ListID = "new" // placeholder so Validate checks the rest
+	}
+	if err := p.Validate(); err != nil {
+		return Policy{}, &InvalidError{Msg: err.Error()}
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	if i < 0 {
+		p.ID, p.ListID = store.NewID(), store.NewID()
+		ls = append(ls, rules.List{ID: p.ListID, Name: p.Name, Rules: []rules.Rule{}})
+		ps = append(ps, p)
+	} else {
+		ps[i] = p
+		if j := slices.IndexFunc(ls, func(l rules.List) bool { return l.ID == p.ListID }); j >= 0 {
+			ls[j].Name = p.Name
 		}
 	}
-	if p.ID == "" {
-		p.ID = store.NewID()
-		ps = append(ps, p)
-	} else if i := slices.IndexFunc(ps, func(q Policy) bool { return q.ID == p.ID }); i >= 0 {
-		ps[i] = p
-	} else {
-		return Policy{}, ErrNotFound
+	// Lists first: a policy must never point at a list that does not exist.
+	if err := r.Store.Save(rulelistsDoc, docVersion, ls); err != nil {
+		return Policy{}, err
 	}
 	return p, r.Store.Save(policiesDoc, docVersion, ps)
 }
 
-// DeletePolicy removes a policy no profile uses, and its lists unless another policy uses them.
+// DeletePolicy removes a policy no profile uses, together with its list (004 FR-002, FR-005).
 func (r *Repo) DeletePolicy(id string) error {
 	if r.InUse != nil {
-		used, err := r.InUse(id)
+		names, err := r.InUse(id)
 		if err != nil {
 			return err
 		}
-		if used {
-			return &InvalidError{Msg: "the policy is used by a profile"}
+		if len(names) > 0 {
+			return &InvalidError{Msg: "the policy is used by: " + strings.Join(names, ", ")}
 		}
 	}
 	r.mu.Lock()
@@ -105,11 +146,10 @@ func (r *Repo) DeletePolicy(id string) error {
 	if i < 0 {
 		return ErrNotFound
 	}
+	listID := ps[i].ListID
 	ps = slices.Delete(ps, i, i+1)
-	ls = slices.DeleteFunc(ls, func(l rules.List) bool {
-		return !slices.ContainsFunc(ps, func(q Policy) bool { return q.BlacklistListID == l.ID || q.WhitelistListID == l.ID })
-	})
-	// Policy first: a policy must never point at lists that do not exist.
+	ls = slices.DeleteFunc(ls, func(l rules.List) bool { return l.ID == listID })
+	// Policy first: a policy must never point at a list that does not exist.
 	if err := r.Store.Save(policiesDoc, docVersion, ps); err != nil {
 		return err
 	}
@@ -132,10 +172,11 @@ func (r *Repo) GetList(id string) (rules.List, error) {
 	return rules.List{}, ErrNotFound
 }
 
-// SaveList normalizes and stores a rule list, creating it when the ID is empty.
+// SaveList normalizes and stores the rules of an existing list. Lists are created with their
+// policy and keep its name, so the name in l is ignored.
 func (r *Repo) SaveList(l rules.List) (rules.List, error) {
-	if n := utf8.RuneCountInString(strings.TrimSpace(l.Name)); n < 1 || n > 64 {
-		return rules.List{}, &InvalidError{Msg: "rule list name must be 1-64 characters"}
+	if l.ID == "" {
+		return rules.List{}, &InvalidError{Msg: "a rule list is created with its policy"}
 	}
 	norm := make([]rules.Rule, len(l.Rules))
 	for i, rule := range l.Rules {
@@ -146,63 +187,30 @@ func (r *Repo) SaveList(l rules.List) (rules.List, error) {
 		norm[i] = n
 	}
 	l.Rules = norm
-	if err := l.Validate(); err != nil { // count and duplicates
-		return rules.List{}, &InvalidError{Msg: err.Error(), Rule: true}
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, ls, err := r.load()
 	if err != nil {
 		return rules.List{}, err
 	}
-	if l.ID == "" {
-		l.ID = store.NewID()
-		ls = append(ls, l)
-	} else if i := slices.IndexFunc(ls, func(q rules.List) bool { return q.ID == l.ID }); i >= 0 {
-		ls[i] = l
-	} else {
+	i := slices.IndexFunc(ls, func(q rules.List) bool { return q.ID == l.ID })
+	if i < 0 {
 		return rules.List{}, ErrNotFound
 	}
+	l.Name = ls[i].Name
+	if err := l.Validate(); err != nil { // count and duplicates
+		return rules.List{}, &InvalidError{Msg: err.Error(), Rule: true}
+	}
+	ls[i] = l
 	return l, r.Store.Save(rulelistsDoc, docVersion, ls)
-}
-
-// EnsureDefault returns the ID of the default policy (mode off, two empty lists), creating it
-// on first use (data-model: created on first import).
-func (r *Repo) EnsureDefault() (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var ps []Policy
-	if _, err := r.Store.Load(policiesDoc, docVersion, &ps); err != nil {
-		return "", err
-	}
-	for _, p := range ps {
-		if p.Name == "Default" {
-			return p.ID, nil
-		}
-	}
-	var lists []rules.List
-	if _, err := r.Store.Load(rulelistsDoc, docVersion, &lists); err != nil {
-		return "", err
-	}
-	bl := rules.List{ID: store.NewID(), Name: "Default blacklist", Rules: []rules.Rule{}}
-	wl := rules.List{ID: store.NewID(), Name: "Default whitelist", Rules: []rules.Rule{}}
-	p := New(store.NewID(), "Default", bl.ID, wl.ID)
-	// Lists first: a policy must never point at lists that do not exist.
-	if err := r.Store.Save(rulelistsDoc, docVersion, append(lists, bl, wl)); err != nil {
-		return "", err
-	}
-	if err := r.Store.Save(policiesDoc, docVersion, append(ps, p)); err != nil {
-		return "", err
-	}
-	return p.ID, nil
 }
 
 // Get returns a policy by ID.
 func (r *Repo) Get(id string) (Policy, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var ps []Policy
-	if _, err := r.Store.Load(policiesDoc, docVersion, &ps); err != nil {
+	ps, _, err := r.load()
+	if err != nil {
 		return Policy{}, err
 	}
 	for _, p := range ps {
@@ -211,6 +219,23 @@ func (r *Repo) Get(id string) (Policy, error) {
 		}
 	}
 	return Policy{}, ErrNotFound
+}
+
+// ForProfile returns the policy a profile names (004 plan D2): None for an empty ID, and None
+// with found == false for an ID that does not exist. A read error is returned, never None, so a
+// broken store fails the connect (fail-closed).
+func (r *Repo) ForProfile(id string) (p Policy, found bool, err error) {
+	if id == "" {
+		return None, true, nil
+	}
+	p, err = r.Get(id)
+	if errors.Is(err, ErrNotFound) {
+		return None, false, nil
+	}
+	if err != nil {
+		return Policy{}, false, err
+	}
+	return p, true, nil
 }
 
 // Lists returns every rule list.

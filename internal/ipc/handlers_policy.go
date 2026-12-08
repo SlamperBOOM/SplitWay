@@ -18,6 +18,15 @@ type PolicyService interface {
 	SaveList(l rules.List) (rules.List, error)
 }
 
+// PolicySaveParams are the params of policy.save (004 plan, IPC changes): an empty ID creates the
+// policy together with its empty rule list; the result carries the list's ID. A listId in the
+// request is ignored, so it is not a field. The service validates name and mode (BAD_REQUEST).
+type PolicySaveParams struct {
+	ID   string     `json:"id,omitempty"`
+	Name string     `json:"name"`
+	Mode rules.Mode `json:"mode"`
+}
+
 // RuleListParams are the params of rules.list.save. Rules are validated by the service and
 // rejected with RULE_INVALID, so this type has no Validate of its own.
 type RuleListParams rules.List
@@ -38,13 +47,15 @@ func RegisterPolicy(r *Router, svc PolicyService, changed func()) {
 		pol, err := svc.Get(p.ID)
 		return pol, policyErr(err)
 	})
-	Register(r, "policy.save", func(_ context.Context, p policy.Policy) (policy.Policy, error) {
-		pol, err := svc.SavePolicy(p)
+	Register(r, "policy.save", func(_ context.Context, p PolicySaveParams) (policy.Policy, error) {
+		pol, err := svc.SavePolicy(policy.Policy{ID: p.ID, Name: p.Name, Mode: p.Mode})
 		if err == nil {
 			changed()
 		}
 		return pol, policyErr(err)
 	})
+	// policy.delete deletes the policy and its list; a policy in use is refused with BAD_REQUEST
+	// naming the profiles (004 FR-005).
 	Register(r, "policy.delete", func(_ context.Context, p IDParams) (Empty, error) {
 		return Empty{}, policyErr(svc.DeletePolicy(p.ID))
 	})

@@ -218,9 +218,22 @@ main {
 .state-text p {
   margin: 2px 0 0;
   color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.state-sub {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.ks-inline {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
 }
 .state-actions {
   display: flex;
@@ -429,6 +442,11 @@ main {
   height: 0;
   border-top: var(--hair) solid var(--ink);
 }
+.key-total {
+  padding-left: 22px;
+  margin-top: -4px;
+  font-size: 12px;
+}
 .traffic-when {
   font-size: 12px;
   min-height: 1.4em;
@@ -483,33 +501,7 @@ main {
     gap: 4px 16px;
   }
 }
-
-.summary {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  margin: 0 24px 16px;
-  border-top: var(--hair) solid var(--ink);
-  border-bottom: var(--hair) solid var(--ink);
-}
-.summary div {
-  padding: 8px 12px 8px 0;
-  min-width: 0;
-}
-.summary dt {
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.summary dd {
-  margin: 1px 0 0;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 @media (max-width: 720px) {
-  .summary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .brand {
     display: none;
   }
@@ -531,8 +523,8 @@ main {
 
 @media (prefers-reduced-motion: reduce) {
   *,
-  *::before,
-  *::after {
+*::before,
+*::after {
     animation: none !important;
     transition: none !important;
   }
@@ -721,72 +713,220 @@ input.switch:checked::before {
 .screen-title .muted {
   margin-top: 2px;
 }
-.head-field,
-.policy-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.head-field label,
-.policy-line label {
-  color: var(--ink-2);
-}
-.head-field select {
-  max-width: 280px;
-}
-.policy-line {
-  margin-top: 4px;
-}
-.policy-line select {
-  padding: 3px 8px;
-  max-width: 220px;
-}
-.policy-line .muted {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .screen-note {
   margin-top: 0;
   margin-bottom: 0;
   color: var(--ink-2);
   font-size: 13px;
 }
-.screen-foot {
-  margin-top: 4px;
-  margin-bottom: 0;
-  color: var(--ink-2);
-}
-.screen-foot .link {
-  padding: 0 2px;
-}
-.inline-form label {
-  font-weight: 600;
-}
-.inline-form input {
-  flex: 1 1 200px;
-}
-.inline-form {
-  background: var(--sheet);
-  border: 1px solid var(--ink);
-}
 
-/* Rules: the plan of the chosen mode beside its levers */
-.mode-sheet {
+/* Rules: policies on the left, the selected one on the right */
+.rules-cols {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 272px;
-  background: var(--sheet);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
+  grid-template-columns: 260px minmax(0, 1fr);
 }
-.mode-left {
+.pol-side {
+  background: var(--sheet);
+  border-right: 1px solid var(--rule);
+}
+.pol-side-in {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+.pol-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pol-item {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  padding: 12px 8px 12px 16px;
+  gap: 2px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+  cursor: pointer;
+}
+.pol-item:hover:not(:disabled),
+.pol-item[aria-current="true"] {
+  background: var(--ground);
+}
+.pol-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+.pol-item b {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pol-item small {
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.type-badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  border: 1px solid var(--idle);
+  border-radius: 3px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+.pol-new {
+  padding: 12px 16px;
+}
+.pol-new button {
+  width: 100%;
+}
+.pol-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
+  padding: 14px 20px 24px;
+}
+.pol-head,
+.pol-type {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.pol-head h2 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+/* The type switch: the selected part is the set box, ink with yellow text (Set Box Rule). */
+.seg {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--idle);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.seg button {
+  border: 0;
+  border-radius: 0;
+  background: var(--sheet);
+  color: var(--ink);
+  padding: 6px 14px;
+  border-right: 1px solid var(--rule);
+}
+.seg button:last-child {
+  border-right: 0;
+}
+.seg button:hover:not(:disabled) {
+  background: var(--ground);
+}
+.seg button.on,
+.seg button.on:hover:not(:disabled) {
+  background: var(--bar);
+  color: var(--switch);
+}
+.seg button:focus-visible {
+  outline-offset: -4px;
+}
+.say {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.help-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+}
+.pol-used {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+button.link.inline {
+  padding: 0;
+  font-size: inherit;
+  text-underline-offset: 2px;
+}
+.pol-main .plan-note {
+  margin: -4px 0 0;
+}
+.pol-main .row-confirm,
+.pol-main > .banner {
+  margin: 0;
+}
+.pol-main .rule-sheet {
+  border-top: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.r-offer td {
+  background: color-mix(in srgb, var(--switch) 10%, var(--sheet));
+  vertical-align: middle;
+}
+.r-offer .r-kind {
+  color: var(--ink);
+  font-weight: 600;
+}
+.r-offer input {
+  width: 100%;
+  padding: 4px 8px;
+}
+.r-offer button {
+  padding: 4px 12px;
+}
+.r-offer-error {
+  color: var(--warn-text);
+  padding: 8px 16px !important;
+}
+
+/* Help: the small plan of each mode */
+.help-row {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+.help-row:first-child {
+  border-top: 0;
+}
+.help-row b {
+  display: block;
+  font-size: 15px;
+}
+.help-row small {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.help-foot {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.mode-plan .pc text {
+  font-size: 11.5px;
 }
 .mode-plan {
   min-width: 0;
@@ -797,73 +937,6 @@ input.switch:checked::before {
 .mode-plan .tick {
   stroke: var(--ink);
   stroke-width: 2.5;
-}
-.check-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ink);
-  cursor: pointer;
-}
-.levers {
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--rule);
-}
-.lever {
-  display: grid;
-  grid-template-columns: 26px 1fr;
-  gap: 1px 12px;
-  align-items: start;
-  align-content: center; /* label and hint stay together when the lever is taller than its text */
-  text-align: left;
-  font-weight: 400;
-  white-space: normal;
-  color: var(--ink);
-  background: var(--sheet);
-  border: 0;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 12px 16px;
-  flex: 1;
-}
-.lever:last-child {
-  border-bottom: 0;
-}
-.lever:hover:not(:disabled) {
-  background: var(--ground);
-}
-.lever:focus-visible {
-  outline-offset: -3px;
-}
-.lever-n {
-  grid-row: span 2;
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border: 1.5px solid var(--ink-2);
-  border-radius: 3px;
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.lever-label {
-  font-weight: 700;
-  font-size: 15px;
-  line-height: 1.3;
-}
-.lever-hint {
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-.lever.on {
-  background: var(--ground);
-}
-.lever.on .lever-n {
-  background: var(--bar);
-  border-color: var(--ink);
-  color: var(--switch);
 }
 
 .list-tabs {
@@ -892,21 +965,6 @@ input.switch:checked::before {
   color: var(--ink);
   box-shadow: inset 0 -3px 0 var(--switch);
 }
-.in-use {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--go-text);
-}
-.in-use::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--go);
-  margin-right: 5px;
-  vertical-align: 1px;
-}
 
 .rule-sheet {
   background: var(--sheet);
@@ -926,11 +984,11 @@ input.switch:checked::before {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 12px 16px 0;
+  gap: 8px;
+  padding: 12px 16px;
 }
 .rule-search {
-  flex: 1 1 260px;
+  flex: 1 1 240px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -940,34 +998,16 @@ input.switch:checked::before {
   flex: 1;
   min-width: 0;
 }
+.rule-search .count:empty {
+  display: none;
+}
 .rule-search .count {
   color: var(--ink-2);
   font-size: 13px;
   white-space: nowrap;
 }
-.file-tools {
-  display: flex;
-  gap: 6px;
-}
-.file-tools button {
-  padding: 6px 12px;
-}
 .file-banner {
   flex-basis: 100%;
-}
-.add-rule {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 12px 16px;
-}
-.add-rule .grow {
-  flex: 2 1 220px;
-  min-width: 0;
-}
-.add-rule .comment {
-  flex: 1 1 160px;
-  min-width: 0;
 }
 .rule-hint {
   display: none;
@@ -977,16 +1017,8 @@ input.switch:checked::before {
   color: var(--ink-2);
   max-width: 90ch;
 }
-.rule-bar:has(.add-rule:focus-within) .rule-hint {
+.rule-bar:has(.rule-search input:focus) .rule-hint {
   display: block;
-}
-.rule-search .shared {
-  font-size: 13px;
-  color: var(--ink-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 24ch;
 }
 .plan-note {
   margin: 6px 0 0;
@@ -1030,7 +1062,7 @@ input.switch:checked::before {
   width: 30%;
 }
 .rule-table th:nth-child(4) {
-  width: 88px;
+  width: 104px;
 }
 .rule-table th:first-child,
 .rule-table td:first-child {
@@ -1093,7 +1125,7 @@ button.link.quiet:focus-visible {
   stroke-linecap: round;
 }
 
-/* Profiles: one ruled sheet, a row per profile with its lamp in a fixed cell */
+/* Profiles: one ruled sheet grouped by source; a row opens one detail strip */
 .profile-list {
   list-style: none;
   margin: 0;
@@ -1101,25 +1133,37 @@ button.link.quiet:focus-visible {
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-radius: 4px;
-  /* Rows share one set of columns, so the rules and the switches line up down the list. */
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1.3fr) minmax(0, 1fr) auto auto;
-  column-gap: 20px;
 }
-.profile {
-  grid-column: 1 / -1;
+.profile-list > li + li {
+  border-top: 1px solid var(--rule);
+}
+.prow {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
   display: grid;
-  grid-template-columns: subgrid;
+  grid-template-columns: 16px minmax(0, 1fr) 84px 120px 16px;
   align-items: center;
-  row-gap: 4px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--rule);
+  gap: 14px;
+  padding: 10px 16px;
+  cursor: pointer;
 }
-.profile:last-child {
-  border-bottom: 0;
+.prow:hover:not(:disabled) {
+  background: var(--ground);
 }
-.p-id,
-.p-rules {
+.prow:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+.profile.open > .prow,
+.profile.open > .pdetail {
+  background: var(--ground);
+}
+.profile.fresh > .prow {
+  background: color-mix(in srgb, var(--switch) 16%, var(--sheet));
+  transition: background 1.2s var(--ease);
+}
+.p-id {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1130,26 +1174,10 @@ button.link.quiet:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.p-rules > span:first-child {
-  font-weight: 600;
-}
 .head-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-}
-.p-backup {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.p-backup select {
-  min-width: 0;
-  max-width: 100%;
-  font-size: 13px;
 }
 .p-sub {
   font-size: 13px;
@@ -1158,26 +1186,28 @@ button.link.quiet:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.switch-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.p-lat {
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: right;
   white-space: nowrap;
-  cursor: pointer;
-}
-.p-act {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  justify-content: flex-end;
-}
-.p-act > :first-child {
-  margin-right: 6px;
 }
 .p-state {
+  font-size: 13px;
   font-weight: 600;
-  min-width: 92px;
   text-align: right;
+  white-space: nowrap;
+}
+.chev {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  transition: transform 0.2s var(--ease);
+}
+.profile.open .chev {
+  transform: rotate(90deg);
 }
 .lamp-text-go {
   color: var(--go-text);
@@ -1185,8 +1215,51 @@ button.link.quiet:focus-visible {
 .lamp-text-blocked {
   color: var(--stop);
 }
-.profile.editing .p-id {
-  grid-column: 2 / 4;
+.pdetail {
+  padding: 2px 16px 6px 46px;
+  font-size: 13px;
+}
+.pd-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+.pd-line label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.pd-line select {
+  font-size: 13px;
+  padding: 4px 8px;
+  max-width: 260px;
+}
+.pd-line .pd-ks {
+  color: var(--ink);
+}
+.pd-from {
+  color: var(--ink-2);
+}
+.pd-foot .link {
+  padding: 4px 6px;
+}
+.pd-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  margin-top: 2px;
+}
+.pd-note {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.pdetail .row-confirm {
+  margin: 0 0 10px;
 }
 .rename {
   display: flex;
@@ -1197,16 +1270,68 @@ button.link.quiet:focus-visible {
   flex: 1;
   min-width: 0;
 }
+.pdetail .rename {
+  padding: 4px 0 0;
+  max-width: 520px;
+}
+/* A group: where its profiles came from. The heading rule is the heavy hairline in ink. */
+.ghead {
+  padding: 8px 16px 6px;
+}
+.profile-list > li.ghead + li,
+.profile-list > li + li.ghead {
+  border-top: var(--hair) solid var(--ink);
+}
+.profile-list > li.ghead:first-child {
+  border-top: 0;
+}
+.profile-list > li.ghead + li {
+  border-top-color: var(--rule);
+  border-top-width: 1px;
+}
+.ghead-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 28px;
+}
+.ghead-line b {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ghead-line .meta {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ghead-line .link {
+  padding: 2px 6px;
+}
+button.link.more {
+  text-decoration: none;
+  letter-spacing: 1px;
+}
+.ghead .row-confirm {
+  margin: 6px 0 4px;
+}
+.gempty {
+  padding: 8px 16px 10px 46px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
 .row-confirm {
-  grid-column: 2 / -1;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 8px;
   padding: 8px 12px;
   border: 1px solid var(--ink);
   border-radius: 4px;
+  background: var(--sheet);
 }
 .row-confirm span {
   flex: 1 1 260px;
@@ -1221,104 +1346,23 @@ button.link.quiet:focus-visible {
   font-size: 18px;
   margin: 0 0 4px;
 }
-.import-sheet {
-  background: var(--sheet);
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  padding: 14px 16px 16px;
-}
-.import-sheet h2,
 .set-group h2 {
   font-size: 16px;
-  margin: 0 0 10px;
+  margin: 0 0 6px;
 }
-.import-grid {
-  display: grid;
-  grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1.4fr);
-  gap: 16px;
-}
-.import-file {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding-right: 16px;
-  border-right: 1px solid var(--rule);
-}
-.import-file .muted {
-  font-size: 13px;
-}
-.import-paste {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-}
-.import-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* Subscriptions (003 US11): one row per subscription, actions at the right edge */
-.subs {
-  display: grid;
-  gap: 10px;
-}
-.subs h2 {
-  margin-bottom: 0;
-}
-.subs > .muted {
-  margin: 0;
-  font-size: 13px;
-}
-.subs-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 1px solid var(--rule);
-}
-.sub-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: 16px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--rule);
-}
-.sub-row .row-confirm {
-  grid-column: 1 / -1;
-}
-.sub-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.sub-main .muted,
-.sub-main .warn-text,
 .sub-rejected {
   font-size: 13px;
-}
-.sub-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  padding: 0 0 4px;
 }
 .sub-rejected ul {
   margin: 4px 0 0;
   padding-left: 18px;
 }
-.sub-act {
-  display: flex;
-  gap: 12px;
-}
 .sub-with-profiles {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.sub-add input {
-  flex: 1 1 280px;
-  min-width: 0;
 }
 
 /* Settings: groups of rows, the control at the right edge */
@@ -1351,83 +1395,16 @@ button.link.quiet:focus-visible {
 .set-group .screen-note {
   padding: 0 0 12px;
 }
-.set-title {
-  font-weight: 600;
-}
-/* Backup: the fields sit under the row's text; the action button stays at the right edge. */
-.backup-row {
-  align-items: flex-end;
-}
-.backup-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-top: 8px;
-}
-.backup-fields input[type="password"] {
-  flex: 0 1 240px;
-  min-width: 0;
-}
-.backup-file {
-  font-size: 13px;
-  color: var(--ink-2);
-  overflow-wrap: anywhere;
-}
-.backup-mode {
-  display: flex;
-  gap: 14px;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.backup-mode label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
 .field-error {
   color: var(--stop);
+  margin: 0;
 }
-.set-text .row-confirm {
-  margin-top: 10px;
-}
-
 @media (max-width: 760px) {
-  .mode-sheet {
-    grid-template-columns: 1fr;
+  .prow {
+    grid-template-columns: 16px minmax(0, 1fr) auto 16px;
   }
-  .levers {
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-  }
-  .profile-list {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-  }
-  /* Two lines per profile: name and actions, then its rules and the kill switch. */
-  .profile.editing .p-id {
-    grid-column: 2;
-  }
-  .p-act {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .p-rules {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .switch-line {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
-  }
-  .import-grid {
-    grid-template-columns: 1fr;
-  }
-  .import-file {
-    border-right: 0;
-    padding-right: 0;
+  .p-lat {
+    display: none;
   }
 }
 .rule-more {
@@ -1438,7 +1415,8 @@ button.link.quiet:focus-visible {
 }
 
 /* Ready-made lists (US5) */
-.rule-tools > button {
+.rule-tools > button,
+.rule-tools .menu > button {
   padding: 6px 12px;
 }
 .preset-panel {
@@ -1494,4 +1472,171 @@ button.link.quiet:focus-visible {
   color: var(--ink-2);
   border: var(--hair) solid var(--rule);
   padding: 0 4px;
+}
+
+/* The in-app window: a flat sheet over a scrim, no shadow (the one exception to the Flat Sheet Rule). */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20; /* above the sticky rule bar and table header */
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, #000 55%, transparent);
+}
+.win {
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--idle);
+  border-radius: 4px;
+  outline: none;
+}
+.win-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px 8px 20px;
+}
+.win-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+button.link.win-x {
+  text-decoration: none;
+  padding: 4px 8px;
+}
+.list-tabs.win-tabs {
+  margin: 0;
+  padding: 0 12px;
+}
+.win-body {
+  padding: 14px 20px 4px;
+  overflow: auto;
+  min-height: 0;
+}
+.win-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--rule);
+}
+.win-hint {
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.win-form,
+.add-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.win-form .muted {
+  font-size: 13px;
+}
+.win-form > .banner,
+.add-panel > .banner,
+.win-form > .row-confirm {
+  margin: 0;
+}
+.win-body textarea {
+  resize: none;
+}
+.add-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.add-file .muted {
+  font-size: 13px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.field input {
+  font-size: 14px;
+}
+.win-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.win-file span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.choice legend {
+  padding: 0;
+  margin-bottom: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.choice label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+.choice small {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* A short menu under its button (File ▾, ···): a flat sheet with a 1px border, no shadow. */
+.menu {
+  position: relative;
+  display: inline-flex;
+}
+.menu-list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  background: var(--sheet);
+  border: 1px solid var(--idle);
+  border-radius: 4px;
+}
+.menu-list button {
+  background: none;
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  font-weight: 500;
+  padding: 7px 14px;
+}
+.menu-list button:hover:not(:disabled) {
+  background: var(--ground);
+}
+.menu-list button:focus-visible {
+  outline-offset: -3px;
 }

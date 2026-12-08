@@ -1,22 +1,16 @@
-import { useLayoutEffect, useRef, useState } from "react";
 import type { Mode } from "../api";
 import { t } from "../i18n";
 import { clip, NOTE_FONT } from "./TrackPlan";
 
-// The plan of one policy mode: which track carries everything else (heavy, the points set for
-// it) and which carries the listed rules (ticks). The Rules screen's levers redraw it.
-interface Props {
-  mode: Mode;
-  ruleCount: number; // rules in the list the mode uses
-  listName: string;
-  localNetwork: boolean;
-}
-
-const H = 156;
-const MID = 78;
-const VY = 38;
-const DY = 118;
-const SX = 118; // the points
+// The small plan of one mode for the Rules help window: the heavy track carries everything else
+// (the points are set for it); the listed rules ride the other track as ticks. "off" = no policy.
+const W = 504;
+const H = 92;
+const MID = 46;
+const VY = 18;
+const DY = 74;
+const SX = 70; // the points
+const END = 268; // where the tracks end and their labels start
 const GAP_T = 0.22;
 
 type Pt = [number, number];
@@ -24,9 +18,9 @@ const lerp = (a: Pt, b: Pt, t: number): Pt => [a[0] + (b[0] - a[0]) * t, a[1] + 
 const curve = (y: number, t: number) => {
   const p: Pt[] = [
     [SX, MID],
-    [SX + 42, MID],
-    [SX + 46, y],
-    [SX + 88, y],
+    [SX + 36, MID],
+    [SX + 40, y],
+    [SX + 76, y],
   ];
   const [a, b, c] = [lerp(p[0], p[1], t), lerp(p[1], p[2], t), lerp(p[2], p[3], t)];
   const [d, e] = [lerp(a, b, t), lerp(b, c, t)];
@@ -35,74 +29,50 @@ const curve = (y: number, t: number) => {
   return `M${n(f)} C${n(e)} ${n(c)} ${n(p[3])}`;
 };
 
-export function modeNotes(mode: Mode, ruleCount: number, listName: string, localNetwork: boolean) {
-  const rules = `${t("count.rules", { n: ruleCount })} · ${listName}`;
-  const local = localNetwork ? t("plan.plusLocal") : "";
-  if (mode === "whitelist") return { vpn: ruleCount ? rules : t("plan.noRulesVpn"), direct: `${t("plan.everythingElse")}${local}` };
-  if (mode === "off") return { vpn: t("plan.everything"), direct: localNetwork ? t("plan.localOnly") : t("plan.nothing") };
-  return { vpn: t("plan.everythingElse"), direct: `${rules}${local}` };
-}
+const notes = (mode: Mode) =>
+  mode === "whitelist"
+    ? { vpn: t("help.listedOnly"), direct: t("plan.everythingElse") }
+    : mode === "blacklist"
+      ? { vpn: t("plan.everythingElse"), direct: t("help.listedPlusLocal") }
+      : { vpn: t("plan.everything"), direct: t("plan.localOnly") };
 
-export function ModePlan({ mode, ruleCount, listName, localNetwork }: Props) {
-  const box = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(600);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setW(Math.max(420, Math.round(e.contentRect.width))));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const END = w - Math.round(Math.min(250, Math.max(180, w * 0.39)));
-  const notes = modeNotes(mode, ruleCount, listName, localNetwork);
+export function ModePlan({ mode }: { mode: Mode }) {
+  const n = notes(mode);
   const vpnHeavy = mode !== "whitelist";
   const listed = mode === "blacklist" ? "direct" : mode === "whitelist" ? "vpn" : null;
-  const directIdle = mode === "off" && !localNetwork;
-
-  const ticks = (y: number) => {
-    const n = Math.min(ruleCount, 5);
-    if (n === 0) return null;
-    const a = SX + 130;
-    const b = END - 28;
-    return Array.from({ length: n }, (_, i) => {
-      const x = n === 1 ? (a + b) / 2 : a + ((b - a) * i) / (n - 1);
-      return <line key={i} className="tick" x1={x} x2={x} y1={y - 9} y2={y + 9} />;
-    });
-  };
 
   const track = (which: "vpn" | "direct", y: number) => {
     const heavy = which === "vpn" ? vpnHeavy : !vpnHeavy;
-    const look = which === "vpn" ? "go" : directIdle ? "idle" : "ink";
     return (
-      <g className={`track look-${look}${heavy ? " heavy" : ""}`}>
+      <g className={`track look-${which === "vpn" ? "go" : "ink"}${heavy ? " heavy" : ""}`}>
         <path d={`${curve(y, heavy ? 0 : GAP_T)} L${END} ${y}`} />
-        {listed === which && ticks(y)}
-        <circle className="lamp" cx={END + 14} cy={y} r={8} />
-        <text className="t-title" x={END + 30} y={y - 1}>
+        {listed === which && [172, 182, 192, 202, 212].map((x) => <line key={x} className="tick" x1={x} x2={x} y1={y - 8} y2={y + 8} />)}
+        <circle className="lamp" cx={END + 14} cy={y} r={7} />
+        <text className="t-title" x={END + 28} y={y - 1}>
           {which === "vpn" ? t("plan.vpn") : t("plan.direct")}
         </text>
-        <text className="t-note" x={END + 30} y={y + 16}>
-          {clip(notes[which], w - END - 34, NOTE_FONT)}
-          <title>{notes[which]}</title>
+        <text className="t-note" x={END + 28} y={y + 15}>
+          {clip(n[which], W - END - 30, NOTE_FONT)}
+          <title>{n[which]}</title>
         </text>
       </g>
     );
   };
 
   return (
-    <div className="mode-plan" ref={box}>
-      <svg width={w} height={H} viewBox={`0 0 ${w} ${H}`} aria-hidden="true">
+    <div className="mode-plan">
+      <p className="sr-only">{t("plan.sr", { vpn: n.vpn, direct: n.direct, to: vpnHeavy ? t("plan.toVpn") : t("plan.toDirect") })}</p>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
         <g className="pc">
-          <rect x={0} y={MID - 15} width={76} height={30} />
-          <text x={38} y={MID + 4.5}>
+          <rect x={0} y={MID - 14} width={56} height={28} />
+          <text x={28} y={MID + 4.5}>
             {t("plan.thisPC")}
           </text>
-          <line x1={76} y1={MID} x2={SX} y2={MID} />
+          <line x1={56} y1={MID} x2={SX} y2={MID} />
         </g>
         {track("vpn", VY)}
         {track("direct", DY)}
-        <circle className="points" cx={SX} cy={MID} r={6.5} />
+        <circle className="points" cx={SX} cy={MID} r={6} />
       </svg>
     </div>
   );

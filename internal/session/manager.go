@@ -46,12 +46,12 @@ type DataPlane interface {
 type Deps struct {
 	Profiles       func(id string) (profile.Profile, error)
 	Secrets        func(ref string) (map[string]string, error)
-	Policies       func(id string) (policy.Policy, error)
-	Lists          func(id string) (rules.List, error) // the active rule list of a policy
-	Resolver       *policy.Resolver                    // nil: domain rules match by name only
-	LocalDNS       func() []netip.Addr                 // physical network resolvers (FR-014); nil: none
-	RuleDir        string                              // absolute sing-box work dir holding the rule-set files
-	RefreshEvery   time.Duration                       // domain re-resolution check, default 1 min
+	Policies       func(id string) (policy.Policy, bool, error) // policy.Repo.ForProfile
+	Lists          func(id string) (rules.List, error)          // the active rule list of a policy
+	Resolver       *policy.Resolver                             // nil: domain rules match by name only
+	LocalDNS       func() []netip.Addr                          // physical network resolvers (FR-014); nil: none
+	RuleDir        string                                       // absolute sing-box work dir holding the rule-set files
+	RefreshEvery   time.Duration                                // domain re-resolution check, default 1 min
 	Engine         func(p profile.Profile) (Engine, error)
 	DataPlane      DataPlane
 	DataPlaneBin   string       // sing-box.exe, permitted by the kill switch
@@ -146,12 +146,24 @@ type live struct {
 type policyKey struct {
 	policyID   string
 	mode       rules.Mode
-	allowLocal bool
 	killSwitch bool
 }
 
 func keyOf(p profile.Profile, pol policy.Policy) policyKey {
-	return policyKey{p.PolicyID, pol.Mode, pol.AllowLocalNetwork, p.KillSwitch}
+	return policyKey{p.PolicyID, pol.Mode, p.KillSwitch}
+}
+
+// policyOf returns the profile's policy: None without one, and None with a warning for an ID that
+// does not exist (004 spec edge case). A read error stays an error (fail-closed).
+func (m *Manager) policyOf(p profile.Profile, warnMissing bool) (policy.Policy, error) {
+	pol, found, err := m.d.Policies(p.PolicyID)
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	if !found && warnMissing {
+		m.d.Log.Warn("profile points at a missing policy; routing everything through the VPN", "profile", p.ID, "policy", p.PolicyID)
+	}
+	return pol, nil
 }
 
 // NewManager returns an idle manager.
@@ -559,7 +571,7 @@ func (m *Manager) applyEdit(ctx context.Context, lv *live) bool {
 	if err != nil {
 		return false // deleted while connected: keep running until the user disconnects
 	}
-	pol, err := m.d.Policies(p.PolicyID)
+	pol, err := m.policyOf(p, false)
 	if err != nil {
 		m.warn(CodePolicyApplyFailed, "reading the policy failed: "+err.Error())
 		return false
@@ -600,7 +612,7 @@ func (m *Manager) warn(code, msg string) {
 	m.d.Publish("warning", ErrorInfo{Code: code, Message: msg})
 }
 
-// rulesFor loads the rules of pol's active list; none in mode off.
+// rulesFor loads the rules of pol's list; none without a policy.
 func (m *Manager) rulesFor(pol policy.Policy) ([]rules.Rule, error) {
 	id := pol.ActiveListID()
 	if id == "" {
@@ -652,7 +664,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 			return fail(errors.New("cannot read the profile's secrets"), string(engine.EngineStartFailed))
 		}
 	}
-	pol, err := m.d.Policies(p.PolicyID)
+	pol, err := m.policyOf(p, true)
 	if err != nil {
 		return fail(err, CodePolicyApplyFailed)
 	}
@@ -759,8 +771,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 			apps = append(apps, eng.Sidecar)
 		}
 		fs, err := wfp.Plan(wfp.Input{SidecarApps: apps, TunInterface: singbox.TunName,
-			AllowLocalNetwork: pol.AllowLocalNetwork, ExitHasIPv6: x.HasIPv6,
-			ProbeTargets: m.probeTargets(ctx)})
+			ExitHasIPv6: x.HasIPv6, ProbeTargets: m.probeTargets(ctx)})
 		if err == nil {
 			err = m.d.Filters.Apply(fs)
 		}

@@ -27,6 +27,9 @@ type Explanation struct {
 func Explain(p Policy, list []rules.Rule, t rules.Target, res rules.Resolutions) Explanation {
 	t.Domain = strings.ToLower(strings.TrimSuffix(t.Domain, "."))
 	m := rules.Match(list, p.Mode, t, res)
+	if isLocalTarget(t, res) && (p.Mode != rules.Whitelist || m.Rule == nil) {
+		m = rules.Result{Action: rules.Bypass} // 004 FR-006, FR-008: only a whitelist pulls a local address in
+	}
 	e := Explanation{Action: m.Action, MatchedRule: m.Rule}
 	if t.Domain == "" {
 		return e
@@ -49,9 +52,19 @@ func Explain(p Policy, list []rules.Rule, t rules.Target, res rules.Resolutions)
 	return e
 }
 
+// isLocalTarget reports whether every address the target uses is local; an app alone is not.
+func isLocalTarget(t rules.Target, res rules.Resolutions) bool {
+	if t.IP.IsValid() {
+		return IsLocal(t.IP)
+	}
+	as := res[t.Domain]
+	return t.Domain != "" && len(as) > 0 && !slices.ContainsFunc(as, func(a netip.Addr) bool { return !IsLocal(a) })
+}
+
 // Explainer answers rules.explain for a profile.
 type Explainer struct {
-	PolicyOf func(profileID string) (Policy, error)
+	// PolicyOf returns the profile's policy; None for no policy or a missing one (004 FR-012).
+	PolicyOf func(profileID string) (Policy, bool, error)
 	Lists    func(id string) (rules.List, error)
 	Resolver *Resolver // the session's resolver: read through Snapshot and Lookup only
 }
@@ -62,7 +75,7 @@ const explainLookupTimeout = 3 * time.Second
 // Explain resolves what the session's snapshot lacks (the target, listed domains not yet
 // resolved) on a private resolver, so the running session's entries never change.
 func (x *Explainer) Explain(ctx context.Context, profileID string, t rules.Target) (Explanation, error) {
-	pol, err := x.PolicyOf(profileID)
+	pol, _, err := x.PolicyOf(profileID)
 	if err != nil {
 		return Explanation{}, err
 	}

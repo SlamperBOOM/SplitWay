@@ -14,7 +14,7 @@ import (
 var sidecars = []string{`C:\Program Files\Splitway\engines\sing-box.exe`, `C:\Program Files\Splitway\engines\openvpn.exe`}
 
 func input() Input {
-	return Input{SidecarApps: sidecars, TunInterface: "CustomVPN", AllowLocalNetwork: true, ExitHasIPv6: true}
+	return Input{SidecarApps: sidecars, TunInterface: "CustomVPN", ExitHasIPv6: true}
 }
 
 func find(fs []windows.Filter, pred func(windows.Filter) bool) []windows.Filter {
@@ -90,11 +90,9 @@ func TestPlanLocalNetwork(t *testing.T) {
 			t.Errorf("local range %s not permitted", p)
 		}
 	}
-
-	in.AllowLocalNetwork = false
-	fs, _ = Plan(in)
-	if got := find(fs, func(f windows.Filter) bool { return f.Remote.IsValid() }); len(got) != 0 {
-		t.Errorf("local network permitted although disabled: %+v", got)
+	// 004 FR-006: always on, one permit per range, nothing else with a remote address.
+	if got := find(fs, func(f windows.Filter) bool { return f.Remote.IsValid() }); len(got) != 9 {
+		t.Errorf("%d filters with a remote address, want the 9 local ranges: %+v", len(got), got)
 	}
 }
 

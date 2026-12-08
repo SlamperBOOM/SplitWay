@@ -8,7 +8,7 @@
       {
         "type": "udp",
         "tag": "vpn-dns",
-        "server": "1.1.1.1",
+        "server": "10.8.0.1",
         "detour": "vpn"
       },
       {
@@ -22,11 +22,10 @@
         "rule_set": [
           "cvpn-dns"
         ],
-        "server": "local-dns",
-        "strategy": "ipv4_only"
+        "server": "vpn-dns"
       }
     ],
-    "final": "vpn-dns",
+    "final": "local-dns",
     "strategy": "ipv4_only",
     "reverse_mapping": true
   },
@@ -42,7 +41,15 @@
       "auto_route": true,
       "strict_route": true,
       "route_exclude_address": [
-        "198.51.100.77/32"
+        "203.0.113.5/32",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "255.255.255.255/32",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8"
       ]
     }
   ],
@@ -50,7 +57,7 @@
     {
       "type": "direct",
       "tag": "vpn",
-      "bind_interface": "cvpn-awg"
+      "bind_interface": "OpenVPN Data Channel Offload"
     },
     {
       "type": "direct",
@@ -77,22 +84,25 @@
         "action": "sniff"
       },
       {
-        "action": "hijack-dns",
-        "protocol": "dns"
+        "action": "route",
+        "ip_cidr": [
+          "10.8.0.1/32"
+        ],
+        "outbound": "vpn"
       },
       {
-        "action": "reject",
-        "ip_version": 6
+        "action": "hijack-dns",
+        "protocol": "dns"
       },
       {
         "action": "route",
         "rule_set": [
           "cvpn-route"
         ],
-        "outbound": "bypass"
+        "outbound": "vpn"
       }
     ],
-    "final": "vpn",
+    "final": "bypass",
     "auto_detect_interface": true,
     "find_process": true,
     "default_domain_resolver": "vpn-dns"

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "data": [
+    {"id": "banks", "name": "Banks", "mode": "blacklist", "blacklistListId": "b1", "whitelistListId": "w1", "allowLocalNetwork": true},
+    {"id": "work", "name": "Work", "mode": "whitelist", "blacklistListId": "b2", "whitelistListId": "w2", "allowLocalNetwork": false},
+    {"id": "default", "name": "Default", "mode": "off", "blacklistListId": "b3", "whitelistListId": "w3", "allowLocalNetwork": true},
+    {"id": "shared", "name": "Shared", "mode": "blacklist", "blacklistListId": "b1", "whitelistListId": "w4", "allowLocalNetwork": true}
+  ]
+}

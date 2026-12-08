@@ -65,7 +65,7 @@ function WaitSession([string[]]$states, [int]$seconds) {
     return $s
 }
 # Snapshot names what must survive: profiles (name, protocol, server, kill switch, policy name,
-# backup profile name), policies (name, mode, local network) and each list's rules.
+# backup profile name), policies (name, type) and each policy's rules.
 function Snapshot {
     $ps = @((Rpc 'profile.list').result | Where-Object { $_ })
     $pols = @((Rpc 'policy.list').result | Where-Object { $_ })
@@ -74,10 +74,9 @@ function Snapshot {
     $lines = @()
     foreach ($p in $ps) { $lines += "profile $($p.name) [$($p.protocol)] $($p.server) ks=$($p.killSwitch) policy=$($polName[$p.policyId]) backup=$(if ($p.failoverProfileId) { $pName[$p.failoverProfileId] })" }
     foreach ($p in $pols) {
-        $bl = (Rpc 'rules.list.get' @{ id = $p.blacklistListId }).result
-        $wl = (Rpc 'rules.list.get' @{ id = $p.whitelistListId }).result
-        $rules = { param($l) ((@($l.rules | Where-Object { $_ }) | ForEach-Object { "$($_.kind):$($_.value):$($_.source)" }) -join ';') }
-        $lines += "policy $($p.name) mode=$($p.mode) local=$($p.allowLocalNetwork) blacklist[$($bl.name)]=$(& $rules $bl) whitelist[$($wl.name)]=$(& $rules $wl)"
+        $l = (Rpc 'rules.list.get' @{ id = $p.listId }).result
+        $rules = ((@($l.rules | Where-Object { $_ }) | ForEach-Object { "$($_.kind):$($_.value):$($_.source)" }) -join ';')
+        $lines += "policy $($p.name) mode=$($p.mode) list[$($l.name)]=$rules"
     }
     ($lines | Sort-Object) -join "`n"
 }

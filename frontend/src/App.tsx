@@ -22,6 +22,7 @@ export function App() {
   const [startError, setStartError] = useState<string>();
   const [failover, setFailover] = useState<{ from: string; to: string }>();
   const [tab, setTab] = useState<Tab>("status");
+  const [expand, setExpand] = useState<string>(); // a profile Rules asked Profiles to open
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
   const moveTab = (e: KeyboardEvent) => {
@@ -190,25 +191,20 @@ export function App() {
                 onOpenProfiles={() => setTab("profiles")}
               />,
             )}
-            {panel("profiles", <Profiles profiles={profiles} status={status} visible={tab === "profiles"} onChanged={refresh} />)}
+            {panel(
+              "profiles",
+              <Profiles profiles={profiles} status={status} visible={tab === "profiles"} onChanged={refresh} expand={expand} onExpanded={() => setExpand(undefined)} />,
+            )}
             {panel(
               "rules",
-              profiles.length > 0 ? (
-                <Policy profiles={profiles} status={status} onProfilesChanged={refresh} onOpenStatus={() => setTab("status")} />
-              ) : (
-                <div className="screen">
-                  <div className="screen-head">
-                    <div className="screen-title">
-                      <h1>{t("tab.rules")}</h1>
-                    </div>
-                  </div>
-                  <div className="profiles-empty">
-                    <h2>{t("common.noProfiles")}</h2>
-                    <p className="muted">{t("app.rulesNeedProfile")}</p>
-                    <button onClick={() => setTab("profiles")}>{t("app.openProfiles")}</button>
-                  </div>
-                </div>
-              ),
+              <Policy
+                profiles={profiles}
+                status={status}
+                onOpenProfile={(id) => {
+                  setExpand(id);
+                  setTab("profiles");
+                }}
+              />,
             )}
             {panel("settings", <Settings onChanged={() => void refresh()} />)}
           </>

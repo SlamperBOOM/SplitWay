@@ -55,21 +55,14 @@ func (r *Repo) ApplySubscription(subID string, update map[string]Parsed, add []P
 			oldRefs = append(oldRefs, old)
 		}
 	}
-	if len(add) > 0 {
-		policyID, err := r.DefaultPolicy()
-		if err != nil {
+	for _, parsed := range add { // no policy: everything through the VPN (004 FR-004)
+		p := Profile{ID: store.NewID(), Name: uniqueName(ps, parsed.Name), KillSwitch: true,
+			SubscriptionID: subID, CreatedAt: now, UpdatedAt: now}
+		if err := put(&p, parsed); err != nil {
 			undo()
 			return err
 		}
-		for _, parsed := range add {
-			p := Profile{ID: store.NewID(), Name: uniqueName(ps, parsed.Name), PolicyID: policyID, KillSwitch: true,
-				SubscriptionID: subID, CreatedAt: now, UpdatedAt: now}
-			if err := put(&p, parsed); err != nil {
-				undo()
-				return err
-			}
-			ps = append(ps, p)
-		}
+		ps = append(ps, p)
 	}
 	ps = slices.DeleteFunc(ps, func(p Profile) bool {
 		gone := p.SubscriptionID == subID && slices.Contains(remove, p.ID)

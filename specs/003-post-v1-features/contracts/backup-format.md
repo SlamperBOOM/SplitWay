@@ -3,10 +3,15 @@
 One UTF-8 JSON object on one line, made by the service (`backup.export`) and read by it
 (`backup.import`). The GUI only saves and opens it as text.
 
+**Changed by feature 004** (simple policies): format version 2. A policy has one list
+(`{id, name, mode, listId}`, mode `blacklist` or `whitelist`), a profile's `policyId` may be empty,
+and version-1 files are refused with "This backup is from an older version of Splitway and cannot
+be restored." (`BAD_REQUEST`).
+
 ## Envelope
 
 ```json
-{"format":"cvpn-backup","version":1,
+{"format":"cvpn-backup","version":2,
  "kdf":{"name":"argon2id","t":3,"mKiB":65536,"p":4,"salt":"<base64, 16 bytes>"},
  "check":"<base64, 16 bytes>","nonce":"<base64, 12 bytes>","ciphertext":"<base64>",
  "sha256":"<64 hex digits>"}
@@ -15,7 +20,7 @@ One UTF-8 JSON object on one line, made by the service (`backup.export`) and rea
 | Field | Meaning |
 |-------|---------|
 | `format` | always `cvpn-backup` |
-| `version` | `1`. A higher value is a file from a newer client: refused with "made by a newer version" |
+| `version` | `2`. A higher value is a file from a newer client: refused with "made by a newer version"; a lower one is refused as older (004) |
 | `kdf` | Argon2id parameters and the random salt. Accepted ranges on import: `t` 1-10, `mKiB` 8192-1048576, `p` 1-16 |
 | `check` | first 16 bytes of HMAC-SHA-256(key2, `"cvpn-backup check"`); tells a wrong password from a damaged file |
 | `nonce` | random 12-byte AES-GCM nonce |
@@ -30,9 +35,9 @@ key2 (bytes 32-63) for `check`. The password has at least 10 characters (Unicode
 **Additional data**: the envelope serialised with `ciphertext` and `sha256` empty (so `format`,
 `version`, `kdf`, `check` and `nonce` are authenticated).
 
-**Open order**: parse (fail: damaged) → `format` (damaged) → `version` > 1 (newer) or ≠ 1
-(damaged) → `sha256` (damaged) → base64 and KDF ranges (damaged) → derive keys → `check`
-(wrong password) → AES-GCM open (damaged).
+**Open order**: parse (fail: damaged) → `format` and `sha256` (damaged) → `version` > 2 (newer)
+or < 2 (older) → base64 and KDF ranges (damaged) → derive keys → `check` (wrong password) →
+AES-GCM open (damaged).
 
 ## Payload (plaintext JSON)
 
@@ -50,7 +55,7 @@ below the 8 MiB IPC message limit.
 
 Everything is validated before anything changes (FR-020): each profile (protocol known, name
 valid, settings readable for its protocol, a server, the protocol's required secrets) and each
-rule list (`List.Validate`); a policy must name two lists of the backup. Any failure changes
+rule list (`List.Validate`); a policy must name a list of the backup, and a profile with a policy must name a policy of the backup (an empty `policyId` is allowed). Any failure changes
 nothing and gives `PROFILE_INVALID` or `RULE_INVALID` with the item's name, or `BACKUP_DAMAGED` when a
 policy or profile names a list or policy the backup does not hold. A file from a newer format gives
 `BACKUP_NEWER`.

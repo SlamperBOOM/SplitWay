@@ -9,8 +9,7 @@ import (
 )
 
 func TestBuildPlanBlacklist(t *testing.T) {
-	pol := New("p", "n", "bl", "wl")
-	pol.Mode = rules.Blacklist
+	pol := Policy{ID: "p", Name: "n", Mode: rules.Blacklist, ListID: "l"}
 	list := []rules.Rule{
 		{Kind: rules.App, Value: `C:\Games\Game\game.exe`},
 		{Kind: rules.IP, Value: "203.0.113.7"},
@@ -26,7 +25,7 @@ func TestBuildPlanBlacklist(t *testing.T) {
 		"other.example":    {netip.MustParseAddr("192.0.2.1")}, // not a rule: ignored
 	}
 	p := BuildPlan(pol, list, res)
-	if p.Mode != rules.Blacklist || !p.AllowLocalNetwork || p.RuleCount != len(list) {
+	if p.Mode != rules.Blacklist || p.RuleCount != len(list) {
 		t.Fatalf("plan header %+v", p)
 	}
 	wantPrefixes := []string{"10.0.0.0/8", "198.51.100.10/32", "198.51.100.20/32", "203.0.113.7/32", "2001:db8::/32"}
@@ -46,10 +45,8 @@ func TestBuildPlanBlacklist(t *testing.T) {
 }
 
 func TestBuildPlanOffIgnoresList(t *testing.T) {
-	pol := New("p", "n", "bl", "wl")
-	pol.AllowLocalNetwork = false
-	p := BuildPlan(pol, []rules.Rule{{Kind: rules.IP, Value: "203.0.113.7"}}, nil)
-	if p.Mode != rules.Off || p.AllowLocalNetwork || len(p.Prefixes) != 0 || p.RuleCount != 0 {
+	p := BuildPlan(None, []rules.Rule{{Kind: rules.IP, Value: "203.0.113.7"}}, nil)
+	if p.Mode != rules.Off || len(p.Prefixes) != 0 || p.RuleCount != 0 {
 		t.Fatalf("mode off must carry no rules: %+v", p)
 	}
 }

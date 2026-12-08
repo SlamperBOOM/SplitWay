@@ -3,6 +3,7 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -135,11 +136,11 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 		if err := p.Validate(); err != nil {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("policy %q: %v", p.Name, err)}
 		}
-		if !inLists[p.BlacklistListID] || !inLists[p.WhitelistListID] {
+		if !inLists[p.ListID] {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("policy %q names a rule list the backup does not hold", p.Name)}
 		}
 		inPols[p.ID] = true
-		p.ID, p.BlacklistListID, p.WhitelistListID = id(p.ID), id(p.BlacklistListID), id(p.WhitelistListID)
+		p.ID, p.ListID = id(p.ID), id(p.ListID)
 		p.Name = unique(p.Name, func(n string) bool {
 			for _, q := range pols {
 				if strings.EqualFold(q.Name, n) {
@@ -148,6 +149,9 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			}
 			return false
 		})
+		if i := slices.IndexFunc(ls, func(l rules.List) bool { return l.ID == p.ListID }); i >= 0 {
+			ls[i].Name = p.Name // the list's name follows its policy (004)
+		}
 		pols = append(pols, p)
 	}
 	inProfiles := map[string]bool{}
@@ -161,11 +165,14 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 		if err := profile.Validate(p, e.Secrets); err != nil {
 			return Counts{}, err
 		}
-		if !inPols[p.PolicyID] {
+		if p.PolicyID != "" && !inPols[p.PolicyID] {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("profile %q names a policy the backup does not hold", p.Name)}
 		}
 		// Subscriptions are not in a backup: their profiles come back as ordinary ones.
-		p.ID, p.PolicyID, p.SecretRef, p.SubscriptionID = id(p.ID), id(p.PolicyID), "", ""
+		p.ID, p.SecretRef, p.SubscriptionID = id(p.ID), "", ""
+		if p.PolicyID != "" { // empty: no policy (004 FR-003)
+			p.PolicyID = id(p.PolicyID)
+		}
 		if p.FailoverProfileID != "" {
 			if inProfiles[p.FailoverProfileID] {
 				p.FailoverProfileID = id(p.FailoverProfileID)

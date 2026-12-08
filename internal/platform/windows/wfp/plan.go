@@ -11,14 +11,14 @@ import (
 	"strings"
 
 	"splitway/internal/platform/windows"
+	"splitway/internal/policy"
 )
 
 // Input describes the connected state the filters must protect.
 type Input struct {
-	SidecarApps       []string // absolute paths of engine executables allowed to use the physical network
-	TunInterface      string   // data-plane TUN adapter alias; user traffic may leave only through it
-	AllowLocalNetwork bool     // FR-021
-	ExitHasIPv6       bool     // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
+	SidecarApps  []string // absolute paths of engine executables allowed to use the physical network
+	TunInterface string   // data-plane TUN adapter alias; user traffic may leave only through it
+	ExitHasIPv6  bool     // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
 	// ProbeTargets are the profiles' server addresses: ICMP echo requests may go to them for the
 	// latency check (FR-017), and nothing else. Not bound to vpnsvc.exe: echo requests sent with
 	// IcmpSendEcho2 did not match an application condition (003 lab run, T084).
@@ -42,13 +42,8 @@ const (
 	PermitWeight uint8 = 10
 )
 
-var (
-	localV4 = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"}
-	localV6 = []string{"fe80::/10", "fc00::/7", "ff00::/8"}
-)
-
-// Plan returns the filters: permit sidecars, loopback, DHCP, the TUN interface, and (if
-// allowed) the local network; block everything else. Since every user flow enters the TUN,
+// Plan returns the filters: permit sidecars, loopback, DHCP, the TUN interface, and the local
+// network (always, 004 FR-006); block everything else. Since every user flow enters the TUN,
 // this makes a direct leak impossible whichever way the policy routes it (FR-016).
 func Plan(in Input) ([]windows.Filter, error) {
 	if len(in.SidecarApps) == 0 {
@@ -93,13 +88,8 @@ func Plan(in Input) ([]windows.Filter, error) {
 			permit(fmt.Sprintf("permit probe %d", i), true, windows.Filter{Remote: netip.PrefixFrom(a, 128), Protocol: 58, ICMPType: 128})
 		}
 	}
-	if in.AllowLocalNetwork {
-		for _, p := range localV4 {
-			permit("permit local "+p, false, windows.Filter{Remote: netip.MustParsePrefix(p)})
-		}
-		for _, p := range localV6 {
-			permit("permit local "+p, true, windows.Filter{Remote: netip.MustParsePrefix(p)})
-		}
+	for _, p := range policy.LocalRanges {
+		permit("permit local "+p.String(), p.Addr().Is6(), windows.Filter{Remote: p})
 	}
 	fs = append(fs,
 		windows.Filter{Name: "block all v4", Action: windows.Block, Weight: BlockWeight},

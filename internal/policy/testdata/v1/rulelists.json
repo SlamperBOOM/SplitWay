@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "data": [
+    {"id": "b1", "name": "Banks blacklist", "rules": [{"kind": "domain", "value": "bank.example"}, {"kind": "cidr", "value": "203.0.113.0/24", "comment": "bank range"}]},
+    {"id": "w1", "name": "Banks whitelist", "rules": [{"kind": "ip", "value": "198.51.100.1"}]},
+    {"id": "b2", "name": "Work blacklist", "rules": [{"kind": "domain", "value": "news.example"}]},
+    {"id": "w2", "name": "Work whitelist", "rules": [{"kind": "domainWildcard", "value": "*.corp.example"}, {"kind": "cidr", "value": "10.20.0.0/16"}]},
+    {"id": "b3", "name": "Default blacklist", "rules": []},
+    {"id": "w3", "name": "Default whitelist", "rules": []},
+    {"id": "w4", "name": "Shared whitelist", "rules": [{"kind": "ip", "value": "192.0.2.4"}]}
+  ]
+}

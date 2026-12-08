@@ -1,57 +1,93 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { PresetTools, RuleFileTools, presetName } from "./Rules";
 import { ModePlan } from "./ModePlan";
-import { api, message, on, type Applied, type Mode, type Policy as PolicyT, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { Window } from "./Window";
+import { api, message, on, type Applied, type Policy as PolicyT, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
 import { errorText, t, type Key } from "../i18n";
 
 interface Props {
   profiles: Profile[];
   status: Status;
-  onProfilesChanged: () => void;
-  onOpenStatus: () => void;
+  onOpenProfile: (id: string) => void;
 }
 
-const kinds: { kind: RuleKind; placeholder: string }[] = [
-  { kind: "domain", placeholder: "example.com" },
-  { kind: "domainWildcard", placeholder: "*.example.com" },
-  { kind: "ip", placeholder: "203.0.113.7" },
-  { kind: "cidr", placeholder: "203.0.113.0/24" },
-  { kind: "app", placeholder: "C:\\Program Files\\App\\app.exe" },
-];
 const kindLabel = (k: RuleKind) => t(`kind.${k}`);
-
-const modes: { mode: Mode; label: Key; hint: Key }[] = [
-  { mode: "off", label: "lever.off", hint: "lever.offHint" },
-  { mode: "blacklist", label: "mode.blacklist", hint: "lever.blacklistHint" },
-  { mode: "whitelist", label: "mode.whitelist", hint: "lever.whitelistHint" },
-];
-
-type Which = "blacklist" | "whitelist";
 const ruleKey = (r: Rule) => `${r.kind}:${r.value}`;
 const ROW_CAP = 300; // rows rendered before "Show all"
+const typeKeys: PolicyMode[] = ["blacklist", "whitelist"];
 
-export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Props) {
+// What the find-or-add text would add: applications come only from "Application…".
+type Detected = { kind: RuleKind; value: string } | { error: Key };
+const octets = (v: string) => v.split(".").every((o) => Number(o) <= 255);
+function detect(text: string): Detected {
+  let v = text.trim();
+  if (v.includes("://")) {
+    try {
+      v = new URL(v).hostname; // a pasted link adds its host
+    } catch {
+      return { error: "find.invalid" };
+    }
+  }
+  v = v.toLowerCase();
+  if (/[\\/].*\.exe$/i.test(text) && !text.includes("://")) return { error: "find.useApp" };
+  const v4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+  const [addr, bits, extra] = v.split("/");
+  if (extra === undefined && bits !== undefined) {
+    const n = Number(bits);
+    if (/^\d+$/.test(bits) && ((v4.test(addr) && octets(addr) && n <= 32) || (addr.includes(":") && /^[0-9a-f:.]+$/.test(addr) && n <= 128))) return { kind: "cidr", value: v };
+    return { error: "find.invalid" };
+  }
+  if (v4.test(v)) return octets(v) ? { kind: "ip", value: v } : { error: "find.invalid" };
+  if (v.includes(":") && /^[0-9a-f:.]+$/.test(v) && (v.match(/:/g)?.length ?? 0) >= 2) return { kind: "ip", value: v };
+  const host = /^([\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}\p{N}][\p{L}\p{N}-]{0,61}[\p{L}\p{N}]$/u;
+  if (v.startsWith("*.") && host.test(v.slice(2))) return { kind: "domainWildcard", value: v };
+  if (host.test(v)) return { kind: "domain", value: v };
+  return { error: "find.invalid" };
+}
+
+export function Policy({ profiles, status, onOpenProfile }: Props) {
   const [policies, setPolicies] = useState<PolicyT[]>([]);
-  const [profileId, setProfileId] = useState<string>();
-  const [policy, setPolicy] = useState<PolicyT>();
-  const [which, setWhich] = useState<Which>("blacklist");
-  const [list, setList] = useState<RuleList>();
-  const [modeList, setModeList] = useState<RuleList>(); // the list the mode uses, for the plan
+  const [loaded, setLoaded] = useState(false);
+  const [lists, setLists] = useState<Record<string, RuleList>>({});
+  const [selId, setSelId] = useState<string>();
   const [missing, setMissing] = useState<string[]>([]);
-  const [kind, setKind] = useState<RuleKind>("domain");
-  const [value, setValue] = useState("");
-  const [comment, setComment] = useState("");
   const [query, setQuery] = useState("");
-  const [creating, setCreating] = useState<"new" | "copy">();
-  const [newName, setNewName] = useState("");
+  const [comment, setComment] = useState("");
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [warning, setWarning] = useState<string>();
   const [presets, setPresets] = useState<Preset[]>([]);
   const [openPresets, setOpenPresets] = useState<string[]>([]); // preset groups shown expanded
-  const levers = useRef<(HTMLButtonElement | null)[]>([]);
-  // The table header sticks right under the toolbar, whose height changes with banners and hints.
+  const [renaming, setRenaming] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createMode, setCreateMode] = useState<PolicyMode>("blacklist");
+  const [help, setHelp] = useState(false);
+  // The table header sticks right under the bar, whose height changes with banners and hints.
   const barRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async (select?: string) => {
+    try {
+      const ps = await api.listPolicies();
+      const ls = await Promise.all(ps.map((p) => api.getRuleList(p.listId).catch(() => undefined)));
+      setPolicies(ps);
+      setLists(Object.fromEntries(ls.filter((l): l is RuleList => !!l).map((l) => [l.id, l])));
+      if (select) setSelId(select);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  const policy = policies.find((p) => p.id === selId) ?? policies[0];
+  const list = policy && lists[policy.listId];
+  const setList = (l: RuleList) => setLists((m) => ({ ...m, [l.id]: l }));
+  const users = policy ? profiles.filter((p) => p.policyId === policy.id) : [];
+  const connectedUser = status.state === "Connected" && users.some((p) => p.id === status.profileId);
+
   useEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
@@ -60,49 +96,14 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     return () => ro.disconnect();
   }, [!!list]); // the bar mounts with the list
 
-  // Follow the connected profile; otherwise the first one.
-  const selected = profiles.find((p) => p.id === profileId) ?? profiles.find((p) => p.id === status.profileId) ?? profiles[0];
-  const connected = status.state === "Connected" && status.profileId === selected?.id;
-
+  // A new policy starts fresh: no search, no open dialogs from the last one.
   useEffect(() => {
-    void api
-      .listPolicies()
-      .then(setPolicies)
-      .catch((e) => setError(message(e)));
-  }, [policy?.id, policy?.name]);
-
-  useEffect(() => {
-    if (!selected) return;
-    setError(undefined);
-    api
-      .getPolicy(selected.policyId)
-      .then((p) => {
-        setPolicy(p);
-        setWhich(p.mode === "whitelist" ? "whitelist" : "blacklist");
-      })
-      .catch((e) => setError(message(e)));
-  }, [selected?.policyId]);
-
-  const listId = policy && (which === "blacklist" ? policy.blacklistListId : policy.whitelistListId);
-  const loadList = useCallback(() => {
-    if (!listId) return;
-    api
-      .getRuleList(listId)
-      .then(setList)
-      .catch((e) => setError(message(e)));
-  }, [listId]);
-  useEffect(loadList, [loadList]);
-
-  // The plan shows the list the mode uses, which may not be the one being edited.
-  const modeListId = policy && (policy.mode === "whitelist" ? policy.whitelistListId : policy.blacklistListId);
-  useEffect(() => {
-    if (!modeListId) return;
-    if (list?.id === modeListId) setModeList(list);
-    else void api.getRuleList(modeListId).then(setModeList, () => setModeList(undefined));
-  }, [modeListId, list]);
-
-  // Profiles whose policy uses the shown list too: an edit applies to all of them (US4).
-  const sharedWith = policies.filter((p) => p.id !== policy?.id && (p.blacklistListId === listId || p.whitelistListId === listId));
+    setQuery("");
+    setComment("");
+    setRenaming(false);
+    setConfirmDelete(false);
+    setNote(undefined);
+  }, [policy?.id]);
 
   // Flag app rules whose executable is gone (renamed or uninstalled).
   useEffect(() => {
@@ -113,9 +114,6 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
 
   useEffect(() => {
     void api.listPresets().then(setPresets, (e) => setError(message(e)));
-  }, []);
-
-  useEffect(() => {
     const offs = [
       on<Applied>("policy.applied", (a) => setNote(t("policy.applied", { ms: a.durationMs, rules: t("count.rules", { n: a.ruleCount }) }))),
       on<{ code: string; message: string }>("warning", (w) => setWarning(errorText(w.code, w.message))),
@@ -123,13 +121,14 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     return () => offs.forEach((off) => off());
   }, []);
 
+  const q = query.trim();
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const ql = q.toLowerCase();
     const rules = list?.rules ?? [];
-    return q
-      ? rules.filter((r) => r.value.toLowerCase().includes(q) || r.comment?.toLowerCase().includes(q) || kindLabel(r.kind).toLowerCase().includes(q))
+    return ql
+      ? rules.filter((r) => r.value.toLowerCase().includes(ql) || r.comment?.toLowerCase().includes(ql) || kindLabel(r.kind).toLowerCase().includes(ql))
       : rules.filter((r) => !r.source || openPresets.includes(r.source)); // a preset's rules stay folded until asked for
-  }, [list, query, openPresets]);
+  }, [list, q, openPresets]);
   // The presets in the list and how many rules each added, in list order.
   const groups = useMemo(() => {
     const n = new Map<string, number>();
@@ -141,53 +140,28 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
   }, [list, presets]);
   // A list of thousands renders its first rows; the rest on request (search narrows it anyway).
   const [showAll, setShowAll] = useState(false);
-  useEffect(() => setShowAll(false), [list?.id, query]);
+  useEffect(() => setShowAll(false), [list?.id, q]);
   const rows = showAll ? shown : shown.slice(0, ROW_CAP);
+  // With no match the typed text is offered as a new rule.
+  const offer = q && shown.length === 0 ? detect(q) : undefined;
 
-  const assignPolicy = async (id: string) => {
-    if (!selected) return;
+  const savePolicy = async (p: PolicyT) => {
     setError(undefined);
     try {
-      await api.setProfilePolicy(selected.id, id);
-      setNote(connected ? t("policy.reconnectNewPolicy") : undefined);
-      onProfilesChanged();
+      const saved = await api.savePolicy(p);
+      setPolicies((ps) => ps.map((x) => (x.id === saved.id ? saved : x)));
+      setWarning(undefined);
+      return true;
     } catch (e) {
       setError(message(e));
+      return false;
     }
   };
 
-  // The form sits under the policy select that opened it; focus goes back there when it closes.
-  const closeCreate = () => {
-    setCreating(undefined);
-    requestAnimationFrame(() => document.getElementById("policy-select")?.focus());
+  const setType = async (mode: PolicyMode) => {
+    if (!policy || policy.mode === mode) return;
+    if (await savePolicy({ ...policy, mode })) setNote(connectedUser ? t("policy.reconnectApply") : undefined);
   };
-
-  const createPolicy = async () => {
-    if (!selected || !creating || !newName.trim()) return;
-    setError(undefined);
-    try {
-      const p = await api.createPolicy(newName.trim(), creating === "copy" ? selected.policyId : "");
-      closeCreate();
-      setNewName("");
-      await assignPolicy(p.id);
-    } catch (e) {
-      setError(message(e));
-    }
-  };
-
-  const savePolicy = useCallback(
-    async (p: PolicyT) => {
-      setError(undefined);
-      setNote(connected ? t("policy.reconnectApply") : undefined);
-      try {
-        setPolicy(await api.savePolicy(p));
-        setWarning(undefined);
-      } catch (e) {
-        setError(message(e));
-      }
-    },
-    [connected],
-  );
 
   const saveRules = async (rules: Rule[]) => {
     if (!list) return false;
@@ -203,89 +177,72 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
     }
   };
 
-  // Levers are one radio group: arrow keys move and throw, as native radios do.
-  const leverKeys = (e: KeyboardEvent, i: number) => {
-    if (!policy) return;
-    const to = e.key === "ArrowDown" || e.key === "ArrowRight" ? i + 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? i - 1 : -9;
-    if (to === -9) return;
-    e.preventDefault();
-    const next = (to + modes.length) % modes.length;
-    levers.current[next]?.focus();
-    const mode = modes[next].mode;
-    if (mode !== "off") setWhich(mode);
-    void savePolicy({ ...policy, mode });
+  const addRule = async (rule: Rule) => {
+    if (!list) return;
+    if (await saveRules([...list.rules, rule])) {
+      setQuery("");
+      setComment("");
+    }
   };
 
-  if (!selected) return null;
-  const meta = kinds.find((k) => k.kind === kind)!;
-  const usedBy = policy ? profiles.filter((p) => p.policyId === policy.id).map((p) => p.name) : [];
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(undefined);
+    try {
+      const p = await api.createPolicy(newName.trim(), createMode);
+      setCreating(false);
+      setNewName("");
+      await load(p.id);
+    } catch (err) {
+      setError(message(err));
+    }
+  };
 
-  return (
-    <div className="screen rules-screen">
-      <div className="screen-head">
-        <div className="screen-title">
-          <h1>{t("tab.rules")}</h1>
-          {policy && (
-            <div className="policy-line">
-              <label htmlFor="policy-select">{t("policy.policy")}</label>
-              <select
-                id="policy-select"
-                value={policy.id}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "new" || v === "copy") setCreating(v);
-                  else void assignPolicy(v);
-                }}
-              >
-                {policies.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                <option value="new">{t("policy.newEmptyOption")}</option>
-                <option value="copy">{t("policy.newSharedOption")}</option>
-              </select>
-              <span className="muted" title={usedBy.join(", ")}>
-                {t("policy.usedBy", { names: usedBy.join(", ") })}
-              </span>
-            </div>
-          )}
-        </div>
-        {profiles.length > 1 && (
-          <div className="head-field">
-            <label htmlFor="rules-profile">{t("common.profile")}</label>
-            <select id="rules-profile" value={selected.id} onChange={(e) => setProfileId(e.target.value)}>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
+  const remove = async () => {
+    if (!policy) return;
+    setError(undefined);
+    try {
+      await api.deletePolicy(policy.id);
+      setConfirmDelete(false);
+      setSelId(undefined);
+      await load();
+      requestAnimationFrame(() => document.getElementById("new-policy")?.focus());
+    } catch (e) {
+      setError(message(e));
+    }
+  };
 
-      {creating && (
-        <form
-          className="banner inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void createPolicy();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") closeCreate();
-          }}
-        >
-          <label htmlFor="new-policy">{creating === "copy" ? t("policy.newShared") : t("policy.newEmpty")}</label>
-          <input id="new-policy" value={newName} maxLength={64} placeholder={t("policy.name")} onChange={(e) => setNewName(e.target.value)} autoFocus />
-          <button type="submit" disabled={!newName.trim()}>
-            {t("policy.create")}
-          </button>
-          <button type="button" className="link" onClick={closeCreate}>
-            {t("common.cancel")}
-          </button>
-        </form>
-      )}
+  // Up and down move along the policy list, as in a list box.
+  const listKeys = (e: KeyboardEvent, i: number) => {
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: policies.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = policies[(to + policies.length) % policies.length];
+    setSelId(next.id);
+    document.getElementById(`pol-${next.id}`)?.focus();
+  };
+  // The type switch is one radio group: arrow keys move and throw, as native radios do.
+  const typeArrows = (e: KeyboardEvent) => {
+    if (!policy || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const next = policy.mode === "blacklist" ? "whitelist" : "blacklist";
+    document.getElementById(`type-${next}`)?.focus();
+    void setType(next);
+  };
+
+  const usage = (p: PolicyT) => {
+    const us = profiles.filter((x) => x.policyId === p.id);
+    return us.length === 0 ? t("policy.notUsed") : us.length === 1 ? us[0].name : t("policy.usedN", { n: us.length });
+  };
+
+  const newButton = (
+    <button id="new-policy" className="secondary" onClick={() => setCreating(true)}>
+      {t("policy.new")}
+    </button>
+  );
+
+  const banners = (
+    <>
       {warning && (
         <div className="banner warn" role="status">
           <span>{warning}</span>
@@ -302,292 +259,418 @@ export function Policy({ profiles, status, onProfilesChanged, onOpenStatus }: Pr
           </button>
         </div>
       )}
+    </>
+  );
 
-      {policy && (
-        <>
-          <div className="mode-sheet">
-            <div className="mode-left">
-              <ModePlan mode={policy.mode} ruleCount={modeList?.rules.length ?? 0} listName={modeList?.name ?? ""} localNetwork={policy.allowLocalNetwork} />
-              <label className="check-line">
-                <input
-                  type="checkbox"
-                  checked={policy.allowLocalNetwork}
-                  onChange={(e) =>
-                    void savePolicy({
-                      ...policy,
-                      allowLocalNetwork: e.target.checked,
-                    })
-                  }
-                />
-                {t("policy.localNetwork")}
-              </label>
-              {/* One fixed slot for the apply notes, so the plan and levers never move under the cursor. */}
-              <p className={note ? "plan-note now" : "plan-note"} role="status">
-                {note ?? t("policy.planNote")}
-              </p>
-            </div>
-            <div className="levers" role="radiogroup" aria-label={t("policy.mode")}>
-              {modes.map((m, i) => {
-                const on = policy.mode === m.mode;
-                return (
-                  <button
-                    key={m.mode}
-                    ref={(el) => {
-                      levers.current[i] = el;
-                    }}
-                    role="radio"
-                    aria-checked={on}
-                    tabIndex={on ? 0 : -1}
-                    className={on ? "lever on" : "lever"}
-                    onClick={() => {
-                      if (on) return;
-                      // Show the list the new mode uses.
-                      if (m.mode !== "off") setWhich(m.mode);
-                      void savePolicy({ ...policy, mode: m.mode });
-                    }}
-                    onKeyDown={(e) => leverKeys(e, i)}
-                  >
-                    <span className="lever-n" aria-hidden="true">
-                      {i + 1}
-                    </span>
-                    <span className="lever-label">{t(m.label)}</span>
-                    <span className="lever-hint">{t(m.hint)}</span>
-                  </button>
-                );
-              })}
-            </div>
+  const windows = (
+    <>
+      {creating && (
+        <Window
+          title={t("policy.newTitle")}
+          onClose={() => setCreating(false)}
+          width={480}
+          foot={
+            <>
+              <span className="grow" />
+              <button type="button" className="link" onClick={() => setCreating(false)}>
+                {t("common.cancel")}
+              </button>
+              <button type="submit" form="new-policy-form" disabled={!newName.trim()}>
+                {t("policy.create")}
+              </button>
+            </>
+          }
+        >
+          <form id="new-policy-form" className="win-form" onSubmit={(e) => void create(e)}>
+            <label className="field">
+              {t("policy.name")}
+              <input value={newName} maxLength={64} onChange={(e) => setNewName(e.target.value)} />
+            </label>
+            <fieldset className="choice">
+              <legend>{t("policy.type")}</legend>
+              {typeKeys.map((m) => (
+                <label key={m}>
+                  <input type="radio" name="new-policy-mode" checked={createMode === m} onChange={() => setCreateMode(m)} />
+                  <span>
+                    {t(`mode.${m}`)} <small>— {t(`type.${m}`)}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          </form>
+        </Window>
+      )}
+      {help && (
+        <Window title={t("help.title")} onClose={() => setHelp(false)} width={760} foot={<p className="help-foot">{t("help.local")}</p>}>
+          <div className="help-modes">
+            {(["off", "blacklist", "whitelist"] as const).map((m) => (
+              <div className="help-row" key={m}>
+                <div>
+                  <b>{t(`help.${m}`)}</b>
+                  <small>{t(`help.${m}Line`)}</small>
+                </div>
+                <ModePlan mode={m} />
+              </div>
+            ))}
           </div>
+        </Window>
+      )}
+    </>
+  );
 
+  if (!loaded) return null;
+  if (!policy) {
+    return (
+      <div className="screen">
+        <div className="screen-head">
+          <div className="screen-title">
+            <h1>{t("tab.rules")}</h1>
+          </div>
+        </div>
+        {banners}
+        <div className="profiles-empty">
+          <h2>{t("policy.none")}</h2>
+          <p className="muted">{t("policy.noneText")}</p>
+          {newButton}
+        </div>
+        {windows}
+      </div>
+    );
+  }
+
+  const offerRow = offer && (
+    <tr className="r-offer">
+      {"error" in offer ? (
+        <td colSpan={4} className="r-offer-error">
+          {t(offer.error)}
+        </td>
+      ) : (
+        <>
+          <td className="r-kind">+ {kindLabel(offer.kind)}</td>
+          <td className="r-value">
+            {offer.value} <span className="muted">— {t("find.noMatch")}</span>
+          </td>
+          <td className="r-comment">
+            <input
+              aria-label={t("policy.comment")}
+              placeholder={t("policy.commentPlaceholder")}
+              maxLength={200}
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void addRule({ kind: offer.kind, value: offer.value, comment: comment.trim() || undefined });
+              }}
+            />
+          </td>
+          <td className="r-act">
+            <button type="button" onClick={() => void addRule({ kind: offer.kind, value: offer.value, comment: comment.trim() || undefined })}>
+              {t("policy.add")}
+            </button>
+          </td>
+        </>
+      )}
+    </tr>
+  );
+  const domainText = offer && !("error" in offer) ? offer.kind === "domain" || offer.kind === "domainWildcard" : /^[\p{L}\p{N}*][\p{L}\p{N}.-]*$/u.test(q) && !/^[\d.]+$/.test(q);
+
+  return (
+    <div className="rules-cols">
+      <h1 className="sr-only">{t("tab.rules")}</h1>
+      <nav className="pol-side" aria-label={t("policy.list")}>
+        <div className="pol-side-in">
+          <ul className="pol-list">
+            {policies.map((p, i) => (
+              <li key={p.id}>
+                <button
+                  id={`pol-${p.id}`}
+                  type="button"
+                  className="pol-item"
+                  aria-current={p.id === policy.id ? "true" : undefined}
+                  tabIndex={p.id === policy.id ? 0 : -1}
+                  onClick={() => setSelId(p.id)}
+                  onKeyDown={(e) => listKeys(e, i)}
+                >
+                  <b title={p.name}>{p.name}</b>
+                  <small>
+                    <span className="type-badge">{t(`badge.${p.mode}`)}</span>
+                    {lists[p.listId] ? t("count.rules", { n: lists[p.listId].rules.length }) : "…"} · {usage(p)}
+                  </small>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="pol-new">{newButton}</div>
+        </div>
+      </nav>
+
+      <div className="pol-main">
+        <div className="pol-head">
+          {renaming ? (
+            <form
+              className="rename grow"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void savePolicy({ ...policy, name: newName.trim() }).then(async (ok) => {
+                  if (!ok) return;
+                  setRenaming(false);
+                  await load(); // the list is renamed with it
+                  document.getElementById("policy-rename")?.focus();
+                });
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                setRenaming(false);
+                requestAnimationFrame(() => document.getElementById("policy-rename")?.focus());
+              }}
+            >
+              <input aria-label={t("policy.newName", { name: policy.name })} value={newName} maxLength={64} onChange={(e) => setNewName(e.target.value)} autoFocus />
+              <button type="submit" disabled={!newName.trim()}>
+                {t("common.save")}
+              </button>
+              <button type="button" className="link" onClick={() => setRenaming(false)}>
+                {t("common.cancel")}
+              </button>
+            </form>
+          ) : (
+            <h2 className="grow" title={policy.name}>
+              {policy.name}
+            </h2>
+          )}
+          {!renaming && (
+            <>
+              <button
+                id="policy-rename"
+                className="link"
+                onClick={() => {
+                  setNewName(policy.name);
+                  setRenaming(true);
+                  setConfirmDelete(false);
+                }}
+              >
+                {t("profiles.rename")}
+              </button>
+              <button
+                id="policy-delete"
+                className="link"
+                disabled={users.length > 0}
+                title={users.length ? t("policy.deleteUsed", { names: users.map((u) => u.name).join(", ") }) : undefined}
+                onClick={() => setConfirmDelete(true)}
+              >
+                {t("profiles.delete")}
+              </button>
+            </>
+          )}
+        </div>
+        {confirmDelete && (
           <div
-            className="list-tabs"
-            role="tablist"
-            aria-label={t("policy.ruleLists")}
+            className="row-confirm"
+            role="alert"
             onKeyDown={(e) => {
-              // Two tabs: any arrow key moves to the other one (WAI-ARIA tabs, automatic activation).
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-              e.preventDefault();
-              const next: Which = e.key === "Home" ? "blacklist" : e.key === "End" ? "whitelist" : which === "blacklist" ? "whitelist" : "blacklist";
-              setWhich(next);
-              document.getElementById(`list-tab-${next}`)?.focus();
+              if (e.key !== "Escape") return;
+              setConfirmDelete(false);
+              document.getElementById("policy-delete")?.focus();
             }}
           >
-            {(["blacklist", "whitelist"] as Which[]).map((w) => (
+            <span>{list?.rules.length ? t("policy.confirmDelete", { name: policy.name, n: list.rules.length }) : t("policy.confirmDeleteEmpty", { name: policy.name })}</span>
+            <button onClick={() => void remove()}>{t("policy.deletePolicy")}</button>
+            <button
+              className="link"
+              autoFocus
+              onClick={() => {
+                setConfirmDelete(false);
+                document.getElementById("policy-delete")?.focus();
+              }}
+            >
+              {t("common.cancel")}
+            </button>
+          </div>
+        )}
+
+        <div className="pol-type">
+          <div className="seg" role="radiogroup" aria-label={t("policy.type")} onKeyDown={typeArrows}>
+            {typeKeys.map((m) => (
               <button
-                key={w}
-                id={`list-tab-${w}`}
-                role="tab"
-                aria-selected={which === w}
-                aria-controls="rule-panel"
-                tabIndex={which === w ? 0 : -1}
-                className="list-tab"
-                onClick={() => setWhich(w)}
+                key={m}
+                id={`type-${m}`}
+                type="button"
+                role="radio"
+                aria-checked={policy.mode === m}
+                tabIndex={policy.mode === m ? 0 : -1}
+                className={policy.mode === m ? "on" : undefined}
+                onClick={() => void setType(m)}
               >
-                {w === "blacklist" ? t("policy.blacklistRules") : t("policy.whitelistRules")}
-                {policy.mode === w && <span className="in-use">{t("policy.inUse")}</span>}
+                {t(`mode.${m}`)}
               </button>
             ))}
           </div>
-
-          {list && (
-            <div className="rule-sheet" role="tabpanel" id="rule-panel" aria-labelledby={`list-tab-${which}`}>
-              <div className="rule-bar" ref={barRef}>
-                <div className="rule-tools">
-                  <div className="rule-search">
-                    <input
-                      type="search"
-                      aria-label={t("policy.search")}
-                      placeholder={t("policy.searchN", { n: list.rules.length })}
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    <span className="count" aria-live="polite">
-                      {query.trim() ? t("policy.matchCount", { shown: shown.length, total: list.rules.length }) : t("count.rules", { n: list.rules.length })}
-                    </span>
-                    {sharedWith.length > 0 && (
-                      <span className="shared" title={t("policy.sharedTitle", { names: sharedWith.map((p) => `“${p.name}”`).join(", ") })}>
-                        {t("policy.sharedWith", { names: sharedWith.map((p) => `“${p.name}”`).join(", ") })}
-                      </span>
-                    )}
-                  </div>
-                  <RuleFileTools list={list} onImported={loadList} onError={setError} />
-                  <PresetTools list={list} which={which} presets={presets} onApplied={setList} onError={setError} />
-                </div>
-                <form
-                  className="add-rule"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void saveRules([
-                      ...list.rules,
-                      {
-                        kind,
-                        value: value.trim(),
-                        comment: comment.trim() || undefined,
-                      },
-                    ]).then((ok) => {
-                      if (ok) {
-                        setValue("");
-                        setComment("");
-                      }
-                    });
-                  }}
-                >
-                  <select aria-label={t("policy.ruleType")} value={kind} onChange={(e) => setKind(e.target.value as RuleKind)}>
-                    {kinds.map((k) => (
-                      <option key={k.kind} value={k.kind}>
-                        {kindLabel(k.kind)}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    aria-label={t("policy.target")}
-                    aria-describedby={kind === "app" || kind === "domain" || kind === "domainWildcard" ? "kind-hint" : undefined}
-                    className="grow"
-                    placeholder={meta.placeholder}
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                  />
-                  {kind === "app" && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        void api
-                          .pickExecutable()
-                          .then((p) => p && setValue(p))
-                          .catch((e) => setError(message(e)))
-                      }
-                    >
-                      {t("policy.browse")}
-                    </button>
-                  )}
-                  <input
-                    aria-label={t("policy.comment")}
-                    className="comment"
-                    placeholder={t("policy.commentPlaceholder")}
-                    maxLength={200}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                  />
-                  <button type="submit" disabled={!value.trim()}>
-                    {t("policy.add")}
+          <span className="say grow">{t(`type.${policy.mode}`)}</span>
+          <button className="secondary help-btn" aria-label={t("help.title")} title={t("help.title")} onClick={() => setHelp(true)}>
+            ?
+          </button>
+        </div>
+        <p className="pol-used">
+          {users.length === 0 ? (
+            t("policy.unusedText")
+          ) : (
+            <>
+              {t("policy.usedIn")}{" "}
+              {users.map((u, i) => (
+                <span key={u.id}>
+                  {i > 0 && ", "}
+                  <button className="link inline" onClick={() => onOpenProfile(u.id)}>
+                    {u.name}
                   </button>
-                </form>
-                {/* Shown while the add row has focus; the target field reads it as its description. */}
-                {kind === "app" ? (
-                  <p className="rule-hint" id="kind-hint">
-                    {t("policy.appHint")}
-                  </p>
-                ) : kind === "domain" || kind === "domainWildcard" ? (
-                  <p className="rule-hint" id="kind-hint">
-                    {t("policy.domainHint")}
-                  </p>
-                ) : null}
-              </div>
+                </span>
+              ))}
+            </>
+          )}
+        </p>
+        {/* One fixed slot for the apply notes, so the sheet never moves under the cursor. */}
+        <p className={note ? "plan-note now" : "plan-note"} role="status">
+          {note ?? t("policy.typeNote")}
+        </p>
+        {banners}
 
-              {list.rules.length === 0 && which === "whitelist" && policy.mode === "whitelist" ? (
-                <div className="banner warn" role="status">
-                  <span>{t("policy.whitelistEmpty")}</span>
-                </div>
-              ) : list.rules.length === 0 ? (
-                <p className="rule-empty">{t("policy.noRules")}</p>
-              ) : null}
-              {list.rules.length > 0 && groups.length > 0 && !query.trim() && (
-                <ul className="preset-groups">
-                  {groups.map((g) => {
-                    const open = openPresets.includes(g.id);
-                    return (
-                      <li key={g.id}>
-                        <span className="preset-badge">{t("presets.badge")}</span>
-                        <span className="grow">{t("presets.inList", { rules: t("count.rules", { n: g.count }), name: g.name })}</span>
-                        <button className="link" aria-expanded={open} onClick={() => setOpenPresets(open ? openPresets.filter((x) => x !== g.id) : [...openPresets, g.id])}>
-                          {open ? t("presets.hide") : t("presets.show")}
-                        </button>
-                        <button
-                          className="link quiet"
-                          onClick={() =>
-                            void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => ok && setNote(t("presets.removed", { name: g.name })))
-                          }
-                        >
-                          {t("presets.remove")}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {list.rules.length === 0 ? null : shown.length === 0 ? (
-                query.trim() && <p className="rule-empty">{t("policy.noMatch", { q: query.trim() })}</p>
-              ) : (
-                <table className="rule-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t("policy.type")}</th>
-                      <th scope="col">{t("policy.target")}</th>
-                      <th scope="col">{t("policy.comment")}</th>
-                      <th scope="col">
-                        <span className="sr-only">{t("policy.actions")}</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r) => (
-                      <tr key={ruleKey(r)}>
-                        <td className="r-kind">{kindLabel(r.kind)}</td>
-                        <td className="r-value">
-                          {r.value}
-                          {missing.includes(r.value) && (
-                            <span className="r-missing" title={t("policy.missingTitle")}>
-                              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                                <path d="M8 1.5 15 14H1z" />
-                                <path d="M8 6v4M8 11.5v1" />
-                              </svg>
-                              {t("policy.fileNotFound")}
-                            </span>
-                          )}
-                        </td>
-                        <td className="r-comment">
-                          {r.source && <span className="preset-badge">{t("presets.badge")}</span>} {r.comment}
-                        </td>
-                        <td className="r-act">
-                          <button
-                            className="link quiet"
-                            aria-label={t("policy.removeName", { value: r.value })}
-                            onClick={() => void saveRules(list.rules.filter((x) => ruleKey(x) !== ruleKey(r)))}
-                          >
-                            {t("policy.remove")}
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              {rows.length < shown.length && (
-                <p className="rule-more">
-                  {t("policy.showingFirst", { cap: ROW_CAP, n: shown.length })}{" "}
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => {
-                      setShowAll(true);
-                      // The button goes away: hand focus to the first row it revealed.
-                      requestAnimationFrame(() => document.querySelector<HTMLElement>(`.rule-table tbody tr:nth-child(${ROW_CAP + 1}) button`)?.focus());
+        {list && (
+          <div className="rule-sheet">
+            <div className="rule-bar" ref={barRef}>
+              <div className="rule-tools">
+                <div className="rule-search">
+                  <input
+                    type="search"
+                    aria-label={t("find.label")}
+                    aria-describedby={domainText ? "domain-hint" : undefined}
+                    placeholder={t("find.placeholder")}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter adds the offered rule.
+                      if (e.key === "Enter" && offer && !("error" in offer)) void addRule({ kind: offer.kind, value: offer.value, comment: comment.trim() || undefined });
                     }}
-                  >
-                    {t("policy.showAll")}
-                  </button>
+                  />
+                  {/* The list shows the total; the bar counts only while a search narrows it. */}
+                  <span className="count" aria-live="polite">
+                    {q ? t("policy.matchCount", { shown: shown.length, total: list.rules.length }) : ""}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="secondary"
+                  title={t("policy.appHint")}
+                  onClick={() =>
+                    void api
+                      .pickExecutable()
+                      .then((p) => (p ? addRule({ kind: "app", value: p }) : undefined))
+                      .catch((e) => setError(message(e)))
+                  }
+                >
+                  {t("find.app")}
+                </button>
+                <PresetTools list={list} which={policy.mode} presets={presets} onApplied={setList} onError={setError} />
+                <RuleFileTools list={list} onImported={() => void load()} onError={setError} />
+              </div>
+              {/* Shown while the field has focus and holds a domain; the field reads it as its description. */}
+              {domainText && (
+                <p className="rule-hint" id="domain-hint">
+                  {t("policy.domainHint")}
                 </p>
               )}
             </div>
-          )}
-          <p className="screen-foot">
-            {t("policy.checkOnStatus")}{" "}
-            <button className="link" onClick={onOpenStatus}>
-              {t("policy.openStatus")}
-            </button>
-          </p>
-        </>
-      )}
+
+            {list.rules.length === 0 && policy.mode === "whitelist" && (
+              <div className="banner warn" role="status">
+                <span>{t("policy.whitelistEmpty")}</span>
+              </div>
+            )}
+            {list.rules.length === 0 && policy.mode !== "whitelist" && !offer && <p className="rule-empty">{t("policy.noRules")}</p>}
+            {list.rules.length > 0 && groups.length > 0 && !q && (
+              <ul className="preset-groups">
+                {groups.map((g) => {
+                  const open = openPresets.includes(g.id);
+                  return (
+                    <li key={g.id}>
+                      <span className="preset-badge">{t("presets.badge")}</span>
+                      <span className="grow">{t("presets.inList", { rules: t("count.rules", { n: g.count }), name: g.name })}</span>
+                      <button className="link" aria-expanded={open} onClick={() => setOpenPresets(open ? openPresets.filter((x) => x !== g.id) : [...openPresets, g.id])}>
+                        {open ? t("presets.hide") : t("presets.show")}
+                      </button>
+                      <button
+                        className="link quiet"
+                        onClick={() => void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => ok && setNote(t("presets.removed", { name: g.name })))}
+                      >
+                        {t("presets.remove")}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {(rows.length > 0 || offerRow) && (
+              <table className="rule-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t("policy.type")}</th>
+                    <th scope="col">{t("policy.target")}</th>
+                    <th scope="col">{t("policy.comment")}</th>
+                    <th scope="col">
+                      <span className="sr-only">{t("policy.actions")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offerRow}
+                  {rows.map((r) => (
+                    <tr key={ruleKey(r)}>
+                      <td className="r-kind">{kindLabel(r.kind)}</td>
+                      <td className="r-value">
+                        {r.value}
+                        {missing.includes(r.value) && (
+                          <span className="r-missing" title={t("policy.missingTitle")}>
+                            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                              <path d="M8 1.5 15 14H1z" />
+                              <path d="M8 6v4M8 11.5v1" />
+                            </svg>
+                            {t("policy.fileNotFound")}
+                          </span>
+                        )}
+                      </td>
+                      <td className="r-comment">
+                        {r.source && <span className="preset-badge">{t("presets.badge")}</span>} {r.comment}
+                      </td>
+                      <td className="r-act">
+                        <button
+                          className="link quiet"
+                          aria-label={t("policy.removeName", { value: r.value })}
+                          onClick={() => void saveRules(list.rules.filter((x) => ruleKey(x) !== ruleKey(r)))}
+                        >
+                          {t("policy.remove")}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {rows.length < shown.length && (
+              <p className="rule-more">
+                {t("policy.showingFirst", { cap: ROW_CAP, n: shown.length })}{" "}
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setShowAll(true);
+                    // The button goes away: hand focus to the first row it revealed.
+                    requestAnimationFrame(() => document.querySelector<HTMLElement>(`.rule-table tbody tr:nth-child(${ROW_CAP + 1}) button`)?.focus());
+                  }}
+                >
+                  {t("policy.showAll")}
+                </button>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      {windows}
     </div>
   );
 }

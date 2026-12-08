@@ -34,7 +34,7 @@ func newRepos(t *testing.T) Repos {
 	pol := &policy.Repo{Store: st}
 	sec := &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}
 	return Repos{
-		Profiles: &profile.Repo{Store: st, Secrets: sec, DefaultPolicy: pol.EnsureDefault},
+		Profiles: &profile.Repo{Store: st, Secrets: sec},
 		Policies: pol,
 		Secrets:  sec,
 		Settings: &store.SettingsRepo{Store: st},
@@ -59,16 +59,17 @@ func sampleProfile(t *testing.T, r Repos, file, name string) profile.Profile {
 }
 
 // source builds the state that gets backed up: Home (AmneziaWG, policy Office with one
-// blacklist rule) and Work (OpenVPN, Default policy, Home as its backup).
+// blacklist rule) and Work (OpenVPN, no policy, Home as its backup).
 func source(t *testing.T) (Repos, Payload) {
 	t.Helper()
 	r := newRepos(t)
 	home := sampleProfile(t, r, "awg31-amnezia.conf", "Home.conf")
 	work := sampleProfile(t, r, "ovpn-cert.ovpn", "Work.ovpn")
-	bl, _ := r.Policies.SaveList(rules.List{Name: "Office blacklist", Rules: []rules.Rule{{Kind: rules.Domain, Value: "bank.example"}}})
-	wl, _ := r.Policies.SaveList(rules.List{Name: "Office whitelist", Rules: []rules.Rule{}})
-	office, err := r.Policies.SavePolicy(policy.Policy{Name: "Office", Mode: rules.Blacklist, BlacklistListID: bl.ID, WhitelistListID: wl.ID})
+	office, err := r.Policies.SavePolicy(policy.Policy{Name: "Office", Mode: rules.Blacklist})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Policies.SaveList(rules.List{ID: office.ListID, Rules: []rules.Rule{{Kind: rules.Domain, Value: "bank.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Profiles.Update(home.ID, profile.Update{PolicyID: &office.ID}); err != nil {
@@ -108,7 +109,7 @@ func secretFiles(t *testing.T, r Repos) int {
 
 func TestCollect(t *testing.T) {
 	src, p := source(t)
-	if len(p.Profiles) != 2 || len(p.Policies) != 2 || len(p.Lists) != 4 || p.ClientVersion != "0.3.0-test" || p.CreatedAt.IsZero() {
+	if len(p.Profiles) != 2 || len(p.Policies) != 1 || len(p.Lists) != 1 || p.ClientVersion != "0.3.0-test" || p.CreatedAt.IsZero() {
 		t.Fatalf("payload %d profiles, %d policies, %d lists, %q", len(p.Profiles), len(p.Policies), len(p.Lists), p.ClientVersion)
 	}
 	home := byName(t, src, "Home")
@@ -133,7 +134,7 @@ func TestRestoreMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (Counts{Profiles: 2, Policies: 2, Lists: 4}) {
+	if got != (Counts{Profiles: 2, Policies: 1, Lists: 1}) {
 		t.Fatalf("counts %+v", got)
 	}
 	ps, _ := dst.Profiles.List()
@@ -148,11 +149,14 @@ func TestRestoreMerge(t *testing.T) {
 	if work.FailoverProfileID != home2.ID {
 		t.Errorf("backup link %q, want the restored Home %q", work.FailoverProfileID, home2.ID)
 	}
+	if work.PolicyID != "" {
+		t.Errorf("Work got policy %q, want none", work.PolicyID)
+	}
 	office, err := dst.Policies.Get(home2.PolicyID)
 	if err != nil || office.Name != "Office" || office.Mode != rules.Blacklist {
 		t.Fatalf("Home's policy %+v %v", office, err)
 	}
-	bl, err := dst.Policies.GetList(office.BlacklistListID)
+	bl, err := dst.Policies.GetList(office.ListID)
 	if err != nil || len(bl.Rules) != 1 || bl.Rules[0].Value != "bank.example" {
 		t.Fatalf("Office blacklist %+v %v", bl, err)
 	}
@@ -162,7 +166,7 @@ func TestRestoreMerge(t *testing.T) {
 		names = append(names, x.Name)
 	}
 	slices.Sort(names)
-	if strings.Join(names, ",") != "Default,Default (2),Office" {
+	if strings.Join(names, ",") != "Office" {
 		t.Errorf("policies %v", names)
 	}
 	sec, err := dst.Secrets.Get(home2.SecretRef)
@@ -184,7 +188,7 @@ func TestRestoreReplace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (Counts{Profiles: 2, Policies: 2, Lists: 4}) {
+	if got != (Counts{Profiles: 2, Policies: 1, Lists: 1}) {
 		t.Fatalf("counts %+v", got)
 	}
 	ps, _ := dst.Profiles.List()
@@ -223,7 +227,7 @@ func TestRestoreInvalidChangesNothing(t *testing.T) {
 	badList := clone()
 	badList.Lists[0].Rules = append(badList.Lists[0].Rules, rules.Rule{Kind: rules.CIDR, Value: "not a cidr"})
 	danglingPolicy := clone()
-	danglingPolicy.Policies[0].BlacklistListID = "missing"
+	danglingPolicy.Policies[0].ListID = "missing"
 
 	for name, c := range map[string]struct {
 		p    Payload

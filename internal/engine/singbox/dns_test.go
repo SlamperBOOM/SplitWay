@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"splitway/internal/policy"
 	"splitway/internal/rules"
 )
 
@@ -66,7 +65,7 @@ func TestDNSSplitBlacklist(t *testing.T) {
 }
 
 func TestDNSRuleSetHasNamesOnly(t *testing.T) {
-	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
+	files, err := RuleSetFiles(corpusPlan(rules.Blacklist))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +101,7 @@ func TestDNSWithoutLocalResolver(t *testing.T) {
 }
 
 func TestDNSModeOffUnchanged(t *testing.T) {
-	v := compileDNSView(t, Input{Exit: awgExit, Plan: policy.Plan{AllowLocalNetwork: true}, LocalDNS: lanDNS})
+	v := compileDNSView(t, Input{Exit: awgExit, LocalDNS: lanDNS})
 	if len(v.DNS.Servers) != 1 || len(v.DNS.Rules) != 0 || v.DNS.ReverseMapping {
 		t.Errorf("mode off must keep the single VPN resolver: %+v", v.DNS)
 	}

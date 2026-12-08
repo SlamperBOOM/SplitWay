@@ -29,8 +29,7 @@ func TestExplain(t *testing.T) {
 		"shop.example": addrs("198.51.100.20"),
 		"solo.example": addrs("192.0.2.50"),
 	}
-	bl := New("p", "P", "b", "w")
-	bl.Mode = rules.Blacklist
+	bl := Policy{ID: "p", Name: "P", Mode: rules.Blacklist, ListID: "l"}
 	wl := bl
 	wl.Mode = rules.Whitelist
 
@@ -51,7 +50,7 @@ func TestExplain(t *testing.T) {
 		{"unresolved domain", wl, rules.Target{Domain: "unknown.example"}, rules.Bypass, "", 0, ""},
 		{"ip in CIDR", wl, rules.Target{IP: netip.MustParseAddr("198.51.100.9")}, rules.Tunnel, "198.51.100.0/24", 0, ""},
 		{"app subfolder helper", bl, rules.Target{App: `C:\Games\Game\bin\helper.exe`}, rules.Bypass, `C:\Games\Game\game.exe`, 0, ""},
-		{"mode off tunnels everything", New("p", "P", "b", "w"), rules.Target{Domain: "bank.example"}, rules.Tunnel, "", 1, ""},
+		{"no policy tunnels everything", None, rules.Target{Domain: "bank.example"}, rules.Tunnel, "", 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := Explain(tc.pol, list, tc.target, res)
@@ -77,10 +76,9 @@ func TestExplainerLooksUpMissing(t *testing.T) {
 		"news.example": addrs("203.0.113.7"),
 	}
 	shared := &Resolver{Lookup: func(_ context.Context, h string) ([]netip.Addr, error) { return lookups[h], nil }}
-	pol := New("p", "P", "b", "w")
-	pol.Mode = rules.Whitelist
+	pol := Policy{ID: "p", Name: "P", Mode: rules.Whitelist, ListID: "w"}
 	x := &Explainer{
-		PolicyOf: func(string) (Policy, error) { return pol, nil },
+		PolicyOf: func(string) (Policy, bool, error) { return pol, true, nil },
 		Lists: func(string) (rules.List, error) {
 			return rules.List{ID: "w", Rules: []rules.Rule{{Kind: rules.Domain, Value: "bank.example"}}}, nil
 		},
@@ -95,5 +93,50 @@ func TestExplainerLooksUpMissing(t *testing.T) {
 	}
 	if len(shared.Snapshot()) != 0 {
 		t.Fatal("explain changed the session's resolver entries")
+	}
+}
+
+// FR-012 and 004 US2: local addresses go directly under any policy, except what a whitelist names.
+func TestExplainLocalNetwork(t *testing.T) {
+	lan := netip.MustParseAddr("192.168.1.10")
+	res := rules.Resolutions{"nas.lan": addrs("192.168.1.20"), "mixed.example": addrs("192.168.1.30", "203.0.113.9")}
+	wl := Policy{ID: "w", Name: "W", Mode: rules.Whitelist, ListID: "l"}
+	bl := Policy{ID: "b", Name: "B", Mode: rules.Blacklist, ListID: "l"}
+	named := []rules.Rule{{Kind: rules.CIDR, Value: "192.168.1.0/24"}}
+	for _, tc := range []struct {
+		name   string
+		pol    Policy
+		list   []rules.Rule
+		target rules.Target
+		action rules.Action
+		rule   bool
+	}{
+		{"no policy, public address", None, nil, rules.Target{IP: netip.MustParseAddr("203.0.113.5")}, rules.Tunnel, false},
+		{"no policy, LAN address", None, nil, rules.Target{IP: lan}, rules.Bypass, false},
+		{"no policy, LAN name", None, nil, rules.Target{Domain: "nas.lan"}, rules.Bypass, false},
+		{"no policy, name with a public address too", None, nil, rules.Target{Domain: "mixed.example"}, rules.Tunnel, false},
+		{"blacklist, LAN address", bl, nil, rules.Target{IP: lan}, rules.Bypass, false},
+		{"whitelist without the range, LAN address", wl, nil, rules.Target{IP: lan}, rules.Bypass, false},
+		{"whitelist naming the range", wl, named, rules.Target{IP: lan}, rules.Tunnel, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := Explain(tc.pol, tc.list, tc.target, res)
+			if e.Action != tc.action || (e.MatchedRule != nil) != tc.rule {
+				t.Fatalf("got %s rule %v", e.Action, e.MatchedRule)
+			}
+		})
+	}
+}
+
+// A profile without a policy, or on a policy that no longer exists, is explained as "no policy".
+func TestExplainerNoPolicy(t *testing.T) {
+	x := &Explainer{
+		PolicyOf: func(string) (Policy, bool, error) { return None, false, nil },
+		Lists:    func(string) (rules.List, error) { t.Fatal("no list to read"); return rules.List{}, nil },
+		Resolver: &Resolver{},
+	}
+	e, err := x.Explain(context.Background(), "profile", rules.Target{IP: netip.MustParseAddr("192.168.1.10")})
+	if err != nil || e.Action != rules.Bypass {
+		t.Fatalf("got %+v, %v", e, err)
 	}
 }

@@ -55,14 +55,34 @@ func TestOpenDamaged(t *testing.T) {
 	}
 }
 
-func TestOpenNewerVersion(t *testing.T) {
+// withVersion re-seals the envelope of file with another format version and a matching digest.
+func withVersion(t *testing.T, file []byte, v int) []byte {
+	t.Helper()
+	var e envelope
+	if err := json.Unmarshal(file, &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Version = v
+	e.SHA256 = e.digest()
+	out, _ := json.Marshal(e)
+	return out
+}
+
+func TestOpenOtherVersions(t *testing.T) {
 	file, _ := Seal([]byte("{}"), pw)
-	var env map[string]any
-	_ = json.Unmarshal(file, &env)
-	env["version"] = 2
-	newer, _ := json.Marshal(env)
-	if _, err := Open(newer, pw); !errors.Is(err, ErrNewer) {
-		t.Fatalf("err %v, want ErrNewer", err)
+	if _, err := Open(withVersion(t, file, version+1), pw); !errors.Is(err, ErrNewer) {
+		t.Fatalf("newer: err %v, want ErrNewer", err)
+	}
+	if _, err := Open(withVersion(t, file, 1), pw); !errors.Is(err, ErrOlder) {
+		t.Fatalf("older: err %v, want ErrOlder", err)
+	}
+	// A real file of format 1 (feature 003) is refused as older (004 FR-011).
+	old, err := os.ReadFile(filepath.Join("testdata", "golden-v1.cvpnbackup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(old, pw); !errors.Is(err, ErrOlder) || err.Error() != "This backup is from an older version of Splitway and cannot be restored." {
+		t.Fatalf("format 1 file: %v", err)
 	}
 }
 
@@ -85,7 +105,7 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden := filepath.Join("testdata", "golden.cvpnbackup")
+	golden := filepath.Join("testdata", "golden.splitway-backup")
 	if *update {
 		_ = os.MkdirAll("testdata", 0o755)
 		if err := os.WriteFile(golden, file, 0o600); err != nil {

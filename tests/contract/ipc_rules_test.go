@@ -15,16 +15,16 @@ import (
 )
 
 func TestIPCRulesImportExport(t *testing.T) {
-	c, id, changes := policyClient(t, false)
+	c, def, changes := policyClient(t)
 	var pol policy.Policy
-	if err := call(t, c, "policy.get", ipc.IDParams{ID: id}, &pol); err != nil {
+	if err := call(t, c, "policy.get", ipc.IDParams{ID: def.ID}, &pol); err != nil {
 		t.Fatal(err)
 	}
 	before := changes.Load()
 
 	text := "# banking\nmybank.example\n*.mybank.example   # api too\n10.20.0.0/33\napp:Games\\game.exe\n203.0.113.7\nMyBank.Example\n"
 	var res rules.ImportResult
-	if err := call(t, c, "rules.import", map[string]any{"listId": pol.BlacklistListID, "content": text, "mode": "append"}, &res); err != nil {
+	if err := call(t, c, "rules.import", map[string]any{"listId": pol.ListID, "content": text, "mode": "append"}, &res); err != nil {
 		t.Fatal(err)
 	}
 	if res.Added != 3 || res.Skipped != 1 || len(res.Errors) != 2 || res.Errors[0].Line != 4 || res.Errors[1].Line != 5 {
@@ -37,7 +37,7 @@ func TestIPCRulesImportExport(t *testing.T) {
 	var out struct {
 		Content string `json:"content"`
 	}
-	if err := call(t, c, "rules.export", map[string]any{"listId": pol.BlacklistListID}, &out); err != nil {
+	if err := call(t, c, "rules.export", map[string]any{"listId": pol.ListID}, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.Content, "*.mybank.example # api too") || !strings.Contains(out.Content, "203.0.113.7") {
@@ -45,18 +45,18 @@ func TestIPCRulesImportExport(t *testing.T) {
 	}
 
 	// Replace with the export of the whitelist (empty): the blacklist becomes empty.
-	if err := call(t, c, "rules.import", map[string]any{"listId": pol.BlacklistListID, "content": "", "mode": "replace"}, &res); err != nil {
+	if err := call(t, c, "rules.import", map[string]any{"listId": pol.ListID, "content": "", "mode": "replace"}, &res); err != nil {
 		t.Fatal(err)
 	}
 	var l rules.List
-	if err := call(t, c, "rules.list.get", ipc.IDParams{ID: pol.BlacklistListID}, &l); err != nil || len(l.Rules) != 0 {
+	if err := call(t, c, "rules.list.get", ipc.IDParams{ID: pol.ListID}, &l); err != nil || len(l.Rules) != 0 {
 		t.Fatalf("after replace %+v %v", l, err)
 	}
 	if res.Errors == nil {
 		t.Error("errors must be [] not null")
 	}
 
-	wantCode(t, call(t, c, "rules.import", map[string]any{"listId": pol.BlacklistListID, "content": "a.example", "mode": "merge"}, nil), ipc.CodeBadRequest)
+	wantCode(t, call(t, c, "rules.import", map[string]any{"listId": pol.ListID, "content": "a.example", "mode": "merge"}, nil), ipc.CodeBadRequest)
 	wantCode(t, call(t, c, "rules.import", map[string]any{"content": "a.example", "mode": "append"}, nil), ipc.CodeBadRequest)
 	wantCode(t, call(t, c, "rules.import", map[string]any{"listId": "nope", "content": "a.example", "mode": "append"}, nil), ipc.CodeNotFound)
 	wantCode(t, call(t, c, "rules.export", map[string]any{"listId": "nope"}, nil), ipc.CodeNotFound)

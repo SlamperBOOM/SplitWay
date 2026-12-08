@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"splitway/internal/ipc"
-	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/store"
 	"splitway/internal/subscription"
@@ -42,9 +41,8 @@ func TestIPCSubscription(t *testing.T) {
 
 	dir := t.TempDir()
 	st := store.New(dir)
-	pol := &policy.Repo{Store: st}
 	sec := &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}
-	profiles := &profile.Repo{Store: st, Secrets: sec, DefaultPolicy: pol.EnsureDefault}
+	profiles := &profile.Repo{Store: st, Secrets: sec}
 	svc := &subscription.Service{Store: st, Secrets: sec, Profiles: profiles, Connected: func() string { return "" },
 		Fetch: func(ctx context.Context, u string) ([]byte, http.Header, error) {
 			return subscription.Fetch(ctx, srv.Client(), u, "test")

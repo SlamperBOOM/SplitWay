@@ -80,21 +80,12 @@ func DefaultDNS(exclude ...string) []netip.Addr {
 	if err := win.GetBestInterfaceEx(&win.SockaddrInet4{Addr: [4]byte{1, 1, 1, 1}}, &idx); err != nil {
 		return nil
 	}
-	size := uint32(16 << 10)
-	var buf []byte
-	for range 3 {
-		buf = make([]byte, size)
-		err := win.GetAdaptersAddresses(win.AF_UNSPEC, win.GAA_FLAG_SKIP_ANYCAST|win.GAA_FLAG_SKIP_MULTICAST,
-			0, (*win.IpAdapterAddresses)(unsafe.Pointer(&buf[0])), &size) //nolint:gosec // buffer owned by Go, sized by the call
-		if err == nil {
-			break
-		}
-		if err != win.ERROR_BUFFER_OVERFLOW {
-			return nil
-		}
+	first, err := adapterAddresses()
+	if err != nil {
+		return nil
 	}
 	var best *win.IpAdapterAddresses
-	for a := (*win.IpAdapterAddresses)(unsafe.Pointer(&buf[0])); a != nil; a = a.Next { //nolint:gosec // see above
+	for a := first; a != nil; a = a.Next {
 		if a.IfIndex == idx && !slices.Contains(exclude, win.UTF16PtrToString(a.FriendlyName)) {
 			best = a
 		}
@@ -114,6 +105,49 @@ func DefaultDNS(exclude ...string) []netip.Addr {
 		}
 	}
 	return append(v4, v6...)
+}
+
+// adapterAddresses returns the first entry of the GetAdaptersAddresses list; the entries live in
+// a Go buffer that the returned pointer keeps alive.
+func adapterAddresses() (*win.IpAdapterAddresses, error) {
+	size := uint32(16 << 10)
+	for range 3 {
+		buf := make([]byte, size)
+		first := (*win.IpAdapterAddresses)(unsafe.Pointer(&buf[0])) //nolint:gosec // buffer owned by Go, sized by the call
+		err := win.GetAdaptersAddresses(win.AF_UNSPEC, win.GAA_FLAG_SKIP_ANYCAST|win.GAA_FLAG_SKIP_MULTICAST, 0, first, &size)
+		if err == nil {
+			return first, nil
+		}
+		if err != win.ERROR_BUFFER_OVERFLOW {
+			return nil, err
+		}
+	}
+	return nil, win.ERROR_BUFFER_OVERFLOW
+}
+
+// AdapterPrefixes returns the masked on-link prefixes of the adapter's unicast addresses: the
+// tunnel's own subnets, which stay in the tunnel (004 FR-007). Link-local addresses are left out.
+func AdapterPrefixes(alias string) ([]netip.Prefix, error) {
+	first, err := adapterAddresses()
+	if err != nil {
+		return nil, err
+	}
+	for a := first; a != nil; a = a.Next {
+		if win.UTF16PtrToString(a.FriendlyName) != alias {
+			continue
+		}
+		var out []netip.Prefix
+		for u := a.FirstUnicastAddress; u != nil; u = u.Next {
+			// Link-local (fe80::/64) is the same on every adapter: it is not the tunnel's own.
+			if ip, ok := sockaddrIP(u.Address); ok && !ip.IsLinkLocalUnicast() {
+				if p, err := ip.Prefix(int(u.OnLinkPrefixLength)); err == nil {
+					out = append(out, p)
+				}
+			}
+		}
+		return out, nil
+	}
+	return nil, fmt.Errorf("interface %q not found", alias)
 }
 
 func sockaddrIP(s win.SocketAddress) (netip.Addr, bool) {

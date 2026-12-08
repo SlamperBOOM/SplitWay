@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"time"
 
 	"splitway/internal/backup"
@@ -142,14 +141,35 @@ func run(ctx context.Context) error {
 	ipc.Register(router, "hello", func(context.Context, ipc.HelloParams) (ipc.HelloResult, error) {
 		return ipc.HelloResult{ServiceVersion: version, Protocol: ipc.ProtocolVersion}, nil
 	})
-	policies := &policy.Repo{Store: st}
+	policies := &policy.Repo{Store: st, Log: log}
 	secrets := &store.Secrets{Dir: filepath.Join(dataDir, "secrets"), P: windows.DPAPI{}, Secure: windows.SecureDir}
-	profiles := &profile.Repo{Store: st, Secrets: secrets, DefaultPolicy: policies.EnsureDefault}
-	policies.InUse = func(id string) (bool, error) {
+	profiles := &profile.Repo{Store: st, Secrets: secrets}
+	policies.InUse = func(id string) ([]string, error) {
 		ps, err := profiles.List()
-		return slices.ContainsFunc(ps, func(p profile.Profile) bool { return p.PolicyID == id }), err
+		var names []string
+		for _, p := range ps {
+			if p.PolicyID == id {
+				names = append(names, p.Name)
+			}
+		}
+		return names, err
 	}
 	profiles.PolicyExists = func(id string) bool { _, err := policies.Get(id); return err == nil }
+	// The first load converts version-1 policies (004 plan D6); profiles on a dropped policy
+	// then get none. A read error keeps the profiles as they are: connect fails closed on it.
+	if ids, err := policies.ListPolicies(); err != nil {
+		log.Error("policies unreadable", "err", err)
+	} else {
+		known := map[string]bool{}
+		for _, p := range ids {
+			known[p.ID] = true
+		}
+		if n, err := profiles.ClearUnknownPolicies(func(id string) bool { return known[id] }); err != nil {
+			log.Error("clearing missing policies from profiles failed", "err", err)
+		} else if n > 0 {
+			log.Info("profiles on a missing policy now have none", "count", n)
+		}
+	}
 
 	eng := findEngines()
 	if eng.lockErr != nil {
@@ -171,7 +191,7 @@ func run(ctx context.Context) error {
 	mgr := session.NewManager(session.Deps{
 		Profiles:     profiles.Get,
 		Secrets:      secrets.Get,
-		Policies:     policies.Get,
+		Policies:     policies.ForProfile,
 		Lists:        policies.GetList,
 		Resolver:     resolver,
 		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
@@ -234,12 +254,12 @@ func run(ctx context.Context) error {
 	go refreshSubscriptions(ctx, subs, server.Publish, log)
 	ipc.RegisterBackup(router, backup.Repos{Profiles: profiles, Policies: policies, Secrets: secrets, Settings: settings}, version, mgr.Disconnect)
 	explainer := &policy.Explainer{
-		PolicyOf: func(id string) (policy.Policy, error) {
+		PolicyOf: func(id string) (policy.Policy, bool, error) {
 			p, err := profiles.Get(id)
 			if err != nil {
-				return policy.Policy{}, err
+				return policy.Policy{}, false, err
 			}
-			return policies.Get(p.PolicyID)
+			return policies.ForProfile(p.PolicyID)
 		},
 		Lists:    policies.GetList,
 		Resolver: resolver,

@@ -113,7 +113,7 @@ func startService(t *testing.T, pl *platform) *service {
 	}
 	policies := &policy.Repo{Store: st}
 	secrets := &store.Secrets{Dir: filepath.Join(pl.dir, "secrets"), P: windows.DPAPI{}}
-	profiles := &profile.Repo{Store: st, Secrets: secrets, DefaultPolicy: policies.EnsureDefault,
+	profiles := &profile.Repo{Store: st, Secrets: secrets,
 		PolicyExists: func(id string) bool { _, err := policies.Get(id); return err == nil }}
 	router := ipc.NewRouter()
 	router.Log = log
@@ -121,7 +121,7 @@ func startService(t *testing.T, pl *platform) *service {
 	mgr := session.NewManager(session.Deps{
 		Profiles: profiles.Get,
 		Secrets:  secrets.Get,
-		Policies: policies.Get,
+		Policies: policies.ForProfile,
 		Lists:    policies.GetList,
 		RuleDir:  filepath.Join(pl.dir, "run"),
 		Engine: func(p profile.Profile) (session.Engine, error) {

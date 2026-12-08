@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-08
 
-**Status**: Draft
+**Status**: Implemented except the lab runs (T043, T044), which need the lab VM and the developer's machine; the GUI follows in ui-task.md
 
 **Input**: Decisions from the tab redesign session on 2026-12-08 (`.impeccable/mocks/tabs/choices.md`): "A policy should define exactly one type, blacklist or whitelist, and one set of rules. One policy can be used by several profiles." "Remove the local network option: local network devices and localhost are always reachable whatever the settings." "Everything through the VPN is a profile with no policy." "Private addresses go directly, except the tunnel's own subnet and its DNS server, and a range a whitelist names explicitly."
 

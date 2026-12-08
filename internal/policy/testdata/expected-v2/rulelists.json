@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "data": [
+    {"id": "b1", "name": "Banks", "rules": [{"kind": "domain", "value": "bank.example"}, {"kind": "cidr", "value": "203.0.113.0/24", "comment": "bank range"}]},
+    {"id": "w2", "name": "Work", "rules": [{"kind": "domainWildcard", "value": "*.corp.example"}, {"kind": "cidr", "value": "10.20.0.0/16"}]},
+    {"id": "COPY", "name": "Shared", "rules": [{"kind": "domain", "value": "bank.example"}, {"kind": "cidr", "value": "203.0.113.0/24", "comment": "bank range"}]}
+  ]
+}

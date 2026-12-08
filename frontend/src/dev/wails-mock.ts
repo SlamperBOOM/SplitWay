@@ -1,7 +1,7 @@
 // Stand-in for @wailsio/runtime under `vite --mode mock` (vite.config.ts), so the GUI can be
 // designed and checked in a browser without the Go bridge and the service. Never in a build.
 // The URL picks the scene: ?state=Connected|Disconnected|Connecting|Reconnecting|Failed
-// &mode=blacklist|whitelist|off &ks=0 (kill switch off) &link=down|starting &profiles=0 &long=1
+// &mode=blacklist|whitelist (the first policy's type) &pol=0 (no policies) &ks=0 (kill switch off) &link=down|starting &profiles=0 &long=1
 // &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
@@ -44,6 +44,16 @@ const profiles =
           updatedAt: "",
           server: "203.0.113.40:443",
         },
+        {
+          id: "p4",
+          name: "Travel — Helsinki",
+          protocol: "shadowsocks",
+          policyId: "", // no policy: everything through the VPN
+          killSwitch: true,
+          createdAt: "",
+          updatedAt: "",
+          server: "192.0.2.15:8388",
+        },
       ];
 
 let subs: Subscription[] =
@@ -72,22 +82,17 @@ let subs: Subscription[] =
         },
       ];
 
-let policy = {
-  id: "pol1",
-  name: "Default",
-  mode: q.get("mode") ?? "blacklist",
-  blacklistListId: "l1",
-  whitelistListId: "l2",
-  allowLocalNetwork: true,
-};
-const office = {
-  id: "pol2",
-  name: "Office",
-  mode: "whitelist",
-  blacklistListId: "l1",
-  whitelistListId: "l3",
-  allowLocalNetwork: false,
-};
+type MockPolicy = { id: string; name: string; mode: string; listId: string };
+let policies: MockPolicy[] =
+  q.get("pol") === "0"
+    ? []
+    : [
+        { id: "pol1", name: long ? "Банки, госуслуги и маркетплейсы" : "Banks and government", mode: q.get("mode") ?? "blacklist", listId: "l1" },
+        { id: "pol2", name: "Work", mode: "whitelist", listId: "l3" },
+        { id: "pol3", name: "Streaming", mode: "whitelist", listId: "l2" },
+      ];
+if (q.get("pol") === "0") for (const p of profiles) p.policyId = "";
+const policyOf = (profileId: string) => policies.find((p) => p.id === profiles.find((x) => x.id === profileId)?.policyId);
 const lists: Record<
   string,
   {
@@ -125,7 +130,7 @@ const lists: Record<
   l2: {
     id: "l2",
     name: "Streaming",
-    rules: [{ kind: "domainWildcard", value: "*.youtube.com" }],
+    rules: ["youtube.com", "googlevideo.com", "ytimg.com", "netflix.com", "nflxvideo.net", "twitch.tv", "ttvnw.net", "spotify.com", "scdn.co", "hulu.com", "disneyplus.com", "bamgrid.com", "primevideo.com", "aiv-cdn.net"].map((d) => ({ kind: "domainWildcard", value: `*.${d}` })),
   },
   l3: {
     id: "l3",
@@ -140,6 +145,8 @@ const lists: Record<
     ],
   },
 };
+
+if (q.get("rules") === "0") for (const l of Object.values(lists)) l.rules = [];
 
 const direct = ["gosuslugi.ru", "sberbank.ru", "ozon.ru"];
 
@@ -192,10 +199,31 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
           }
         : undefined,
   }),
-  GetPolicy: (id: string) => (id === "pol2" ? office : policy),
-  ListPolicies: () => [policy, office],
-  GetRuleList: (id: string) => (q.get("rules") === "0" ? { ...lists[id], rules: [] } : lists[id]),
-  SavePolicy: (p: typeof policy) => (p.id === "pol2" ? Object.assign(office, p) : (policy = p)),
+  GetPolicy: (id: string) => policies.find((p) => p.id === id) ?? Promise.reject(new Error("NOT_FOUND: no such policy")),
+  ListPolicies: () => policies,
+  GetRuleList: (id: string) => lists[id],
+  SavePolicy: (p: MockPolicy) => {
+    const old = policies.find((x) => x.id === p.id)!;
+    lists[old.listId].name = p.name; // the list follows its policy's name
+    policies = policies.map((x) => (x.id === p.id ? { ...p, listId: old.listId } : x));
+    return policies.find((x) => x.id === p.id);
+  },
+  CreatePolicy: (name: string, mode: string) => {
+    const n = policies.length + 10;
+    lists[`l${n}`] = { id: `l${n}`, name, rules: [] };
+    policies = [...policies, { id: `pol${n}`, name, mode, listId: `l${n}` }];
+    return policies.at(-1);
+  },
+  DeletePolicy: (id: string) => {
+    const users = profiles.filter((p) => p.policyId === id).map((p) => p.name);
+    if (users.length) return Promise.reject(new Error(`BAD_REQUEST: the policy is used by: ${users.join(", ")}`));
+    policies = policies.filter((p) => p.id !== id);
+  },
+  SetProfilePolicy: (id: string, policyId: string) => Object.assign(profiles.find((p) => p.id === id)!, { policyId }),
+  ImportProfile: (content: string) =>
+    content.includes("bad")
+      ? Promise.reject(new Error("PROFILE_INVALID: line 3: unknown key \"Endpointt\""))
+      : (profiles.push({ ...profiles[0], id: `p${profiles.length + 1}`, name: "Imported — Warsaw", policyId: "", server: "198.51.100.77:51820" }), profiles.at(-1)),
   SaveRuleList: (l: (typeof lists)[string]) => {
     setTimeout(() => emit("policy.applied", { durationMs: 38, ruleCount: l.rules.length }), 50);
     return (lists[l.id] = l);
@@ -226,12 +254,15 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   ImportBackup: (password: string) =>
     password === "wrong password"
       ? Promise.reject(new Error("BACKUP_PASSWORD: wrong backup password"))
+      : password === "old backup"
+        ? Promise.reject(new Error("BAD_REQUEST: This backup is from an older version of Splitway and cannot be restored."))
       : { profiles: 3, policies: 2, lists: 4 },
   ExportLogs: () => "",
   SaveTextFile: () => true,
   GetSettings: () => ({ ...settings }),
   SetSettings: (change: Record<string, unknown>) => ({ ...Object.assign(settings, change) }),
-  Explain: (_p: string, kind: string, link: string) => {
+  Explain: (profileId: string, kind: string, link: string) => {
+    const mode = policyOf(profileId)?.mode ?? "off";
     // Like the service: a link is checked by its host.
     let value = link;
     try {
@@ -240,12 +271,12 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       /* not a link: checked as typed */
     }
     const listed = direct.some((d) => value.endsWith(d)) || kind === "ip";
-    const bypass = policy.mode === "whitelist" ? !listed : policy.mode === "blacklist" && listed;
+    const bypass = mode === "whitelist" ? !listed : mode === "blacklist" && listed;
     return {
       target: value,
       action: bypass ? "bypass" : "tunnel",
       matchedRule:
-        listed && policy.mode !== "off"
+        listed && mode !== "off"
           ? {
               kind: "domainWildcard",
               value: kind === "ip" ? "203.0.113.0/24" : `*.${value}`,

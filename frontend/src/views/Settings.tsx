@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, message, type Settings as SettingsData } from "../api";
 import { setLanguage, t, type Language } from "../i18n";
+import { Window } from "./Window";
 
 function Row({ id, title, hint, control }: { id: string; title: string; hint: string; control: ReactNode }) {
   return (
@@ -14,19 +15,170 @@ function Row({ id, title, hint, control }: { id: string; title: string; hint: st
   );
 }
 
+const cancel = (onClose: () => void) => (
+  <button type="button" className="link" onClick={onClose}>
+    {t("common.cancel")}
+  </button>
+);
+
+/** "Save copy": the passwords live only in this window and go away with it (US9). */
+function SaveBackup({ onClose, onDone }: { onClose: () => void; onDone: (note: string) => void }) {
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const short = [...pw].length < 10;
+
+  const save = async () => {
+    setError(undefined);
+    setBusy(true);
+    try {
+      if (await api.exportBackup(pw)) onDone(t("settings.backupSaved"));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Window
+      title={t("settings.backupExport")}
+      onClose={onClose}
+      width={480}
+      foot={
+        <>
+          <span className="grow" />
+          {cancel(onClose)}
+          <button type="submit" form="backup-save" disabled={busy || short || pw !== pw2}>
+            {t("settings.backupSave")}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="backup-save"
+        className="win-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <p className="muted">{t("settings.backupExportText")}</p>
+        <input type="password" autoComplete="new-password" aria-label={t("settings.backupPassword")} placeholder={t("settings.backupPassword")} value={pw} onChange={(e) => setPw(e.target.value)} />
+        <input type="password" autoComplete="new-password" aria-label={t("settings.backupPassword2")} placeholder={t("settings.backupPassword2")} value={pw2} onChange={(e) => setPw2(e.target.value)} />
+        {pw2 && pw !== pw2 && <p className="field-error">{t("settings.backupMismatch")}</p>}
+        {error && (
+          <div className="banner error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
+      </form>
+    </Window>
+  );
+}
+
+/** "Restore from copy": file, password and how to restore; replace asks once more. */
+function RestoreBackup({ onClose, onDone }: { onClose: () => void; onDone: (note: string) => void }) {
+  const [file, setFile] = useState("");
+  const [pw, setPw] = useState("");
+  const [mode, setMode] = useState<"merge" | "replace">("merge");
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const restore = async () => {
+    setError(undefined);
+    setConfirm(false);
+    setBusy(true);
+    try {
+      const n = await api.importBackup(pw, mode);
+      onDone(t("settings.backupDone", { profiles: n.profiles, policies: n.policies, lists: n.lists }));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Window
+      title={t("settings.backupImport")}
+      onClose={onClose}
+      width={480}
+      foot={
+        <>
+          <span className="grow" />
+          {cancel(onClose)}
+          <button type="submit" form="backup-restore" disabled={busy || !file || !pw || confirm}>
+            {t("settings.backupRestore")}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="backup-restore"
+        className="win-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (mode === "replace") setConfirm(true);
+          else void restore();
+        }}
+      >
+        <div className="win-file">
+          <button type="button" className="secondary" autoFocus onClick={() => void api.pickBackup().then((f) => f && setFile(f), (e) => setError(message(e)))}>
+            {t("settings.backupChoose")}
+          </button>
+          {file && <span title={file}>{file}</span>}
+        </div>
+        <input type="password" autoComplete="current-password" aria-label={t("settings.backupPasswordIn")} placeholder={t("settings.backupPasswordIn")} value={pw} onChange={(e) => setPw(e.target.value)} />
+        <fieldset className="choice">
+          <legend className="sr-only">{t("settings.backupMode")}</legend>
+          {(["merge", "replace"] as const).map((m) => (
+            <label key={m}>
+              <input type="radio" name="backup-mode" checked={mode === m} onChange={() => setMode(m)} />
+              <span>
+                {t(m === "merge" ? "settings.backupMerge" : "settings.backupReplace")} <small>— {t(m === "merge" ? "settings.backupMergeHint" : "settings.backupReplaceHint")}</small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {confirm && (
+          <div
+            className="row-confirm"
+            role="alert"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                setConfirm(false);
+              }
+            }}
+          >
+            <span>{t("settings.backupConfirmReplace")}</span>
+            <button type="button" onClick={() => void restore()}>
+              {t("settings.backupReplaceAll")}
+            </button>
+            <button type="button" className="link" autoFocus onClick={() => setConfirm(false)}>
+              {t("common.cancel")}
+            </button>
+          </div>
+        )}
+        {error && (
+          <div className="banner error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
+      </form>
+    </Window>
+  );
+}
+
 export function Settings({ onChanged }: { onChanged: () => void }) {
   const [settings, setSettings] = useState<SettingsData>();
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
-  // Backup (US9): the passwords live only in this form and are cleared after each use.
-  const [pw, setPw] = useState("");
-  const [pw2, setPw2] = useState("");
-  const [file, setFile] = useState("");
-  const [pwIn, setPwIn] = useState("");
-  const [mode, setMode] = useState<"merge" | "replace">("merge");
-  const [confirmReplace, setConfirmReplace] = useState(false);
   const [backupNote, setBackupNote] = useState<string>();
-  const [backupBusy, setBackupBusy] = useState(false);
+  const [backup, setBackup] = useState<"save" | "restore">();
 
   useEffect(() => {
     api.getSettings().then(setSettings, (e) => setError(message(e)));
@@ -53,36 +205,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
     }
   };
 
-  const backupRun = async (action: () => Promise<string | undefined>) => {
-    setError(undefined);
-    setBackupNote(undefined);
-    setBackupBusy(true);
-    try {
-      setBackupNote(await action());
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBackupBusy(false);
-    }
-  };
-  const exportBackup = () =>
-    backupRun(async () => {
-      if (!(await api.exportBackup(pw))) return undefined;
-      setPw("");
-      setPw2("");
-      return t("settings.backupSaved");
-    });
-  const importBackup = () =>
-    backupRun(async () => {
-      setConfirmReplace(false);
-      const n = await api.importBackup(pwIn, mode);
-      setPwIn("");
-      onChanged();
-      return t("settings.backupDone", { profiles: n.profiles, policies: n.policies, lists: n.lists });
-    });
-  const pwShort = [...pw].length < 10;
-
-  // invert: the switch shows the opposite of the stored flag ("Show notifications" = not muted).
+  // invert: the switch shows the opposite of the stored flag ("Notifications" = not muted).
   const toggle = (id: string, key: "startWithWindows" | "connectOnStart" | "keepRunning" | "muteNotifications", invert = false) =>
     settings && (
       <input
@@ -95,6 +218,12 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
         onChange={(e) => void save({ [key]: e.target.checked !== invert })}
       />
     );
+
+  const done = (text: string) => {
+    if (backup === "restore") onChanged();
+    setBackup(undefined);
+    setBackupNote(text);
+  };
 
   return (
     <div className="screen settings-screen">
@@ -112,23 +241,15 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
 
-      <section className="set-group" aria-labelledby="set-start">
-        <h2 id="set-start">{t("settings.startup")}</h2>
+      <section className="set-group" aria-labelledby="set-general">
+        <h2 id="set-general">{t("settings.general")}</h2>
         <Row id="set-autostart" title={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")} control={toggle("set-autostart", "startWithWindows")} />
         <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
         <Row id="set-keep" title={t("settings.keepRunning")} hint={t("settings.keepRunningHint")} control={toggle("set-keep", "keepRunning")} />
-      </section>
-
-      <section className="set-group" aria-labelledby="set-notify">
-        <h2 id="set-notify">{t("settings.notifications")}</h2>
-        <Row id="set-notes" title={t("settings.showNotifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
-      </section>
-
-      <section className="set-group" aria-labelledby="set-language">
-        <h2 id="set-language">{t("settings.language")}</h2>
+        <Row id="set-notes" title={t("settings.notifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
         <Row
           id="set-lang"
-          title={t("settings.displayLanguage")}
+          title={t("settings.language")}
           hint={t("settings.languageHint")}
           control={
             settings && (
@@ -145,72 +266,26 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
 
       <section className="set-group" aria-labelledby="set-backup">
         <h2 id="set-backup">{t("settings.backup")}</h2>
-        <form
-          className="set-row backup-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void exportBackup();
-          }}
-        >
-          <div className="set-text">
-            <span className="set-title">{t("settings.backupExport")}</span>
-            <p>{t("settings.backupExportHint")}</p>
-            <div className="backup-fields">
-              <input type="password" autoComplete="new-password" aria-label={t("settings.backupPassword")} placeholder={t("settings.backupPassword")} value={pw} onChange={(e) => setPw(e.target.value)} />
-              <input type="password" autoComplete="new-password" aria-label={t("settings.backupPassword2")} placeholder={t("settings.backupPassword2")} value={pw2} onChange={(e) => setPw2(e.target.value)} />
-            </div>
-            {pw2 && pw !== pw2 && <p className="field-error">{t("settings.backupMismatch")}</p>}
-          </div>
-          <button type="submit" className="secondary" disabled={backupBusy || pwShort || pw !== pw2}>
-            {t("settings.backupSave")}
-          </button>
-        </form>
-        <form
-          className="set-row backup-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setBackupNote(undefined);
-            if (mode === "replace") setConfirmReplace(true);
-            else void importBackup();
-          }}
-        >
-          <div className="set-text">
-            <span className="set-title">{t("settings.backupImport")}</span>
-            <p>{t("settings.backupImportHint")}</p>
-            <div className="backup-fields">
-              <button type="button" className="secondary" onClick={() => void api.pickBackup().then((f) => f && setFile(f), (e) => setError(message(e)))}>
-                {t("settings.backupChoose")}
-              </button>
-              {file && <span className="backup-file">{file}</span>}
-            </div>
-            <div className="backup-fields">
-              <input type="password" autoComplete="current-password" aria-label={t("settings.backupPasswordIn")} placeholder={t("settings.backupPasswordIn")} value={pwIn} onChange={(e) => setPwIn(e.target.value)} />
-              <fieldset className="backup-mode">
-                <legend className="sr-only">{t("settings.backupMode")}</legend>
-                {(["merge", "replace"] as const).map((m) => (
-                  <label key={m}>
-                    <input type="radio" name="backup-mode" checked={mode === m} onChange={() => setMode(m)} />
-                    {t(m === "merge" ? "settings.backupMerge" : "settings.backupReplace")}
-                  </label>
-                ))}
-              </fieldset>
-            </div>
-            {confirmReplace && (
-              <div className="row-confirm" role="alert">
-                <span>{t("settings.backupConfirmReplace")}</span>
-                <button type="button" onClick={() => void importBackup()}>
-                  {t("settings.backupReplaceAll")}
-                </button>
-                <button type="button" className="link" autoFocus onClick={() => setConfirmReplace(false)}>
-                  {t("common.cancel")}
-                </button>
-              </div>
-            )}
-          </div>
-          <button type="submit" className="secondary" disabled={backupBusy || !file || !pwIn || confirmReplace}>
-            {t("settings.backupRestore")}
-          </button>
-        </form>
+        <Row
+          id="set-save"
+          title={t("settings.backupExport")}
+          hint={t("settings.backupExportHint")}
+          control={
+            <button id="set-save" className="secondary" aria-describedby="set-save-hint" onClick={() => setBackup("save")}>
+              {t("settings.backupSave")}
+            </button>
+          }
+        />
+        <Row
+          id="set-restore"
+          title={t("settings.backupImport")}
+          hint={t("settings.backupImportHint")}
+          control={
+            <button id="set-restore" className="secondary" aria-describedby="set-restore-hint" onClick={() => setBackup("restore")}>
+              {t("settings.backupOpen")}
+            </button>
+          }
+        />
         {backupNote && (
           <p className="screen-note" role="status">
             {backupNote}
@@ -236,6 +311,9 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
           </p>
         )}
       </section>
+
+      {backup === "save" && <SaveBackup onClose={() => setBackup(undefined)} onDone={done} />}
+      {backup === "restore" && <RestoreBackup onClose={() => setBackup(undefined)} onDone={done} />}
     </div>
   );
 }

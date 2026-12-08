@@ -22,7 +22,7 @@ const goldenRuleDir = `C:\ProgramData\Splitway\run`
 var lanDNS = addrs("192.168.1.1")
 
 // corpusPlan compiles the shared evaluator corpus (tests/testdata/rules/corpus.json) in mode.
-func corpusPlan(mode rules.Mode, allowLocal bool) policy.Plan {
+func corpusPlan(mode rules.Mode) policy.Plan {
 	must := func(err error) {
 		if err != nil {
 			panic(err)
@@ -41,18 +41,17 @@ func corpusPlan(mode rules.Mode, allowLocal bool) policy.Plan {
 	for k, v := range c.Resolutions {
 		res[k] = addrs(v...)
 	}
-	pol := policy.New("p", "corpus", "bl", "wl")
-	pol.Mode, pol.AllowLocalNetwork = mode, allowLocal
+	pol := policy.Policy{ID: "p", Name: "corpus", Mode: mode, ListID: "l"}
 	return policy.BuildPlan(pol, list, res)
 }
 
 func init() {
 	// Golden and sing-box check tests run these too.
-	cases["awg-blacklist-corpus"] = Input{Exit: awgExit, Plan: corpusPlan(rules.Blacklist, true), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
+	cases["awg-blacklist-corpus"] = Input{Exit: awgExit, Plan: corpusPlan(rules.Blacklist), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
 	// An exit with IPv6 lifts ipv4_only for the VPN resolver, never for bypassed names (lab 2026-11-29).
 	cases["ovpn-blacklist-ipv6"] = Input{Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
-		ServerIPs: addrs("203.0.113.5"), HasIPv6: true}, Plan: corpusPlan(rules.Blacklist, true), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
-	cases["awg-blacklist-empty-nolocal"] = Input{Exit: awgExit, Plan: policy.Plan{Mode: rules.Blacklist}, LocalDNS: lanDNS, RuleDir: goldenRuleDir}
+		ServerIPs: addrs("203.0.113.5"), HasIPv6: true}, Plan: corpusPlan(rules.Blacklist), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
+	cases["awg-blacklist-empty"] = Input{Exit: awgExit, Plan: policy.Plan{Mode: rules.Blacklist}, LocalDNS: lanDNS, RuleDir: goldenRuleDir}
 }
 
 type headlessRule struct {
@@ -135,7 +134,7 @@ func TestBlacklistRouteRules(t *testing.T) {
 }
 
 func TestBlacklistRuleSetContent(t *testing.T) {
-	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
+	files, err := RuleSetFiles(corpusPlan(rules.Blacklist))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +199,7 @@ func TestBlacklistEmptyListStillDeclaresRuleSet(t *testing.T) {
 }
 
 func TestRuleSetsGolden(t *testing.T) {
-	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
+	files, err := RuleSetFiles(corpusPlan(rules.Blacklist))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +227,7 @@ func TestRuleSetsMatchInSingBox(t *testing.T) {
 		t.Skip("pinned sing-box not fetched (go run ./tools/fetchengines)")
 	}
 	dir := t.TempDir()
-	if err := WriteRuleSets(dir, corpusPlan(rules.Blacklist, true)); err != nil {
+	if err := WriteRuleSets(dir, corpusPlan(rules.Blacklist)); err != nil {
 		t.Fatal(err)
 	}
 	route := filepath.Join(dir, RouteSetTag+".json")
@@ -308,7 +307,7 @@ func TestBlacklistAppsIPv4Only(t *testing.T) {
 		t.Errorf("apps rule-set not declared: %+v", decl.Route.RuleSet)
 	}
 
-	for _, name := range []string{"awg-blacklist-corpus", "ovpn-whitelist-ipv6-nolocal", "ovpn-off-ipv6"} {
+	for _, name := range []string{"awg-blacklist-corpus", "ovpn-whitelist-ipv6", "ovpn-off-ipv6"} {
 		if c, _ := compile(t, cases[name]); appsIPv6Reject(t, c) >= 0 {
 			t.Errorf("%s: app IPv6 reject present; only blacklist on an IPv6 exit needs it", name)
 		}
@@ -316,7 +315,7 @@ func TestBlacklistAppsIPv4Only(t *testing.T) {
 }
 
 func TestAppsRuleSetContent(t *testing.T) {
-	files, err := RuleSetFiles(corpusPlan(rules.Blacklist, true))
+	files, err := RuleSetFiles(corpusPlan(rules.Blacklist))
 	if err != nil {
 		t.Fatal(err)
 	}

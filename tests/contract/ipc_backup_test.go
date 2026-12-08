@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func backupClient(t *testing.T) (*ipc.Client, *int) {
 	pol := &policy.Repo{Store: st}
 	sec := &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}
 	repos := backup.Repos{
-		Profiles: &profile.Repo{Store: st, Secrets: sec, DefaultPolicy: pol.EnsureDefault},
+		Profiles: &profile.Repo{Store: st, Secrets: sec},
 		Policies: pol, Secrets: sec, Settings: &store.SettingsRepo{Store: st},
 	}
 	disconnects := 0
@@ -56,7 +57,7 @@ func TestIPCBackupRoundTrip(t *testing.T) {
 
 	dst, disconnects := backupClient(t)
 	wantCode(t, dst.Call(ctx, "backup.import", map[string]string{"content": exp.Content, "password": "wrong password!", "mode": "merge"}, nil), "BACKUP_PASSWORD")
-	damaged := strings.Replace(exp.Content, `"version":1`, `"version":0`, 1)
+	damaged := strings.Replace(exp.Content, `"version":2`, `"version":0`, 1)
 	wantCode(t, dst.Call(ctx, "backup.import", map[string]string{"content": damaged, "password": "correct horse battery", "mode": "merge"}, nil), "BACKUP_DAMAGED")
 	wantCode(t, dst.Call(ctx, "backup.import", map[string]string{"content": exp.Content, "password": "correct horse battery", "mode": "overwrite"}, nil), ipc.CodeBadRequest)
 	var list []profile.Profile
@@ -68,7 +69,7 @@ func TestIPCBackupRoundTrip(t *testing.T) {
 	if err := dst.Call(ctx, "backup.import", map[string]string{"content": exp.Content, "password": "correct horse battery", "mode": "merge"}, &counts); err != nil {
 		t.Fatal(err)
 	}
-	if counts.Profiles != 1 || counts.Policies != 1 || counts.Lists != 2 || *disconnects != 0 {
+	if counts.Profiles != 1 || counts.Policies != 0 || counts.Lists != 0 || *disconnects != 0 {
 		t.Fatalf("merge counts %+v, disconnects %d", counts, *disconnects)
 	}
 	if err := dst.Call(ctx, "backup.import", map[string]string{"content": exp.Content, "password": "correct horse battery", "mode": "replace"}, &counts); err != nil {
@@ -83,4 +84,20 @@ func TestIPCBackupRoundTrip(t *testing.T) {
 
 	big := strings.Repeat("A", 6<<20+1)
 	wantCode(t, dst.Call(ctx, "backup.import", map[string]string{"content": big, "password": "correct horse battery", "mode": "merge"}, nil), "BACKUP_TOO_LARGE")
+}
+
+// 004 FR-011: a backup of the format before feature 004 is refused with a clear message.
+func TestIPCBackupOlderFormat(t *testing.T) {
+	c, _ := backupClient(t)
+	old, err := os.ReadFile(filepath.Join("..", "..", "internal", "backup", "testdata", "golden-v1.cvpnbackup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = c.Call(ctx, "backup.import", map[string]string{"content": string(old), "password": "correct horse battery", "mode": "merge"}, nil)
+	wantCode(t, err, ipc.CodeBadRequest)
+	if err == nil || !strings.Contains(err.Error(), "This backup is from an older version of Splitway and cannot be restored.") {
+		t.Fatalf("got %v", err)
+	}
 }

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "data": [
+    {"id": "p-banks", "name": "Home", "protocol": "amneziawg", "settings": {}, "policyId": "banks", "killSwitch": true, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"},
+    {"id": "p-work", "name": "Office", "protocol": "openvpn", "settings": {}, "policyId": "work", "killSwitch": false, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"},
+    {"id": "p-default", "name": "Travel", "protocol": "amneziawg", "settings": {}, "policyId": "default", "killSwitch": true, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"},
+    {"id": "p-missing", "name": "Old", "protocol": "amneziawg", "settings": {}, "policyId": "gone", "killSwitch": true, "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z"}
+  ]
+}

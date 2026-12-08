@@ -11,10 +11,10 @@ import (
 )
 
 func init() {
-	cases["awg-whitelist-corpus"] = Input{Exit: awgExit, Plan: corpusPlan(rules.Whitelist, true), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
-	cases["ovpn-whitelist-ipv6-nolocal"] = Input{Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
-		ServerIPs: addrs("203.0.113.5"), HasIPv6: true}, Plan: corpusPlan(rules.Whitelist, false), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
-	cases["awg-whitelist-empty-noresolver"] = Input{Exit: awgExit, Plan: policy.Plan{Mode: rules.Whitelist, AllowLocalNetwork: true}, RuleDir: goldenRuleDir}
+	cases["awg-whitelist-corpus"] = Input{Exit: awgExit, Plan: corpusPlan(rules.Whitelist), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
+	cases["ovpn-whitelist-ipv6"] = Input{Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
+		ServerIPs: addrs("203.0.113.5"), HasIPv6: true}, Plan: corpusPlan(rules.Whitelist), LocalDNS: lanDNS, RuleDir: goldenRuleDir}
+	cases["awg-whitelist-empty-noresolver"] = Input{Exit: awgExit, Plan: policy.Plan{Mode: rules.Whitelist}, RuleDir: goldenRuleDir}
 }
 
 // FR-007: only listed targets use the exit; everything else goes direct.
@@ -63,7 +63,7 @@ func TestWhitelistDNS(t *testing.T) {
 // Unlisted names go direct, and the physical network may lack IPv6 even when the exit has it
 // (lab 2026-11-29), so whitelist answers are A records only.
 func TestWhitelistIPv4OnlyDNS(t *testing.T) {
-	_, raw := compile(t, cases["ovpn-whitelist-ipv6-nolocal"])
+	_, raw := compile(t, cases["ovpn-whitelist-ipv6"])
 	var v struct {
 		DNS struct {
 			Strategy string `json:"strategy"`

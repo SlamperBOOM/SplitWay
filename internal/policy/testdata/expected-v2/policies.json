@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "data": [
+    {"id": "banks", "name": "Banks", "mode": "blacklist", "listId": "b1"},
+    {"id": "work", "name": "Work", "mode": "whitelist", "listId": "w2"},
+    {"id": "shared", "name": "Shared", "mode": "blacklist", "listId": "COPY"}
+  ]
+}

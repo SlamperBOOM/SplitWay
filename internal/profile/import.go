@@ -151,8 +151,7 @@ const profilesDoc, profilesVersion = "profiles", 1
 type Repo struct {
 	Store   *store.Store
 	Secrets *store.Secrets
-	// DefaultPolicy returns the ID of the default policy (mode off), creating it on first use.
-	DefaultPolicy func() (string, error)
+
 	// PolicyExists reports whether a policy ID exists, checked when a profile is assigned one;
 	// nil skips the check.
 	PolicyExists func(id string) bool
@@ -211,14 +210,10 @@ func (r *Repo) Import(content, sourceName string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	policyID, err := r.DefaultPolicy()
-	if err != nil {
-		return Profile{}, err
-	}
 	now := r.now()
-	p := Profile{
+	p := Profile{ // no policy: everything through the VPN (004 FR-004)
 		ID: store.NewID(), Name: uniqueName(ps, parsed.Name), Protocol: parsed.Protocol,
-		Settings: settings, PolicyID: policyID, KillSwitch: true, CreatedAt: now, UpdatedAt: now,
+		Settings: settings, KillSwitch: true, CreatedAt: now, UpdatedAt: now,
 	}
 	if len(parsed.Secrets) > 0 {
 		if p.SecretRef, err = r.Secrets.Put(parsed.Secrets); err != nil {
@@ -293,10 +288,7 @@ func (r *Repo) Update(id string, u Update) (Profile, error) {
 		}
 		p.Name = name
 	}
-	if u.PolicyID != nil {
-		if *u.PolicyID == "" {
-			return Profile{}, invalid("policyId is required")
-		}
+	if u.PolicyID != nil { // "" clears it: everything through the VPN (004 FR-003)
 		p.PolicyID = *u.PolicyID
 	}
 	if u.KillSwitch != nil {
@@ -315,6 +307,29 @@ func (r *Repo) Update(id string, u Update) (Profile, error) {
 	p.UpdatedAt = r.now()
 	ps[i] = p
 	return p, r.Store.Save(profilesDoc, profilesVersion, ps)
+}
+
+// ClearUnknownPolicies empties the policy of profiles whose policy does not exist (004 plan D6,
+// after the version-1 conversion dropped mode-off policies). It saves only when it changed
+// something and returns how many profiles it changed.
+func (r *Repo) ClearUnknownPolicies(exists func(string) bool) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, err := r.load()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for i := range ps {
+		if ps[i].PolicyID != "" && !exists(ps[i].PolicyID) {
+			ps[i].PolicyID = ""
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, r.Store.Save(profilesDoc, profilesVersion, ps)
 }
 
 // Delete removes a profile and its secret blob, never its policy.

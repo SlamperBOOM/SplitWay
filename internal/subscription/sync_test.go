@@ -49,7 +49,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{body: plain, header: http.Header{"Profile-Title": {"Lab"}}, now: time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)}
 	e.policies = &policy.Repo{Store: st}
 	e.secrets = &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}
-	e.profiles = &profile.Repo{Store: st, Secrets: e.secrets, DefaultPolicy: e.policies.EnsureDefault}
+	e.profiles = &profile.Repo{Store: st, Secrets: e.secrets}
 	e.svc = &Service{Store: st, Secrets: e.secrets, Profiles: e.profiles,
 		Fetch: func(_ context.Context, url string) ([]byte, http.Header, error) {
 			e.fetches++
@@ -123,9 +123,12 @@ func TestRefreshMatchesProfiles(t *testing.T) {
 	}
 	before := e.subProfiles(t, s.ID)
 	// The user renames Amsterdam, gives Berlin its own policy and switches its kill switch off.
-	bl, _ := e.policies.SaveList(rules.List{Name: "b", Rules: []rules.Rule{}})
-	wl, _ := e.policies.SaveList(rules.List{Name: "w", Rules: []rules.Rule{}})
-	office, _ := e.policies.SavePolicy(policy.Policy{Name: "Office", Mode: rules.Blacklist, BlacklistListID: bl.ID, WhitelistListID: wl.ID})
+	for n, p := range before { // 004 FR-004: a sync creates profiles without a policy
+		if p.PolicyID != "" {
+			t.Errorf("%s created with policy %q", n, p.PolicyID)
+		}
+	}
+	office, _ := e.policies.SavePolicy(policy.Policy{Name: "Office", Mode: rules.Blacklist})
 	name, off := "Home NL", false
 	if _, err := e.profiles.Update(before["Amsterdam"].ID, profile.Update{Name: &name}); err != nil {
 		t.Fatal(err)
@@ -164,8 +167,8 @@ func TestRefreshMatchesProfiles(t *testing.T) {
 	if _, err := e.secrets.Get(before["Paris"].SecretRef); err == nil {
 		t.Error("the removed profile's secrets are left")
 	}
-	if _, ok := after["Rome"]; !ok {
-		t.Error("Rome not added")
+	if r, ok := after["Rome"]; !ok || r.PolicyID != "" {
+		t.Errorf("Rome not added without a policy: %+v", r)
 	}
 	// A changed password is a different profile (FR-024).
 	e.body = strings.Replace(linkTrojan, "fake-trojan-password", "new-fake-password", 1)

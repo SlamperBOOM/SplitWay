@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"splitway/internal/engine"
-	"splitway/internal/policy"
 	"splitway/internal/profile"
 )
 
@@ -110,7 +109,7 @@ func TestProxyExitGolden(t *testing.T) {
 			if binErr != nil {
 				return // pinned sing-box not fetched (go run ./tools/fetchengines)
 			}
-			cfg, err := Compile(Input{Exit: x, Plan: policy.Plan{AllowLocalNetwork: true}})
+			cfg, err := Compile(Input{Exit: x})
 			if err != nil {
 				t.Fatal(err)
 			}

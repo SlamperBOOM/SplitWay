@@ -29,3 +29,21 @@ func TestDefaultDNS(t *testing.T) {
 	}
 	t.Logf("default DNS: %v", DefaultDNS())
 }
+
+func TestAdapterPrefixes(t *testing.T) {
+	if ps, err := AdapterPrefixes("no-such-adapter-cvpn"); err == nil || len(ps) != 0 {
+		t.Fatalf("unknown adapter: %v, %v", ps, err)
+	}
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		ps, err := AdapterPrefixes(i.Name)
+		if err != nil {
+			t.Errorf("AdapterPrefixes(%q): %v", i.Name, err)
+		}
+		for _, p := range ps {
+			if p != p.Masked() {
+				t.Errorf("%s: prefix %s not masked", i.Name, p)
+			}
+		}
+	}
+}
