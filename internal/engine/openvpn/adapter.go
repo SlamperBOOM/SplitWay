@@ -48,6 +48,7 @@ type Adapter struct {
 
 	adapterExists func() (bool, error)
 	resetAdapter  func() error
+	renameProfile func(alias, name string) error
 	runTapctl     func(ctx context.Context, bin string, args ...string) error
 	adapterWait   time.Duration // bound for the adapter to appear after tapctl
 	adapterPoll   time.Duration
@@ -70,15 +71,16 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		StartProc:    engine.StartProcess,
-		PickPort:     freePort,
-		Prefixes:     windows.AdapterPrefixes,
-		Log:          slog.Default(),
-		events:       make(chan engine.Event, 256),
-		resetAdapter: ResetDCOAdapter,
-		runTapctl:    runHidden,
-		adapterWait:  15 * time.Second,
-		adapterPoll:  200 * time.Millisecond,
+		StartProc:     engine.StartProcess,
+		PickPort:      freePort,
+		Prefixes:      windows.AdapterPrefixes,
+		Log:           slog.Default(),
+		events:        make(chan engine.Event, 256),
+		resetAdapter:  ResetDCOAdapter,
+		renameProfile: windows.RenameNetworkProfile,
+		runTapctl:     runHidden,
+		adapterWait:   15 * time.Second,
+		adapterPoll:   200 * time.Millisecond,
 	}
 	// tapctl lists only present adapters; an alias lookup can still resolve a removed one.
 	a.adapterExists = func() (bool, error) {
@@ -263,6 +265,9 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 		a.exit = x
 		a.Log.Info("openvpn engine connected", "engine", "openvpn "+a.Version) // FR-012
 		a.emit(engine.Event{Kind: engine.StateChanged, Up: true})
+		if a.renameProfile != nil {
+			go a.nameNetworkProfile(a.proc.Done())
+		}
 		go a.pump(lines)
 		return x, nil
 	}
@@ -335,6 +340,29 @@ func (q *cmdQueue) next() {
 	}
 	q.send(q.pending[0])
 	q.pending, q.inflight = q.pending[1:], true
+}
+
+func (a *Adapter) nameNetworkProfile(stopped <-chan struct{}) {
+	// Network List Manager can identify the network after OpenVPN reports CONNECTED.
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(500 * time.Millisecond)
+	defer poll.Stop()
+	var err error
+	for {
+		select {
+		case <-stopped:
+			return
+		case <-deadline.C:
+			a.Log.Warn("could not name the OpenVPN network profile", "err", err)
+			return
+		case <-poll.C:
+			err = a.renameProfile(DCOAdapter, DCOAdapter)
+			if err == nil {
+				return
+			}
+		}
+	}
 }
 
 func (a *Adapter) pump(lines <-chan string) {

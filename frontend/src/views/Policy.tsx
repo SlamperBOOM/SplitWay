@@ -8,6 +8,7 @@ import { errorText, t, type Key } from "../i18n";
 interface Props {
   profiles: Profile[];
   status: Status;
+  backupRevision: number;
   onOpenProfile: (id: string) => void;
 }
 
@@ -45,7 +46,7 @@ function detect(text: string): Detected {
   return { error: "find.invalid" };
 }
 
-export function Policy({ profiles, status, onOpenProfile }: Props) {
+export function Policy({ profiles, status, backupRevision, onOpenProfile }: Props) {
   const [policies, setPolicies] = useState<PolicyT[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [lists, setLists] = useState<Record<string, RuleList>>({});
@@ -66,21 +67,24 @@ export function Policy({ profiles, status, onOpenProfile }: Props) {
   const [help, setHelp] = useState(false);
   // The table header sticks right under the bar, whose height changes with banners and hints.
   const barRef = useRef<HTMLDivElement>(null);
+  const loadRequest = useRef(0);
 
   const load = useCallback(async (select?: string) => {
+    const request = ++loadRequest.current;
     try {
       const ps = await api.listPolicies();
       const ls = await Promise.all(ps.map((p) => api.getRuleList(p.listId).catch(() => undefined)));
+      if (request !== loadRequest.current) return;
       setPolicies(ps);
       setLists(Object.fromEntries(ls.filter((l): l is RuleList => !!l).map((l) => [l.id, l])));
       if (select) setSelId(select);
     } catch (e) {
-      setError(message(e));
+      if (request === loadRequest.current) setError(message(e));
     } finally {
-      setLoaded(true);
+      if (request === loadRequest.current) setLoaded(true);
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  useEffect(() => void load(), [load, backupRevision]);
 
   const policy = policies.find((p) => p.id === selId) ?? policies[0];
   const list = policy && lists[policy.listId];

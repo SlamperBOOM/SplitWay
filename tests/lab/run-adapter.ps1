@@ -210,6 +210,15 @@ try {
         if ($s.state -eq 'Connected') { $times += $secs }
         $connected = ClientAdapter
         Check "connect $i uses the same adapter" ($connected -and $connected.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($connected.InterfaceGuid), ifIndex $($connected.ifIndex)"
+        if ($s.state -eq 'Connected' -and $connected) {
+            $deadline = (Get-Date).AddSeconds(16)
+            do {
+                $profile = Get-NetConnectionProfile -InterfaceIndex $connected.ifIndex -ErrorAction SilentlyContinue
+                if ($profile.Name -eq 'Splitway-OpenVPN') { break }
+                Start-Sleep -Milliseconds 250
+            } while ((Get-Date) -lt $deadline)
+            Check "connect $i displays a stable network name" ($profile.Name -eq 'Splitway-OpenVPN') "Name '$($profile.Name)'"
+        }
         Disconnect
         $idle = ClientAdapter
         Check "disconnect $i keeps the same adapter and clears the tunnel" ((AdapterIsIdle $idle) -and $idle.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($idle.InterfaceGuid), ifIndex $($idle.ifIndex)"

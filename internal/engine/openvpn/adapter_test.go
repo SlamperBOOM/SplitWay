@@ -88,6 +88,7 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 	a.Verify = func(string) error { return nil }
 	a.EnsureAdapter = func(context.Context) error { return nil }
 	a.adapterExists = func() (bool, error) { return false, nil }
+	a.renameProfile = nil
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
 	}

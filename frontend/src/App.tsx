@@ -23,6 +23,7 @@ export function App() {
   const [failover, setFailover] = useState<{ from: string; to: string }>();
   const [tab, setTab] = useState<Tab>("status");
   const [expand, setExpand] = useState<string>(); // a profile Rules asked Profiles to open
+  const [backupRevision, setBackupRevision] = useState(0);
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
   const moveTab = (e: KeyboardEvent) => {
@@ -200,13 +201,20 @@ export function App() {
               <Policy
                 profiles={profiles}
                 status={status}
+                backupRevision={backupRevision}
                 onOpenProfile={(id) => {
                   setExpand(id);
                   setTab("profiles");
                 }}
               />,
             )}
-            {panel("settings", <Settings onChanged={() => void refresh()} />)}
+            {panel(
+              "settings",
+              <Settings onChanged={() => {
+                setBackupRevision((revision) => revision + 1);
+                void refresh();
+              }} />,
+            )}
           </>
         )}
       </main>
