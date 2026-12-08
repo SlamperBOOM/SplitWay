@@ -75,15 +75,16 @@ Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.r
 
 ## Build from source
 
-On Windows, install Go 1.26 or newer, Node.js 24, and the .NET 6 SDK for WiX 5.
+On 64-bit Windows, run from a checkout with internet access:
 
 ```powershell
 .\build-installer.bat
 ```
 
-The batch file installs the build dependencies, fetches the pinned engines, and writes
-`installer/out/SplitwaySetup.exe`. The default version is **1.0.0**. Pass a version as the first
-argument to stamp both executables, the MSI, and the installer bundle.
+The batch file downloads portable copies of Go, Node.js, the .NET SDK, and WiX into a temporary
+directory, then removes that directory when the build ends. It installs the frontend packages, fetches
+the pinned engines, and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
+Pass a version as the first argument to stamp both executables, the MSI, and the installer bundle.
 
 Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
 license notices.

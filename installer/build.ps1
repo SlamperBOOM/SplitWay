@@ -5,7 +5,11 @@
 # and Util extensions (`wix extension add -g WixToolset.Bal.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`),
 # and the engines fetched with
 # `go run ./tools/fetchengines`.
-param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = "1.0.0", [string]$OutputDirectory)
+param(
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = "1.0.0",
+    [string]$OutputDirectory,
+    [string]$WixExtensionsDirectory = (Join-Path $env:USERPROFILE '.wix\extensions')
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot "out" }
@@ -38,7 +42,7 @@ if ($OutputDirectory) {
 }
 New-Item -ItemType Directory -Force $bin | Out-Null
 Push-Location (Join-Path $root "frontend")
-try { npm run build; if ($LASTEXITCODE) { throw "frontend build failed" } } finally { Pop-Location }
+try { npm.cmd run build; if ($LASTEXITCODE) { throw "frontend build failed" } } finally { Pop-Location }
 Push-Location $root
 try {
     go build -trimpath "-ldflags=-X main.version=$Version" -o (Join-Path $bin "splitway-svc.exe") ./cmd/vpnsvc
@@ -49,10 +53,13 @@ try {
 
 # --- MSI, then the bundle around it
 # The 5.0.x Bal package names its dll differently from the package, so `-ext <name>` misses it.
-$bal = Join-Path $env:USERPROFILE ".wix\extensions\WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll"
-if (-not (Test-Path $bal)) { throw "missing the WiX Bal extension (run: wix extension add -g WixToolset.Bal.wixext/5.0.2)" }
+$bal = Join-Path $WixExtensionsDirectory 'WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll'
+$util = Join-Path $WixExtensionsDirectory 'WixToolset.Util.wixext\5.0.2\wixext5\WixToolset.Util.wixext.dll'
+foreach ($extension in @($bal, $util)) {
+    if (-not (Test-Path -LiteralPath $extension)) { throw "missing WiX extension: $extension" }
+}
 $msi = Join-Path $bin "Splitway.msi"
-wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
+wix build -arch x64 -ext $util -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
     -o $msi (Join-Path $PSScriptRoot "Splitway.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
 wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" `

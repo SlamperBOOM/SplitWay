@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -197,8 +196,7 @@ func msiAdmin(msi, target string) error {
 	if err != nil {
 		return err
 	}
-	// #nosec G204 -- msiexec with a hash-verified MSI from engines.lock and a temp target
-	cmd := exec.Command("msiexec", "/a", abs, "/qn", "TARGETDIR="+target)
+	cmd := msiAdminCommand(abs, target)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("msiexec: %w %s", err, out)
 	}
