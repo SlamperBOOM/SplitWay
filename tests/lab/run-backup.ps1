@@ -91,10 +91,10 @@ Log "US9 backup run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Ver
 try {
     $own = Ip
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
     $script:setup = Join-Path $env:TEMP 'SplitwaySetup.exe' # msiexec refuses \\tsclient
     Copy-Item "$bundle\SplitwaySetup.exe" $script:setup -Force
-    Start-Service Splitway
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
     if (@((Rpc 'profile.list').result | Where-Object { $_ }).Count -eq 0) {
@@ -124,7 +124,7 @@ try {
     Setup @('/uninstall', 'RemoveUserData=1') 'uninstall'
     Check 'data folder removed' (-not (Test-Path $data)) $data
     Setup @() 'install'
-    Start-Service Splitway -ErrorAction SilentlyContinue
+    Start-Service splitway-svc -ErrorAction SilentlyContinue
     Start-Sleep 3
     Open-Pipe
     Check 'fresh install has no profiles' (@((Rpc 'profile.list').result | Where-Object { $_ }).Count -eq 0) ''
@@ -152,7 +152,7 @@ try {
 } finally {
     if ($script:pipe) { try { $null = Rpc 'session.disconnect' } catch { Log "disconnect failed: $_" } }
     Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip)"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); address $(Ip)"
     $log = Join-Path $data 'logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1000 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 120) -join "`n")" } else { Log 'no service log' }
     Log "US9 backup done: $script:fails failure(s). Results: $res"

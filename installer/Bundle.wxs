@@ -22,7 +22,7 @@
     <!-- Ticked by default on the install page; a quiet install takes DesktopShortcut=0 to skip it. -->
     <Variable Name="DesktopShortcut" Type="numeric" Value="1" bal:Overridable="yes" />
     <!-- "Launch" on the success page: setup closes a running GUI (Splitway.wxs). -->
-    <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]Splitway\vpnui.exe" />
+    <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]Splitway\splitway-ui.exe" />
     <Chain>
       <MsiPackage Id="Splitway" SourceFile="$(var.ClientMsi)">
         <MsiProperty Name="REMOVEUSERDATA" Value="[RemoveUserData]" />

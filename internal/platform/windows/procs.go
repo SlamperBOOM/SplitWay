@@ -1,6 +1,8 @@
 package windows
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"unsafe"
 
@@ -8,7 +10,7 @@ import (
 )
 
 // KillByPath terminates every process whose image is exactly path (case-insensitive) and
-// returns how many it killed. Recovery uses it for engine processes a crashed service left
+// waits for it to exit before returning. Recovery uses it for engine processes a crashed service left
 // running (FR-018): matching the full path never touches another program's copy.
 func KillByPath(path string) (int, error) {
 	snap, err := win.CreateToolhelp32Snapshot(win.TH32CS_SNAPPROCESS, 0)
@@ -19,20 +21,32 @@ func KillByPath(path string) (int, error) {
 	var e win.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e)) // #nosec G103 -- required by the Win32 API
 	killed := 0
+	var errs []error
 	for err = win.Process32First(snap, &e); err == nil; err = win.Process32Next(snap, &e) {
 		if img := imagePath(e.ProcessID); img == "" || !strings.EqualFold(img, path) {
 			continue
 		}
-		h, err := win.OpenProcess(win.PROCESS_TERMINATE, false, e.ProcessID)
+		h, err := win.OpenProcess(win.PROCESS_TERMINATE|win.SYNCHRONIZE, false, e.ProcessID)
 		if err != nil {
+			if !errors.Is(err, win.ERROR_INVALID_PARAMETER) { // the process may have just exited
+				errs = append(errs, err)
+			}
 			continue
 		}
-		if win.TerminateProcess(h, 1) == nil {
+		if err := win.TerminateProcess(h, 1); err != nil {
+			if status, _ := win.WaitForSingleObject(h, 0); status != win.WAIT_OBJECT_0 {
+				errs = append(errs, err)
+			}
+		} else if status, err := win.WaitForSingleObject(h, 5000); err != nil {
+			errs = append(errs, err)
+		} else if status != win.WAIT_OBJECT_0 {
+			errs = append(errs, fmt.Errorf("process %d did not exit after termination (wait status %d)", e.ProcessID, status))
+		} else {
 			killed++
 		}
 		_ = win.CloseHandle(h)
 	}
-	return killed, nil
+	return killed, errors.Join(errs...)
 }
 
 func imagePath(pid uint32) string {

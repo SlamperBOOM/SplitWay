@@ -2,10 +2,8 @@
   Splitway MSI (WiX 5). Built by installer/build.ps1, which verifies every engine file
   against engines/engines.lock first. Installs the service and GUI into Program Files with every
   engine privately (feature 002): sing-box, the OpenVPN files, the ovpn-dco driver package,
-  wintun.dll, the lock file and the licences. `vpnsvc install` registers the service (one source
-  for its recovery settings) and adds the driver package; it creates no network adapter (the OpenVPN
-  adapter exists only while connected, 003 US13) and deletes one an older version left. The
-  service is started and a Start menu shortcut added. No other program is installed.
+  wintun.dll, the lock file and the licences. `splitway-svc install` registers the service
+  and prepares the OpenVPN driver and adapter. Setup starts the service and adds a Start menu shortcut.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Splitway" Manufacturer="Splitway" Version="$(var.Version)"
@@ -16,6 +14,10 @@
       <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="yes" Property="OLDNAMEFOUND" />
     </Upgrade>
     <Launch Condition="Installed OR NOT OLDNAMEFOUND" Message="CustomVPNClient, the previous name of this program, is installed. Remove it in Settings &gt; Apps, then run this setup again." />
+    <Property Id="OLD_SERVICE_PATH" Secure="yes">
+      <RegistrySearch Id="OldServicePath" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\Splitway" Name="ImagePath" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT OLD_SERVICE_PATH" Message="Uninstall the previous Splitway installation in Settings &gt; Apps, then run this setup again." />
     <!-- Same-version upgrades too: a rebuilt package with an unchanged version was installed beside
          the old one instead of replacing it. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Splitway is already installed." />
@@ -40,19 +42,19 @@
 
     <ComponentGroup Id="App" Directory="INSTALLFOLDER">
       <Component>
-        <File Id="vpnsvc.exe" Source="$(var.BinDir)\vpnsvc.exe" KeyPath="yes" />
+        <File Id="ServiceExe" Source="$(var.BinDir)\splitway-svc.exe" KeyPath="yes" />
         <!-- Started after InstallService has registered it; stopped before its files go. -->
-        <ServiceControl Id="StartStopService" Name="Splitway" Start="install" Stop="uninstall" Wait="yes" />
+        <ServiceControl Id="StartStopService" Name="splitway-svc" Start="install" Stop="both" Wait="yes" />
       </Component>
       <Component>
-        <File Id="vpnui.exe" Source="$(var.BinDir)\vpnui.exe" KeyPath="yes">
+        <File Id="GuiExe" Source="$(var.BinDir)\splitway-ui.exe" KeyPath="yes">
           <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="Splitway" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
         </File>
       </Component>
       <!-- On the public desktop when the install page's checkbox is ticked (DESKTOPSHORTCUT, from
            the bundle). A component needs a key path; a file shortcut cannot be one. -->
       <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT = 1">
-        <Shortcut Id="DesktopShortcut" Name="Splitway" Target="[INSTALLFOLDER]vpnui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        <Shortcut Id="DesktopShortcut" Name="Splitway" Target="[INSTALLFOLDER]splitway-ui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         <RegistryValue Root="HKLM" Key="Software\Splitway\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
       <Component Directory="EnginesDir">
@@ -92,7 +94,7 @@
         <File Source="$(var.EnginesDir)\bin\ovpn-dco\ovpn-dco.cat" KeyPath="yes" />
       </Component>
       <Component>
-        <!-- Loaded by vpnsvc.exe from its own folder for the in-process AmneziaWG exit. -->
+        <!-- Loaded by splitway-svc.exe for the in-process AmneziaWG exit. -->
         <File Source="$(var.EnginesDir)\bin\wintun\wintun.dll" KeyPath="yes" />
       </Component>
       <Files Directory="LicensesDir" Include="$(var.LicensesDir)\*.txt" />
@@ -104,28 +106,27 @@
 
     <!-- Undoes InstallService if the install fails after it: a rolled-back setup left a registered
          service without files (002 lab run 8). Rollback runs before the files are removed. -->
-    <!-- A running GUI locked vpnui.exe: setup replaced it only at the next reboot and left a mix of
+    <!-- A running GUI locked the executable: setup replaced it only at the next reboot and left a mix of
          versions. End it before anything is removed or installed (it is a tray app: WM_CLOSE only
          hides it). Immediate and before InstallInitialize: an action that writes the install script
          before RemoveExistingProducts fails the upgrade with error 2613 (util:CloseApplication's
          deferred part did). Runs as the user who started setup, who owns the GUI process. -->
-    <SetProperty Id="WixQuietExecCmdLine" Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM vpnui.exe" Before="CloseGui" Sequence="execute" />
+    <SetProperty Id="WixQuietExecCmdLine" Value="&quot;[System64Folder]taskkill.exe&quot; /F /IM splitway-ui.exe" Before="CloseGui" Sequence="execute" />
     <CustomAction Id="CloseGui" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="immediate" Return="ignore" />
-    <CustomAction Id="RollbackInstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="rollback" Impersonate="no" Return="ignore" />
-    <CustomAction Id="InstallService" FileRef="vpnsvc.exe" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RollbackInstallService" FileRef="ServiceExe" ExeCommand="uninstall" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="InstallService" FileRef="ServiceExe" ExeCommand="install" Execute="deferred" Impersonate="no" Return="check" />
     <!-- Also removes the "start with Windows" logon entry the service may have written. -->
-    <CustomAction Id="UninstallService" FileRef="vpnsvc.exe" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="UninstallService" FileRef="ServiceExe" ExeCommand="uninstall" Execute="deferred" Impersonate="no" Return="ignore" />
     <!-- Only when the user ticked "delete my data" on the bundle's uninstall page (REMOVEUSERDATA). -->
-    <CustomAction Id="PurgeData" FileRef="vpnsvc.exe" ExeCommand="purge" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="PurgeData" FileRef="ServiceExe" ExeCommand="purge" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CloseGui" Before="InstallInitialize" />
       <!-- Fresh installs only: on an upgrade the service predates this package and a rollback
            restores the old version, which still needs it. -->
       <Custom Action="RollbackInstallService" After="InstallFiles" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
-      <!-- Also on Repair (Burn sets REINSTALL=ALL): it adds a removed driver package back (003 US13,
-           DRIVER_MISSING points the user there). install is idempotent. -->
+      <!-- Repair restores a missing driver or adapter. -->
       <Custom Action="InstallService" After="RollbackInstallService" Condition="NOT Installed OR REINSTALL" />
-      <!-- Not while a newer version replaces this one: its `vpnsvc install` keeps the service,
+      <!-- Not while a newer version replaces this one: its install keeps the service,
            driver and logon entry; removing them here raced the new adapter creation (002 lab run 2). -->
       <Custom Action="UninstallService" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeData" After="UninstallService" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND REMOVEUSERDATA=&quot;1&quot;" />

@@ -17,7 +17,7 @@ type Adapter interface {
 	Prepare(ctx context.Context, p profile.Profile, secrets Secrets) (Exit, error)
 	// Start launches the engine and returns once the exit is usable or has failed. The returned
 	// Exit is final (for example DNS pushed by the server). On failure it returns an *Error
-	// and leaves no process, adapter, or filter behind.
+	// and leaves no process, live tunnel, or filter behind. An idle device may be reused.
 	Start(ctx context.Context) (Exit, error)
 	// Stop is idempotent and terminates child processes within 5 s, then force-kills.
 	Stop(ctx context.Context) error
@@ -32,10 +32,8 @@ type Outbounder interface {
 	Outbound(ctx context.Context, p profile.Profile, secrets Secrets) (json.RawMessage, error)
 }
 
-// Releaser is an adapter that leaves something behind between reconnect attempts and removes it
-// when the session ends (003 US13: the OpenVPN network adapter). The session manager calls
-// Release once, after Stop, when the session ends or fails over to another profile; never
-// between reconnect attempts.
+// Releaser clears any session configuration the adapter keeps between reconnect attempts.
+// The session manager calls Release once, after Stop, when the session ends or fails over.
 type Releaser interface {
 	Release(ctx context.Context) error
 }

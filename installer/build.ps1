@@ -5,10 +5,10 @@
 # and Util extensions (`wix extension add -g WixToolset.Bal.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`),
 # and the engines fetched with
 # `go run ./tools/fetchengines`.
-param([string]$Version = "0.2.0")
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = "1.0.0", [string]$OutputDirectory)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
-$out = Join-Path $PSScriptRoot "out"
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot "out" }
 $bin = Join-Path $out "bin"
 $engines = Join-Path $root "engines"
 
@@ -30,16 +30,21 @@ foreach ($e in $lock.engines) {
 }
 
 # --- build the service and the GUI
-Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
+if ($OutputDirectory) {
+    # A separate build must not overwrite an existing installer or directory.
+    New-Item -ItemType Directory -Path $out | Out-Null
+} else {
+    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+}
 New-Item -ItemType Directory -Force $bin | Out-Null
 Push-Location (Join-Path $root "frontend")
 try { npm run build; if ($LASTEXITCODE) { throw "frontend build failed" } } finally { Pop-Location }
 Push-Location $root
 try {
-    go build -trimpath "-ldflags=-X main.version=$Version" -o (Join-Path $bin "vpnsvc.exe") ./cmd/vpnsvc
-    if ($LASTEXITCODE) { throw "go build vpnsvc failed" }
-    go build -trimpath "-ldflags=-H=windowsgui -X main.clientVersion=$Version" -o (Join-Path $bin "vpnui.exe") ./cmd/vpnui
-    if ($LASTEXITCODE) { throw "go build vpnui failed" }
+    go build -trimpath "-ldflags=-X main.version=$Version" -o (Join-Path $bin "splitway-svc.exe") ./cmd/vpnsvc
+    if ($LASTEXITCODE) { throw "go build splitway-svc failed" }
+    go build -trimpath "-ldflags=-H=windowsgui -X main.clientVersion=$Version" -o (Join-Path $bin "splitway-ui.exe") ./cmd/vpnui
+    if ($LASTEXITCODE) { throw "go build splitway-ui failed" }
 } finally { Pop-Location }
 
 # --- MSI, then the bundle around it

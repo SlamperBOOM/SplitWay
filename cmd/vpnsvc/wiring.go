@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,11 +27,11 @@ import (
 
 // engines locates the pinned files, all inside the install folder (feature 002): sing-box and
 // OpenVPN under engines\, the ovpn-dco driver package under engines\ovpn-dco, wintun.dll next to
-// vpnsvc.exe. Every use re-hashes the file against engines.lock (contract rule 6).
+// splitway-svc.exe. Every use re-hashes the file against engines.lock (contract rule 6).
 type engines struct {
 	lock                                     engine.Lock
 	lockErr                                  error
-	self                                     string // vpnsvc.exe: owns the in-process AmneziaWG socket (WFP permit)
+	self                                     string // splitway-svc.exe: owns the in-process AmneziaWG socket (WFP permit)
 	singBox, openVPN, tapctl, dcoInf, wintun string
 }
 
@@ -131,54 +134,67 @@ const legacyAWGService = "AmneziaWGTunnel$cvpn-awg"
 
 // staleExits removes what a crashed session or the previous version can leave (002
 // contracts/vpnsvc-install.md): engine processes started from the client's own paths only, the
-// metric-9000 exit routes on the client's adapters and on the 0.1.x OpenVPN adapter, the client's
-// OpenVPN adapter (it exists only while connected, 003 US13), and the 0.1.x AmneziaWG tunnel
-// service. The in-process AmneziaWG adapter vanishes with the process.
+// metric-9000 exit routes, OpenVPN's IP configuration, and the 0.1.x AmneziaWG tunnel service.
+// The in-process AmneziaWG adapter vanishes with the process.
 type staleExits struct {
-	routes         windows.RouteManager
-	e              engines
-	kill           func(exe string) (int, error)
-	deleteService  func(name string) (bool, error)
-	deleteAdapters func() ([]string, error)
+	routes        windows.RouteManager
+	e             engines
+	kill          func(exe string) (int, error)
+	deleteService func(name string) (bool, error)
+	resetOpenVPN  func() (bool, error)
 }
 
 func newStaleExits(routes windows.RouteManager, e engines) staleExits {
 	return staleExits{routes: routes, e: e, kill: windows.KillByPath, deleteService: windows.DeleteServiceIfExists,
-		deleteAdapters: func() ([]string, error) {
+		resetOpenVPN: func() (bool, error) {
 			if e.lockErr != nil {
-				return nil, e.lockErr
+				return false, e.lockErr
 			}
 			if err := e.lock.VerifyBinary(e.tapctl); err != nil {
-				return nil, err
+				return false, err
 			}
-			return deleteOwnAdapters(e.tapctl)
+			names, err := windows.DcoAdapters(e.tapctl)
+			if err != nil || !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, openvpn.DCOAdapter) }) {
+				return false, err
+			}
+			err = openvpn.ResetDCOAdapter()
+			return err == nil, err
 		}}
 }
 
 func (s staleExits) RemoveStale() ([]string, error) {
 	var removed []string
+	var errs []error
+	openVPNStopped := true
 	// A crashed service leaves its children running: sing-box would keep the TUN up unmanaged.
 	// Never a process from another path: it could be the user's own OpenVPN (FR-003).
 	for _, exe := range []string{s.e.singBox, s.e.openVPN} {
-		if n, _ := s.kill(exe); n > 0 {
+		n, err := s.kill(exe)
+		if n > 0 {
 			removed = append(removed, filepath.Base(exe))
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("stop %s: %w", filepath.Base(exe), err))
+			if exe == s.e.openVPN {
+				openVPNStopped = false
+			}
 		}
 	}
 	for _, alias := range []string{openvpn.DCOAdapter, awg.TunnelName, openvpn.LegacyDCOAdapter} {
 		_ = s.routes.RemoveExitRoute(alias)
 		removed = append(removed, alias+" route")
 	}
-	// The service starts with no session, so an OpenVPN adapter left now is a crashed session's.
-	deleted, err := s.deleteAdapters()
-	removed = append(removed, deleted...)
-	if err != nil {
-		return removed, fmt.Errorf("delete the OpenVPN adapter: %w", err)
-	}
-	if ok, err := s.deleteService(legacyAWGService); ok {
-		if err != nil {
-			return removed, fmt.Errorf("remove %s: %w", legacyAWGService, err)
+	if openVPNStopped {
+		if reset, err := s.resetOpenVPN(); err != nil {
+			errs = append(errs, fmt.Errorf("reset the OpenVPN adapter: %w", err))
+		} else if reset {
+			removed = append(removed, openvpn.DCOAdapter+" configuration")
 		}
+	}
+	if ok, err := s.deleteService(legacyAWGService); err != nil {
+		errs = append(errs, fmt.Errorf("remove %s: %w", legacyAWGService, err))
+	} else if ok {
 		removed = append(removed, legacyAWGService)
 	}
-	return removed, nil
+	return removed, errors.Join(errs...)
 }

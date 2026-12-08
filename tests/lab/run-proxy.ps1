@@ -86,8 +86,8 @@ try {
     $nic = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Where-Object { $ours -notcontains $_.InterfaceAlias } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1).InterfaceAlias
     Log "baseline address: $own; physical NIC '$nic'; $($links.Count) link(s)"
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
-    Start-Service Splitway
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
 
@@ -150,7 +150,7 @@ try {
             foreach ($p in $created) { $null = Rpc 'profile.delete' @{ id = $p.id } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Select-Object -Last 200) -join "`n")" } else { Log 'no service log' }
     $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -20,10 +21,16 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 	}
 	routes := &fakeRoutes{}
 	var killed, deleted []string
-	adapters := 0
+	resets := 0
 	s := staleExits{routes: routes, e: e,
-		kill:           func(exe string) (int, error) { killed = append(killed, exe); return 1, nil },
-		deleteAdapters: func() ([]string, error) { adapters++; return []string{"Splitway-OpenVPN"}, nil },
+		kill: func(exe string) (int, error) { killed = append(killed, exe); return 1, nil },
+		resetOpenVPN: func() (bool, error) {
+			if !slices.Contains(killed, e.openVPN) {
+				t.Error("reset the adapter before stopping OpenVPN")
+			}
+			resets++
+			return true, nil
+		},
 		deleteService: func(name string) (bool, error) {
 			deleted = append(deleted, name)
 			return true, nil
@@ -41,8 +48,8 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 			t.Errorf("exit route on %s not removed", alias)
 		}
 	}
-	if adapters != 1 || !slices.Contains(removed, "Splitway-OpenVPN") {
-		t.Errorf("left-over OpenVPN adapter: %d deletes, removed %v (003 US13)", adapters, removed)
+	if resets != 1 || !slices.Contains(removed, "Splitway-OpenVPN configuration") {
+		t.Errorf("OpenVPN adapter configuration: %d resets, removed %v", resets, removed)
 	}
 	if !slices.Equal(deleted, []string{"AmneziaWGTunnel$cvpn-awg"}) || !slices.Contains(removed, "AmneziaWGTunnel$cvpn-awg") {
 		t.Errorf("legacy tunnel service: deleted %v, removed %v", deleted, removed)
@@ -53,5 +60,17 @@ func TestRemoveStaleOnlyOwnThings(t *testing.T) {
 	removed, _ = s.RemoveStale()
 	if slices.Contains(removed, "AmneziaWGTunnel$cvpn-awg") {
 		t.Error("absent legacy service reported as removed")
+	}
+
+	stopError := errors.New("openvpn.exe still running")
+	s.kill = func(exe string) (int, error) {
+		if exe == e.openVPN {
+			return 0, stopError
+		}
+		return 1, nil
+	}
+	s.resetOpenVPN = func() (bool, error) { t.Error("reset a running OpenVPN adapter"); return false, nil }
+	if _, err := s.RemoveStale(); !errors.Is(err, stopError) {
+		t.Fatalf("RemoveStale error = %v, want %v", err, stopError)
 	}
 }

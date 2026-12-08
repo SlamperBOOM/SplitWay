@@ -144,8 +144,8 @@ try {
         Check 'setup /uninstall' ($x.ExitCode -in 0, 3010) "exit $($x.ExitCode)"
         if ($x.ExitCode -notin 0, 3010) { BurnLogTail $burnLog }
         Check 'Apps entry removed' (-not (Product)) ''
-        Check 'service removed' (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) ''
-        Check 'files removed' (-not (Test-Path "$dest\vpnsvc.exe")) "$dest"
+        Check 'service removed' (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) ''
+        Check 'files removed' (-not (Test-Path "$dest\splitway-svc.exe")) "$dest"
         Check 'shortcut removed' (-not (Test-Path $shortcut)) ''
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
         Check 'no engine process left' (@(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
@@ -197,22 +197,22 @@ try {
     if ($AfterReboot) {
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
         Log "booted $boot"
-        if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'the Splitway service is not installed; run the install step first' }
+        if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'the Splitway service is not installed; run the install step first' }
         # Explorer runs the Run key 1-2.5 min after logon (Shell-Core 9707); 002 runs 8-10 checked
         # before that. Wait for Explorer to start the entry, up to 5 min.
         $t0 = Get-Date
         do {
-            $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'")
-            $ran = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Shell-Core/Operational'; Id = 9708; StartTime = $boot } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vpnui' })
+            $ui = @(Get-CimInstance Win32_Process -Filter "Name='splitway-ui.exe'")
+            $ran = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Shell-Core/Operational'; Id = 9708; StartTime = $boot } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'splitway-ui' })
             if ($ui.Count -gt 0 -or $ran.Count -gt 0) { break }
             Start-Sleep 5
         } while (((Get-Date) - $t0).TotalSeconds -lt 300)
-        if ($ran.Count -gt 0 -and $ui.Count -eq 0) { Start-Sleep 2; $ui = @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'") }
+        if ($ran.Count -gt 0 -and $ui.Count -eq 0) { Start-Sleep 2; $ui = @(Get-CimInstance Win32_Process -Filter "Name='splitway-ui.exe'") }
         Check 'V15 GUI started at logon' ($ui.Count -gt 0) ("logon entry: {0}; waited {1:N0} s; Explorer done with it (9708, logged 7-30 s after the start): {2}" -f (RunValue), ((Get-Date) - $t0).TotalSeconds, $(if ($ran) { "{0:HH:mm:ss}" -f $ran[0].TimeCreated } else { 'no' }))
         Check 'V15 GUI started in the tray' (@($ui | Where-Object { $_.CommandLine -match '--tray' }).Count -gt 0) "$($ui.CommandLine -join '; ')"
         if ($ui.Count -eq 0) { # 002 clean VM run: not started, no clue why
             $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $boot } -ErrorAction SilentlyContinue |
-                Where-Object { $_.Message -match 'vpnui' } | Select-Object -First 5)
+                Where-Object { $_.Message -match 'splitway-ui' } | Select-Object -First 5)
             Log "vpnui events since boot: $(if ($ev) { ($ev | ForEach-Object { "[$($_.Id)] $($_.Message -replace '\s+', ' ')" }) -join ' | ' } else { 'none' })"
         }
         Open-Pipe
@@ -248,15 +248,15 @@ try {
         V14 ([string]$exp.result.content)
         $r = Rpc 'settings.set' @{ startWithWindows = $true; connectOnStart = $true }
         Check 'settings on' (-not $r.error -and $r.result.startWithWindows -and $r.result.connectOnStart -and $r.result.lastProfileId -eq $p.id) "$($r.error.code) $($r.error.message) last $($r.result.lastProfileId)"
-        Check 'logon entry' ((RunValue) -eq "`"$dest\vpnui.exe`" --tray") "$(RunValue)"
+        Check 'logon entry' ((RunValue) -eq "`"$dest\splitway-ui.exe`" --tray") "$(RunValue)"
         return
     }
 
     # --- remove a lab-script install (same folder, service registered by hand)
-    if ((Get-Service Splitway -ErrorAction SilentlyContinue) -and -not (Product)) {
-        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
-        if (Test-Path "$dest\vpnsvc.exe") {
-            & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+    if ((Get-Service splitway-svc -ErrorAction SilentlyContinue) -and -not (Product)) {
+        Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue
+        if (Test-Path "$dest\splitway-svc.exe") {
+            & "$dest\splitway-svc.exe" uninstall 2>&1 | Out-Null
             Log "removed the lab-script install"
         } else { # a rolled-back setup before 0.2.11 left the service registered without files
             & sc.exe delete Splitway | Out-Null
@@ -278,23 +278,24 @@ try {
     Check 'SplitwaySetup.exe' ($x.ExitCode -in 0, 3010) ("exit {0} in {1:N0} s{2}" -f $x.ExitCode, ((Get-Date) - $t0).TotalSeconds, $(if ($x.ExitCode -eq 3010) { ' (restart requested)' }))
     if ($x.ExitCode -notin 0, 3010) { BurnLogTail $burnLog; throw 'setup failed' }
 
-    $svc = Get-Service Splitway -ErrorAction SilentlyContinue
+    $svc = Get-Service splitway-svc -ErrorAction SilentlyContinue
     Check 'service installed and running' ($svc -and $svc.Status -eq 'Running') "$($svc.Status)"
     # FailureActions (SERVICE_FAILURE_ACTIONS): action array at byte 20, 8 bytes each, type 1 = restart.
     # Read from the registry because sc.exe qfailure output is localized.
-    $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Splitway' -ErrorAction SilentlyContinue).FailureActions
+    $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\splitway-svc' -ErrorAction SilentlyContinue).FailureActions
     $acts = if ($fa -and $fa.Length -ge 20) { @(for ($i = 20; $i + 8 -le $fa.Length; $i += 8) { "type $([BitConverter]::ToUInt32($fa, $i)) after $([BitConverter]::ToUInt32($fa, $i + 4)) ms" }) } else { @() }
     Check 'restart on failure' ($acts.Count -gt 0 -and $acts[0] -like 'type 1 *') ($acts -join ', ')
-    foreach ($f in 'vpnsvc.exe', 'vpnui.exe', 'wintun.dll', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll',
+    foreach ($f in 'splitway-svc.exe', 'splitway-ui.exe', 'wintun.dll', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll',
         'engines\openvpn\openvpn.exe', 'engines\openvpn\tapctl.exe', 'engines\openvpn\libcrypto-3-x64.dll', 'engines\openvpn\libssl-3-x64.dll',
         'engines\openvpn\libpkcs11-helper-1.dll', 'engines\openvpn\vcruntime140.dll', 'engines\ovpn-dco\ovpn-dco.inf',
         'licenses\README.txt', 'licenses\SOURCE-OFFER.txt') {
         Check "file $f" (Test-Path (Join-Path $dest $f)) ''
     }
     Check 'Start menu shortcut' (Test-Path $shortcut) $shortcut
-    # 003 US13: no adapter after install or upgrade (0.3.x made a permanent one); driver installed.
+    # Setup prepares one adapter for all OpenVPN profiles.
     $dcoNames = @(& "$dest\engines\openvpn\tapctl.exe" list --hwid ovpn-dco 2>$null | ForEach-Object { $f = "$_".Trim() -split "`t"; if ($f.Count -ge 2) { $f[1].Trim() } })
-    Check 'no Splitway-OpenVPN or cvpn-ovpn adapter after setup (US13)' (@($dcoNames | Where-Object { $_ -like 'Splitway-OpenVPN*' -or $_ -eq 'cvpn-ovpn' }).Count -eq 0) "ovpn-dco adapters: $($dcoNames -join ', ')"
+    $clientDco = @($dcoNames | Where-Object { $_ -like 'Splitway-OpenVPN*' -or $_ -eq 'cvpn-ovpn' })
+    Check 'exactly one Splitway-OpenVPN adapter after setup' ($clientDco.Count -eq 1 -and $clientDco[0] -eq 'Splitway-OpenVPN') "ovpn-dco adapters: $($dcoNames -join ', ')"
     $dcoRec = (Get-ItemProperty 'HKLM:\SOFTWARE\Splitway' -Name DcoDriver -ErrorAction SilentlyContinue).DcoDriver
     Check 'driver record and package in the driver store' ([bool]$dcoRec -and (Test-Path (Join-Path $env:windir "INF\$dcoRec"))) "$dcoRec"
     $oldPkgs = @(Get-ChildItem (Join-Path $env:windir 'INF') -Filter 'oem*.inf' | Where-Object { $_.Name -ne $dcoRec -and (Select-String -Path $_.FullName -Pattern 'ovpn-dco' -SimpleMatch -Quiet) })
@@ -313,7 +314,7 @@ try {
     Log "settings before: startWithWindows $($set.startWithWindows), connectOnStart $($set.connectOnStart)"
     # 003 keepRunning: on keeps the service Automatic, off leaves it Manual for the GUI to start.
     $wantStart = if ($set.keepRunning) { 'Automatic' } else { 'Manual' }
-    Check "service start type follows keepRunning ($($set.keepRunning))" ((Get-Service Splitway).StartType -eq $wantStart) "$((Get-Service Splitway).StartType)"
+    Check "service start type follows keepRunning ($($set.keepRunning))" ((Get-Service splitway-svc).StartType -eq $wantStart) "$((Get-Service splitway-svc).StartType)"
     $profiles = @((Rpc 'profile.list').result | Where-Object { $_ })
     if ($profiles.Count -eq 0) {
         foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.vpn', '.conf', '.ovpn' })) {
@@ -335,10 +336,12 @@ try {
                 ($_.Name -eq 'openvpn.exe' -and $_.ExecutablePath -like "$env:ProgramFiles\OpenVPN\*") -or
                 ($_.Name -eq 'amneziawg.exe' -and $_.CommandLine -match 'cvpn-awg') })
         Check 'no official engine process used' ($foreign.Count -eq 0) "$(($foreign | ForEach-Object { $_.Name }) -join ', ')"
+        $connectedDco = if ($q.protocol -eq 'openvpn') { Get-NetAdapter -Name Splitway-OpenVPN -ErrorAction SilentlyContinue }
         $null = Rpc 'session.disconnect'
         $null = WaitSession @('Disconnected') 15
         if ($q.protocol -eq 'openvpn') {
-            Check 'OpenVPN adapter gone after disconnect (US13)' (-not (Get-NetAdapter -Name Splitway-OpenVPN -ErrorAction SilentlyContinue)) ''
+            $idleDco = Get-NetAdapter -Name Splitway-OpenVPN -ErrorAction SilentlyContinue
+            Check 'OpenVPN adapter reused after disconnect' ($connectedDco -and $idleDco -and $idleDco.InterfaceGuid -eq $connectedDco.InterfaceGuid) "GUID $($idleDco.InterfaceGuid)"
         }
     }
     if ($InstallOnly) {
@@ -354,14 +357,14 @@ try {
 
     $r = Rpc 'settings.set' @{ startWithWindows = $true; connectOnStart = $true }
     Check 'settings on' (-not $r.error -and $r.result.startWithWindows -and $r.result.connectOnStart -and $r.result.lastProfileId -eq $p.id) "$($r.error.code) $($r.error.message) last $($r.result.lastProfileId)"
-    Check 'logon entry' ((RunValue) -eq "`"$dest\vpnui.exe`" --tray") "$(RunValue)"
+    Check 'logon entry' ((RunValue) -eq "`"$dest\splitway-ui.exe`" --tray") "$(RunValue)"
     Log "NEXT: reboot the VM, sign in, and run this script with -AfterReboot (V15)."
 } catch {
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
     $script:fails++
 } finally {
     if ($script:pipe) { $script:pipe.Dispose() }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status)"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status)"
     $log = Join-Path $data 'logs\vpnsvc.log'
     if ($script:fails -and (Test-Path $log)) { Log "service log tail:`n$((Get-Content $log -Tail 30) -join "`n")" }
     $crash = Join-Path $data 'logs\crash.log'

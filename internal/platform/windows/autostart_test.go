@@ -14,7 +14,7 @@ func TestAutostartSetAndRemove(t *testing.T) {
 		_ = registry.DeleteKey(registry.CURRENT_USER, path)
 		_ = registry.DeleteKey(registry.CURRENT_USER, `Software\SplitwayTest`)
 	})
-	a := Autostart{Root: registry.CURRENT_USER, Path: path, Name: "Splitway", Command: `"C:\Program Files\Splitway\vpnui.exe"`}
+	a := Autostart{Root: registry.CURRENT_USER, Path: path, Name: "Splitway", Command: `"C:\Program Files\Splitway\splitway-ui.exe"`}
 	if err := a.Set(true); err != nil {
 		t.Fatal(err)
 	}

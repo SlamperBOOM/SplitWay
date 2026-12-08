@@ -236,6 +236,9 @@ Added 2026-12-05 at the user's request. Spotify lost its connection with an appl
 
 ### User Story 13 - The OpenVPN adapter exists only while connected (Priority: P2)
 
+**Lifecycle in 1.0.0:** Setup creates the adapter and Splitway retains it across sessions.
+Disconnect and service recovery clear the tunnel configuration. Uninstall removes the device.
+
 Added 2026-12-07 at the user's request. Before, `vpnsvc install` created a permanent ovpn-dco adapter `Splitway-OpenVPN` that stayed in Network Connections all the time. Now the installer always installs everything (no protocol choice) and the adapter exists only while an OpenVPN session runs, like the AmneziaWG and rules adapters.
 
 **Why this priority**: A permanent adapter of a VPN client in Network Connections confuses users and other software; nothing of the client should be visible while disconnected.

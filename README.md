@@ -1,10 +1,7 @@
 # Splitway
 
-A Windows 11 VPN client built around split tunneling (called CustomVPNClient up to 0.3.4). You decide, per domain, IP address or
-range, or application, which traffic goes through the VPN and which goes directly, with a
-separate blacklist and whitelist for each profile. If the rules cannot be applied, the client
-never reports "Connected", and the kill switch keeps tunneled traffic from leaking while the
-connection is down.
+A Windows 11 VPN client for your own server or VPN provider. Choose which domains, IP ranges,
+and applications go through the VPN, and see why a target is routed that way.
 
 *По-русски:* клиент VPN для Windows 11 с раздельным туннелированием по доменам, IP-адресам и
 программам. [Руководство пользователя на русском](docs/user-guide.ru.md); интерфейс на русском
@@ -12,29 +9,30 @@ connection is down.
 
 ## Features
 
-- **Protocols**: AmneziaWG (including the 3.1 obfuscation fields) and WireGuard `.conf`, Amnezia
+- **Protocols.** AmneziaWG (including 3.1) and WireGuard `.conf`, Amnezia
   `vpn://` exports, OpenVPN `.ovpn`, and proxy share links: VLESS (TLS, Reality; tcp, ws, grpc,
   http/2), VMess, Trojan, Shadowsocks (AEAD, 2022) and Hysteria2.
-- **Split tunneling**: off, blacklist (listed targets go directly) or whitelist (only listed
-  targets use the VPN); rules for domains, wildcard domains, IPs, CIDR ranges and applications;
-  the most specific rule wins; rule changes apply in seconds without reconnecting; a check on
-  the Status screen shows which rule decides for a site, address or program.
-- **Ready-made lists**: Russian sites, Russian IP ranges (from RIPE NCC data) and services blocked
-  in Russia, applied in one step and kept apart from your own rules.
-- **Fail-closed**: kill switch per profile (Windows Filtering Platform), no DNS or IPv6 leaks,
-  automatic reconnect after drops, network changes and sleep, clean recovery after a crash.
-- **Subscriptions**: Happ-style subscription URLs with title, traffic and expiry, refreshed on
+- **Split tunneling.** A profile can share a blacklist or whitelist policy with other profiles.
+  A blacklist sends listed traffic directly. A whitelist sends listed traffic through the VPN.
+  A profile without a policy tunnels internet traffic. Local network access stays direct, with
+  exceptions for VPN DNS, tunnel subnets, and private ranges explicitly included in a whitelist.
+  Rule edits apply without reconnecting.
+- **Ready-made lists.** Russian sites, Russian IP ranges (from RIPE NCC data), and services blocked
+  in Russia. Import presets into a policy alongside your own rules.
+- **Connection protection.** A per-profile kill switch uses Windows Filtering Platform to block
+  tunneled traffic during a drop. The client reconnects after drops, network changes, and sleep,
+  and cleans up network state after a crash.
+- **Subscriptions.** Happ-style subscription URLs with title, traffic and expiry, refreshed on
   the provider's schedule; profiles keep their settings across refreshes.
-- **Latency and failover**: real delay through proxy profiles and the connected tunnel, ping for
+- **Latency and failover.** Real delay through proxy profiles and the connected tunnel, ping for
   the others; an optional backup profile after three failed reconnects.
-- **Tray and notifications**: connect, switch and disconnect from the tray; notifications when the
+- **Tray and notifications.** Connect, switch and disconnect from the tray; notifications when the
   connection drops, comes back or fails; optional start with Windows and connect on start.
-- **Encrypted backup**: profiles, keys, policies, rule lists and settings in one file, AES-256-GCM
+- **Encrypted backup.** Profiles, keys, policies, rule lists and settings in one file, AES-256-GCM
   under an Argon2id key from your password.
-- **Private**: no telemetry and no network calls you did not configure; keys and passwords are
-  stored with Windows DPAPI and never shown in the window or the logs.
-- **Self-contained**: one setup file; no separate OpenVPN or AmneziaWG program is installed, and
-  the client's network adapters exist only while connected.
+- **Private.** Splitway collects no telemetry. Keys and passwords are stored with Windows DPAPI.
+- **Self-contained.** The installer includes the protocol engines and network drivers. Setup
+  creates `Splitway-OpenVPN`. The client reuses it across connections and removes it on uninstall.
 
 ## Requirements
 
@@ -44,20 +42,19 @@ connection is down.
 
 ## Install
 
-Download `SplitwaySetup.exe` from the releases of this repository and run it. Update by
-running a newer setup over the installed one; remove the client in **Settings → Apps**. The
-setup is not code-signed yet, so Windows SmartScreen may ask for confirmation.
+Run `SplitwaySetup.exe` from a GitHub release or a Windows installer workflow artifact. Run a
+newer installer to update the client. Use **Settings → Apps** to uninstall it. The unsigned
+installer may prompt for confirmation in Windows SmartScreen.
 
 Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.ru.md)).
 
 ## How it works
 
-- `vpnsvc.exe` is a Windows service running as LocalSystem. It owns all networking: it runs the
-  engines, applies the Windows Filtering Platform kill switch, keeps profiles and keys
-  (encrypted with DPAPI), and serves a typed JSON protocol on a local named pipe.
-- `vpnui.exe` is the unprivileged window and tray icon (Wails v3, React). It only talks to the
+- `splitway-svc.exe` is a Windows service running as LocalSystem. It runs the engines, applies the
+  kill switch, stores profiles and keys, and provides a local named pipe for the interface.
+- `splitway-ui.exe` is the unprivileged window and tray icon (Wails v3, React). It only talks to the
   service over the pipe.
-- Engines: AmneziaWG runs inside the service through `amneziawg-go` and Wintun; OpenVPN 2.7 runs
+- AmneziaWG runs inside the service through `amneziawg-go` and Wintun. OpenVPN runs
   as a separate `openvpn.exe` with the ovpn-dco driver; sing-box runs as a separate process and
   does the routing: a TUN adapter takes the traffic and sends each connection to the VPN exit or
   directly, by the policy's rules. Proxy protocols are sing-box outbounds.
@@ -78,24 +75,18 @@ Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.r
 
 ## Build from source
 
-Needs Go 1.26 or later, Node.js, and for the installer the .NET SDK (WiX 5).
+On Windows, install Go 1.26 or newer, Node.js 24, and the .NET 6 SDK for WiX 5.
 
 ```powershell
-# Fetch the pinned engine binaries into engines/bin/ and check them against engines.lock
-go run ./tools/fetchengines
-
-# Merge gate: go vet, golangci-lint, go test ./..., frontend typecheck, licence notices
-./tools/check.ps1
-
-# Installer: builds the service, the GUI and the frontend, then the MSI and the setup bundle
-# installer/out/SplitwaySetup.exe
-powershell -File installer/build.ps1 -Version 0.4.0
+.\build-installer.bat
 ```
 
-`build-installer.bat [version]` does the same from a clean checkout and installs WiX, its
-extensions, the frontend packages and the engines when they are missing. `-Version` is the only
-version that counts: it goes into both executables, the MSI and the bundle;
-`frontend/package.json` stays at `0.0.0` on purpose.
+The batch file installs the build dependencies, fetches the pinned engines, and writes
+`installer/out/SplitwaySetup.exe`. The default version is **1.0.0**. Pass a version as the first
+argument to stamp both executables, the MSI, and the installer bundle.
+
+Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
+license notices.
 
 Tests that change routes and firewall filters (`tests/leak`, `tests/lab`) run only in a virtual
 machine, see [docs/test-lab.md](docs/test-lab.md).
@@ -108,17 +99,16 @@ go run ./tools/notices
 
 ## Release
 
-1. Build with the new version and run `tools/check.ps1`.
-2. Run the lab regression (`tests/lab/run-t106.ps1`) in the VM.
-3. Tag the commit `v<version>` and publish `installer/out/SplitwaySetup.exe` as a GitHub
-   release with that tag.
+Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions. Leave `tag`
+empty to get `SplitwaySetup.exe` as a workflow artifact, available for one day. Enter a tag such
+as `v1.0.0` to build that version and attach the installer to a draft GitHub release.
 
 ## Service commands
 
 ```powershell
-vpnsvc install     # register the Windows service (administrator; the installer does this)
-vpnsvc uninstall
-vpnsvc --repair    # remove stale filters and adapters and restore the network
+splitway-svc install     # register the service and prepare the OpenVPN driver and adapter
+splitway-svc uninstall
+splitway-svc --repair    # clean up leftover VPN network state
 ```
 
 ## License

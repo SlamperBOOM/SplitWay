@@ -1,0 +1,103 @@
+name: Build installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag for a draft release (leave empty for an artifact only)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag
+        if: inputs.tag != ''
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a version tag vX.Y.Z' }
+          $existingTag = git tag --list -- $env:RELEASE_TAG
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($existingTag) {
+            $tagCommit = git rev-list -n 1 "refs/tags/$env:RELEASE_TAG"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($tagCommit -ne $env:GITHUB_SHA) { throw 'The release tag points to a different commit' }
+          }
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          $wixDir = Join-Path $env:RUNNER_TEMP 'splitway-wix'
+          dotnet tool install wix --version 5.0.2 --tool-path $wixDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $wixDir
+
+      - name: Build installer
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:RELEASE_TAG) {
+            $version = $env:RELEASE_TAG.Substring(1)
+            .\build-installer.bat $version
+          } else {
+            .\build-installer.bat
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $built = (Get-Item -LiteralPath 'installer/out/SplitwaySetup.exe').VersionInfo.ProductVersion
+          if ($built -notmatch '^\d+\.\d+\.\d+$' -or ($version -and $built -ne $version)) {
+            throw "Unexpected installer version: $built"
+          }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-Windows
+          path: installer/out/SplitwaySetup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    if: inputs.tag != ''
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installers-Windows
+          path: dist
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release create "$RELEASE_TAG" dist/SplitwaySetup.exe --draft --title "$RELEASE_TAG" --generate-notes --target "$GITHUB_SHA"

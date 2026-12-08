@@ -31,10 +31,10 @@ import (
 )
 
 // version is stamped by installer/build.ps1 (-X main.version).
-var version = "0.1.0-dev"
+var version = "1.0.0-dev"
 
-const usage = `usage: vpnsvc <command>
-  install     register the service, the ovpn-dco driver and adapter (administrator)
+const usage = `usage: splitway-svc <command>
+  install     register the service and install the OpenVPN driver and adapter (administrator)
   uninstall   remove the service, adapter and (if unshared) driver (administrator)
   purge       delete the data folder: profiles, keys, rules, settings, logs (administrator)
   run         run the service (used by the service manager; in a console for debugging)
@@ -46,7 +46,7 @@ func main() {
 		cmd = os.Args[1]
 	}
 	if err := dispatch(cmd); err != nil {
-		fmt.Fprintln(os.Stderr, "vpnsvc:", err)
+		fmt.Fprintln(os.Stderr, "splitway-svc:", err)
 		os.Exit(1)
 	}
 }
@@ -295,10 +295,10 @@ func run(ctx context.Context) error {
 	return err
 }
 
-// guiAutostart is the logon entry for vpnui.exe, which ships next to vpnsvc.exe.
+// guiAutostart is the logon entry for the GUI next to the service executable.
 func guiAutostart() windows.Autostart {
 	exe, _ := os.Executable()
-	return windows.GUIAutostart(filepath.Join(filepath.Dir(exe), "vpnui.exe"))
+	return windows.GUIAutostart(filepath.Join(filepath.Dir(exe), "splitway-ui.exe"))
 }
 
 // systemLookup resolves through the Windows resolver. While connected that query enters the TUN

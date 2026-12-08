@@ -89,7 +89,7 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US7 MTU run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 $nic = $null; $oldMtu = $null; $test = $null
 try {
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: run run-installer.ps1 -InstallOnly first' }
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: run run-installer.ps1 -InstallOnly first' }
     $own = Ip
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
     $ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
@@ -113,7 +113,7 @@ try {
     $copy = Join-Path $tmp 'awg-no-mtu.conf'
     [IO.File]::WriteAllText($copy, $conf)
     Log "config from $($src.Name): MTU line removed $hadMtu; copy in $copy"
-    Start-Service Splitway
+    Start-Service splitway-svc
     Open-Pipe
     $r = Rpc 'profile.import' @{ content = $conf; sourceName = 'MTU test.conf' }
     if ($r.error) { throw "import: $($r.error.code) $($r.error.message)" }

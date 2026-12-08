@@ -100,8 +100,8 @@ function WaitSession([string[]]$states, [int]$seconds) {
     return $s
 }
 function EnsureService {
-    if ((Get-Service Splitway -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service Splitway -ErrorAction SilentlyContinue }
-    (Get-Service Splitway).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+    if ((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service splitway-svc -ErrorAction SilentlyContinue }
+    (Get-Service splitway-svc).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
 }
 
 Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
@@ -112,12 +112,12 @@ try {
         $state = Get-Content $stateFile -Raw | ConvertFrom-Json
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
         Check 'rebooted after part 1' ($boot -gt [datetime]$state.rebootAt) ("boot {0:HH:mm:ss}" -f $boot)
-        $svc = Get-Service Splitway
+        $svc = Get-Service splitway-svc
         Check 'start type Automatic (keepRunning on)' ($svc.StartType -eq 'Automatic') "$($svc.StartType)"
         Check 'service running after boot without the app' ($svc.Status -eq 'Running') "$($svc.Status)"
-        $sp = Get-Process vpnsvc -ErrorAction SilentlyContinue | Select-Object -First 1
+        $sp = Get-Process splitway-svc -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($sp) {
-            $gui = Get-Process vpnui -ErrorAction SilentlyContinue | Select-Object -First 1
+            $gui = Get-Process splitway-ui -ErrorAction SilentlyContinue | Select-Object -First 1
             # Started by Windows at boot, not by the app at sign-in.
             $byBoot = ($sp.StartTime - $boot).TotalSeconds -lt 180 -and (-not $gui -or $sp.StartTime -le $gui.StartTime)
             Check 'service started by Windows' $byBoot ("{0:N0} s after boot{1}" -f ($sp.StartTime - $boot).TotalSeconds, $(if ($gui) { ", app {0:N0} s after boot" -f ($gui.StartTime - $boot).TotalSeconds } else { ', app not running' }))
@@ -132,7 +132,7 @@ try {
         $null = WaitSession @('Disconnected') 20
         $null = Rpc 'settings.set' @{ keepRunning = [bool]$state.keepRunning }
         $want = if ($state.keepRunning) { 'Automatic' } else { 'Manual' }
-        Check "keepRunning restored to $($state.keepRunning)" ((Get-Service Splitway).StartType -eq $want) "$((Get-Service Splitway).StartType)"
+        Check "keepRunning restored to $($state.keepRunning)" ((Get-Service splitway-svc).StartType -eq $want) "$((Get-Service splitway-svc).StartType)"
         Close-Pipe
         Remove-Item $stateFile -Force
         Diagnostics
@@ -174,7 +174,7 @@ try {
     $keep = [bool](Rpc 'settings.get').keepRunning
     if (Test-Path $stateFile) { $keep = [bool](Get-Content $stateFile -Raw | ConvertFrom-Json).keepRunning } # an earlier part 1 that did not reach part 2
     $null = Rpc 'settings.set' @{ keepRunning = $true }
-    Check 'start type Automatic before the reboot' ((Get-Service Splitway).StartType -eq 'Automatic') "$((Get-Service Splitway).StartType)"
+    Check 'start type Automatic before the reboot' ((Get-Service splitway-svc).StartType -eq 'Automatic') "$((Get-Service splitway-svc).StartType)"
     Close-Pipe
     @{ keepRunning = $keep; rebootAt = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content $stateFile -Encoding UTF8
     Diagnostics

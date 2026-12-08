@@ -2,7 +2,7 @@
 # Setup over a running window, and uninstall with and without the user's data. Run INSIDE the lab
 # VM from an elevated PowerShell, with Splitway already installed by an earlier setup:
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\upgrade\run-upgrade.ps1
-# 1. Starts vpnui.exe, runs the new SplitwaySetup.exe /quiet over the installed version:
+# 1. Starts splitway-ui.exe, runs the new SplitwaySetup.exe /quiet over the installed version:
 #    exit 0 (no restart), the window was closed, no file of the client waits for a reboot, the
 #    bundle reports the new version, the service runs.
 # 2. Runs the same setup again over itself: still exit 0 and the service runs.
@@ -42,7 +42,7 @@ function Entries {
     })
 }
 function Pending { @((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations | Where-Object { $_ -match 'Splitway' }) }
-function ServiceRunning { (Get-Service Splitway -ErrorAction SilentlyContinue).Status -eq 'Running' }
+function ServiceRunning { (Get-Service splitway-svc -ErrorAction SilentlyContinue).Status -eq 'Running' }
 # Data files that hold the user's state (logs change on every run and are left out).
 function DataFiles { @(Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\logs\\' } | ForEach-Object { $_.FullName.Substring($data.Length) } | Sort-Object) }
 
@@ -67,7 +67,7 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "upgrade run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 try {
     $before = Product
-    if (-not $before) { throw 'install Splitway with an earlier SplitwaySetup.exe first' }
+    if (-not $before -or -not (Test-Path (Join-Path $dest 'splitway-ui.exe'))) { throw 'install an earlier Splitway build with splitway-ui.exe first' }
     $script:setup = Join-Path $env:TEMP 'SplitwaySetup.exe' # msiexec refuses packages on \\tsclient
     Copy-Item "$bundle\SplitwaySetup.exe" $script:setup -Force
     $want = (Get-Item $script:setup).VersionInfo.ProductVersion
@@ -77,16 +77,16 @@ try {
     Log "Apps entries before: $((Entries) -join '; ')"
 
     # --- 1. setup over a running window
-    Start-Process (Join-Path $dest 'vpnui.exe')
+    Start-Process (Join-Path $dest 'splitway-ui.exe')
     Start-Sleep 5
-    Check 'window running before setup' ([bool](Get-Process vpnui -ErrorAction SilentlyContinue)) ''
+    Check 'window running before setup' ([bool](Get-Process splitway-ui -ErrorAction SilentlyContinue)) ''
     $null = Setup 'setup over a running window' @()
     # The very setup that is installed has nothing to replace: Burn runs no MSI and leaves the
     # window alone. A rebuilt setup of the same version is a new bundle and must close it.
     if ((Product).PSChildName -eq $before.PSChildName) {
         Log 'SKIP window closed by setup: this exact setup is already installed, nothing was replaced (install an older or rebuilt one first to test this)'
     } else {
-        Check 'window closed by setup' (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) ''
+        Check 'window closed by setup' (-not (Get-Process splitway-ui -ErrorAction SilentlyContinue)) ''
     }
     $pend = Pending
     Check 'no file waits for a reboot' ($pend.Count -eq 0) $(if ($pend.Count) { $pend -join '; ' } else { 'none' })
@@ -106,7 +106,7 @@ try {
     # --- 3. uninstall keeps the data
     Uninstall 'uninstall (keep data)' @()
     Check 'data kept' ((DataFiles).Count -gt 0 -and (Compare-Object $files (DataFiles)) -eq $null) "$((DataFiles).Count) files"
-    Check 'program files gone' (-not (Test-Path (Join-Path $dest 'vpnsvc.exe'))) ''
+    Check 'program files gone' (-not (Test-Path (Join-Path $dest 'splitway-svc.exe'))) ''
     Check 'desktop shortcut removed' (-not (Test-Path $desktopLink)) ''
     $null = Setup 'reinstall without desktop shortcut' @('DesktopShortcut=0')
     Check 'no desktop shortcut when unticked' (-not (Test-Path $desktopLink)) ''

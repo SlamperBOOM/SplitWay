@@ -40,10 +40,10 @@ function Leftovers {
     "engine processes $p, TUN $tun"
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
-        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
-        & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+    if ($setupInstalled) { Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service splitway-svc -ErrorAction SilentlyContinue) {
+        Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue
+        & "$dest\splitway-svc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
 }
@@ -109,11 +109,11 @@ try {
     if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
+        Copy-Item "$bundle\splitway-svc.exe", "$bundle\splitway-ui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
-        Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+        Log "install: $((& "$dest\splitway-svc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }
-    Start-Service Splitway
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
     $h = Rpc 'hello' @{ clientVersion = 'lab-us3' }
@@ -216,7 +216,7 @@ try {
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     if ($pol -and $script:pipe) { try { $pol = SetMode $pol 'off'; Log "policy back to mode $($pol.mode)" } catch { Log "restoring mode off failed: $_" } }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); $(Leftovers)"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); $(Leftovers)"
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40) -join "`n")" } else { Log 'no service log' }
     try {

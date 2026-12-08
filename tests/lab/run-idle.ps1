@@ -41,7 +41,7 @@ function Rpc([string]$method, $params) {
 
 try {
     $install = Join-Path $env:ProgramFiles 'Splitway'
-    if ((Get-Service Splitway -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service Splitway; Start-Sleep 2 }
+    if ((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status -ne 'Running') { Start-Service splitway-svc; Start-Sleep 2 }
     Open-Pipe
     $null = Rpc 'hello' @{ clientVersion = 'lab-idle' }
     $null = Rpc 'session.disconnect'
@@ -51,20 +51,20 @@ try {
     if ($set.updateCheck -eq 'on' -or $set.presetUpdates -or $subs.Count) { Log 'NOTE: an opt-in network feature is on; its own traffic is expected and listed' }
     $script:pipe.Dispose()
 
-    if (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) {
-        Start-Process (Join-Path $install 'vpnui.exe') -ArgumentList '--tray'
-        Log 'started vpnui.exe --tray'
+    if (-not (Get-Process splitway-ui -ErrorAction SilentlyContinue)) {
+        Start-Process (Join-Path $install 'splitway-ui.exe') -ArgumentList '--tray'
+        Log 'started splitway-ui.exe --tray'
         Start-Sleep 10
     }
     $seen = @{}
     $until = (Get-Date).AddMinutes($Minutes)
     Log "watching for $Minutes min"
     while ((Get-Date) -lt $until) {
-        $ui = @(Get-Process vpnui -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $ui = @(Get-Process splitway-ui -ErrorAction SilentlyContinue | ForEach-Object Id)
         $procs = @{}
         foreach ($p in Get-CimInstance Win32_Process) {
-            $mine = $p.Name -in 'vpnsvc.exe', 'vpnui.exe', 'sing-box.exe', 'openvpn.exe'
-            # WebView2 runs the GUI in msedgewebview2.exe processes started by vpnui.exe.
+            $mine = $p.Name -in 'splitway-svc.exe', 'splitway-ui.exe', 'sing-box.exe', 'openvpn.exe'
+            # WebView2 runs the GUI in msedgewebview2.exe processes started by splitway-ui.exe.
             if (-not $mine -and $p.Name -eq 'msedgewebview2.exe' -and $p.CommandLine -match 'Splitway|vpnui') { $mine = $true }
             if (-not $mine -and $p.ParentProcessId -in $ui) { $mine = $true }
             if ($mine) { $procs[[int]$p.ProcessId] = $p.Name }

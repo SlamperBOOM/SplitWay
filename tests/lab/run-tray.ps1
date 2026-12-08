@@ -18,7 +18,7 @@ $res = Join-Path $lab ("results\tray-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
 $fwRule = 'CVPN-tray-server-down'
-$engineBins = @("$dest\engines\openvpn\openvpn.exe", "$dest\vpnsvc.exe")
+$engineBins = @("$dest\engines\openvpn\openvpn.exe", "$dest\splitway-svc.exe")
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 function Check([string]$what, [bool]$ok, [string]$detail) {
@@ -47,7 +47,7 @@ function DropEngine([string]$protocol) {
 
 # Through Explorer, so the app runs as the signed-in user, not elevated like this script: the
 # service start from the app must work with the user's own rights.
-function StartGui { Start-Process explorer.exe (Join-Path $dest 'vpnui.exe'); Start-Sleep 5 }
+function StartGui { Start-Process explorer.exe (Join-Path $dest 'splitway-ui.exe'); Start-Sleep 5 }
 
 # --- pipe client (same protocol as the GUI)
 $script:pipe = $null; $script:id = 0
@@ -87,7 +87,7 @@ Log "tray run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 $p = $null; $origKill = $null; $origKeep = $null
 try {
     Block $false
-    if (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) { StartGui }
+    if (-not (Get-Process splitway-ui -ErrorAction SilentlyContinue)) { StartGui }
     Open-Pipe
     $origKeep = [bool](Rpc 'settings.get').result.keepRunning
     $null = Rpc 'session.disconnect'
@@ -126,25 +126,25 @@ try {
 
     # "Keep VPN running after Quit" on: Quit closes only the app.
     $null = Rpc 'settings.set' @{ keepRunning = $true }
-    Check 'start type Automatic with keepRunning on' ((Get-Service Splitway).StartType -eq 'Automatic') "$((Get-Service Splitway).StartType)"
+    Check 'start type Automatic with keepRunning on' ((Get-Service splitway-svc).StartType -eq 'Automatic') "$((Get-Service splitway-svc).StartType)"
     Ask 'quit, keep running on' @('click "Quit" in the tray menu: no question; the tray icon goes away')
-    Check 'app gone' (-not (Get-Process vpnui -ErrorAction SilentlyContinue)) ''
+    Check 'app gone' (-not (Get-Process splitway-ui -ErrorAction SilentlyContinue)) ''
     Check 'still connected after Quit (keepRunning on)' ((Rpc 'session.status').state -eq 'Connected') ''
     StartGui
     Ask 'app back' @('the window opens; the tray icon is green ("go" look), Status shows Connected')
 
     # Off: Quit disconnects and stops the service; opening the app starts it again (no UAC prompt).
     $null = Rpc 'settings.set' @{ keepRunning = $false }
-    Check 'start type Manual with keepRunning off' ((Get-Service Splitway).StartType -eq 'Manual') "$((Get-Service Splitway).StartType)"
+    Check 'start type Manual with keepRunning off' ((Get-Service splitway-svc).StartType -eq 'Manual') "$((Get-Service splitway-svc).StartType)"
     Ask 'quit, keep running off' @('click "Quit" in the tray menu: no question; the tray icon goes away')
     $script:pipe.Dispose(); $script:pipe = $null
     $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Service Splitway).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-    Check 'service stopped by Quit' ((Get-Service Splitway).Status -eq 'Stopped') "$((Get-Service Splitway).Status)"
+    while ((Get-Service splitway-svc).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check 'service stopped by Quit' ((Get-Service splitway-svc).Status -eq 'Stopped') "$((Get-Service splitway-svc).Status)"
     StartGui
     $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Service Splitway).Status -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
-    Check 'service started by the app (no UAC prompt)' ((Get-Service Splitway).Status -eq 'Running') "$((Get-Service Splitway).Status)"
+    while ((Get-Service splitway-svc).Status -ne 'Running' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    Check 'service started by the app (no UAC prompt)' ((Get-Service splitway-svc).Status -eq 'Running') "$((Get-Service splitway-svc).Status)"
     Open-Pipe
     Ask 'app started the service' @('no UAC prompt appeared; the window opens, the tray icon is grey (Disconnected) within 5 s')
     $null = Rpc 'session.connect' @{ profileId = $p.id }
@@ -155,21 +155,21 @@ try {
     Ask 'user disconnect' @('no notification', 'icon: grey; menu has "Connect ' + $p.name + '"')
 
     $script:pipe.Dispose(); $script:pipe = $null
-    Stop-Service Splitway -Force
+    Stop-Service splitway-svc -Force
     Ask 'service stopped' @('within 5 s: icon with the "down" look; tooltip "Splitway: Service not reachable"',
         'menu: "Service not reachable" (greyed), "Start service", "Open", "Quit"; no Connect or Profiles',
         'click "Start service": no UAC prompt; the icon turns grey (Disconnected) within 5 s')
-    Check 'service running after "Start service"' ((Get-Service Splitway).Status -eq 'Running') ''
+    Check 'service running after "Start service"' ((Get-Service splitway-svc).Status -eq 'Running') ''
     Open-Pipe
 } catch {
     Check 'run' $false "$_"
     # A broken pipe mid-run: was the service stopped (Quit with keepRunning off) or did it crash?
-    Log ("service {0}, start type {1}; vpnui {2}" -f (Get-Service Splitway).Status, (Get-Service Splitway).StartType,
-        $(if ($g = Get-Process vpnui -ErrorAction SilentlyContinue) { "running since {0:HH:mm:ss}" -f ($g | Select-Object -First 1).StartTime } else { 'not running' }))
+    Log ("service {0}, start type {1}; vpnui {2}" -f (Get-Service splitway-svc).Status, (Get-Service splitway-svc).StartType,
+        $(if ($g = Get-Process splitway-ui -ErrorAction SilentlyContinue) { "running since {0:HH:mm:ss}" -f ($g | Select-Object -First 1).StartTime } else { 'not running' }))
 } finally {
     Block $false
     Enable-NetAdapter -Name Splitway-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue
-    if ((Get-Service Splitway).Status -ne 'Running') { Start-Service Splitway }
+    if ((Get-Service splitway-svc).Status -ne 'Running') { Start-Service splitway-svc }
     try {
         if (-not $script:pipe) { Open-Pipe }
         $null = Rpc 'session.disconnect'

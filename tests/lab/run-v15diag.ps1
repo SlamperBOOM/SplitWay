@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\002\run-v15diag.ps1 -Arm
 #   (reboot, log on, wait 2 minutes)
 #   powershell -ExecutionPolicy Bypass -File <lab>\run\002\run-v15diag.ps1 -Read
-# -Arm points the HKLM Run value at a wrapper that starts vpnui.exe --tray the way the logon entry
+# -Arm points the HKLM Run value at a wrapper that starts splitway-ui.exe --tray the way the logon entry
 # does and logs to %LOCALAPPDATA%\CVPN-diag\logon.log: who ran it, other vpnui processes, the exit
 # code and stderr. -Read prints that log and the Shell-Core events for the Run key (did Windows
 # start the command at all), then removes the Run value and the wrapper. Writes
@@ -19,13 +19,13 @@ $lab = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $res = Join-Path $lab ("results\v15diag-{0:yyyyMMdd-HHmmss}.txt" -f (Get-Date))
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
 
-$exe = Join-Path $env:ProgramFiles 'Splitway\vpnui.exe'
+$exe = Join-Path $env:ProgramFiles 'Splitway\splitway-ui.exe'
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $dir = Join-Path $env:ProgramData 'CVPN-diag' # admin-owned: the logon user can read, not change it
 $wrapper = Join-Path $dir 'logon.ps1'
 $userLog = Join-Path $env:LOCALAPPDATA 'CVPN-diag\logon.log'
 
-function Procs { @(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'" | ForEach-Object { "pid $($_.ProcessId) session $($_.SessionId) started $($_.CreationDate): $($_.CommandLine)" }) -join '; ' }
+function Procs { @(Get-CimInstance Win32_Process -Filter "Name='splitway-ui.exe'" | ForEach-Object { "pid $($_.ProcessId) session $($_.SessionId) started $($_.CreationDate): $($_.CommandLine)" }) -join '; ' }
 function Events([hashtable]$f, [string]$title) {
     $ev = @(Get-WinEvent -FilterHashtable $f -ErrorAction SilentlyContinue | Sort-Object TimeCreated)
     Log "${title}: $($ev.Count)"
@@ -40,7 +40,7 @@ if ($History) {
     Events @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Winlogon'; Id = 7001, 7002; StartTime = $since } 'Winlogon logon (7001) / logoff (7002)'
     Events @{ LogName = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id = 21, 23, 24, 25; StartTime = $since } 'sessions: logon 21, logoff 23, disconnect 24, reconnect 25'
     Events @{ LogName = 'Microsoft-Windows-Shell-Core/Operational'; Id = 9705, 9706, 9707, 9708; StartTime = $since } 'Shell-Core Run key events'
-    $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001, 1002, 1026; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vpnui' })
+    $crash = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001, 1002, 1026; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'splitway-ui' })
     Log "Application crash/hang events about vpnui: $($crash.Count)"
     $crash | ForEach-Object { Log ("  {0:MM-dd HH:mm:ss} [{1}] {2}" -f $_.TimeCreated, $_.Id, (($_.Message -replace '\s+', ' ') -replace '^(.{400}).*', '$1')) }
     Log "done. Results: $res"
@@ -59,8 +59,8 @@ try {
     $admin = ([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     L "wrapper started: $($me.Name), session $((Get-Process -Id $PID).SessionId), elevated $admin, boot $((Get-CimInstance Win32_OperatingSystem).LastBootUpTime)"
     L "explorer: $(@(Get-Process explorer -ErrorAction SilentlyContinue | ForEach-Object { "pid $($_.Id) session $($_.SessionId) started $($_.StartTime)" }) -join '; ')"
-    L "vpnui before start: $(@(Get-CimInstance Win32_Process -Filter "Name='vpnui.exe'" | ForEach-Object { "pid $($_.ProcessId) session $($_.SessionId): $($_.CommandLine)" }) -join '; ')"
-    $exe = Join-Path $env:ProgramFiles 'Splitway\vpnui.exe'
+    L "vpnui before start: $(@(Get-CimInstance Win32_Process -Filter "Name='splitway-ui.exe'" | ForEach-Object { "pid $($_.ProcessId) session $($_.SessionId): $($_.CommandLine)" }) -join '; ')"
+    $exe = Join-Path $env:ProgramFiles 'Splitway\splitway-ui.exe'
     $out = Join-Path (Split-Path $log) 'vpnui-out.txt'; $err = Join-Path (Split-Path $log) 'vpnui-err.txt'
     $p = Start-Process $exe -ArgumentList '--tray' -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     L "vpnui started: pid $($p.Id)"

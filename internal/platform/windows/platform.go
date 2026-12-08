@@ -49,7 +49,7 @@ type RouteManager interface {
 
 // AdapterManager finds and removes virtual adapters this app's engines created.
 type AdapterManager interface {
-	// RemoveStale deletes leftover TUN and OpenVPN adapters created by this app.
+	// RemoveStale cleans up the app's network state after a service crash.
 	RemoveStale() (removed []string, err error)
 }
 

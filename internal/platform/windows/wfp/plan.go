@@ -20,7 +20,7 @@ type Input struct {
 	TunInterface string   // data-plane TUN adapter alias; user traffic may leave only through it
 	ExitHasIPv6  bool     // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
 	// ProbeTargets are the profiles' server addresses: ICMP echo requests may go to them for the
-	// latency check (FR-017), and nothing else. Not bound to vpnsvc.exe: echo requests sent with
+	// latency check (FR-017), and nothing else. Not bound to splitway-svc.exe: echo requests sent with
 	// IcmpSendEcho2 did not match an application condition (003 lab run, T084).
 	ProbeTargets []netip.Addr
 }

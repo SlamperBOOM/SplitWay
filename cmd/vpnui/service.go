@@ -25,7 +25,7 @@ import (
 )
 
 // clientVersion is stamped by installer/build.ps1 (-X main.clientVersion).
-var clientVersion = "0.1.0-dev"
+var clientVersion = "1.0.0-dev"
 
 // Link describes the GUI's connection to the privileged service.
 type Link struct {

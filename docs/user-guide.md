@@ -41,14 +41,10 @@ Licences of the included components, and where to get the source of the GPL ones
 
 ### Network adapters
 
-The client adds network adapters only while a VPN is connected, and removes them when it
-disconnects, so nothing of it stays in Network Connections while you are not connected:
-
-- `Splitway-Rules`: the split-tunneling adapter of the routing engine, for every protocol.
-- `Splitway-AmneziaWG`: while an AmneziaWG profile is connected.
-- `Splitway-OpenVPN`: while an OpenVPN profile is connected. It stays between reconnect
-  attempts after a drop and goes when the session ends. If the service stops unexpectedly, the
-  adapter is removed the next time it starts.
+- `Splitway-Rules` is the split-tunneling adapter used during a VPN session.
+- `Splitway-AmneziaWG` is the adapter used while an AmneziaWG profile is connected.
+- The installer creates `Splitway-OpenVPN`. Splitway reuses it across connections and clears
+  the tunnel settings at disconnect. The adapter stays in Network Connections until uninstall.
 
 The ovpn-dco driver that OpenVPN needs stays installed and is removed with the program. If it was
 removed by hand, connecting an OpenVPN profile says the driver is missing: repair the installation
@@ -254,7 +250,7 @@ rejected login stops retrying and shows the error. **Stop reconnecting** ends th
 
 If the service stops unexpectedly, Windows restarts it. With the kill switch on, the block stays
 in place until the restarted service cleans up, so nothing leaks in between. To clean up by
-hand, run `vpnsvc.exe --repair` as administrator.
+hand, run `splitway-svc.exe --repair` as administrator.
 
 ## IPv6
 

@@ -46,9 +46,10 @@ type Adapter struct {
 	Prefixes        func(alias string) ([]netip.Prefix, error) // the adapter's subnets once connected
 	Log             *slog.Logger                               // management lines during start (they carry no secrets)
 
-	adapterExists func(alias string) bool
+	adapterExists func() (bool, error)
+	resetAdapter  func() error
 	runTapctl     func(ctx context.Context, bin string, args ...string) error
-	adapterWait   time.Duration // bound for the adapter to appear or vanish after tapctl
+	adapterWait   time.Duration // bound for the adapter to appear after tapctl
 	adapterPoll   time.Duration
 
 	mu       sync.Mutex
@@ -69,19 +70,20 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		StartProc:   engine.StartProcess,
-		PickPort:    freePort,
-		Prefixes:    windows.AdapterPrefixes,
-		Log:         slog.Default(),
-		events:      make(chan engine.Event, 256),
-		runTapctl:   runHidden,
-		adapterWait: 15 * time.Second,
-		adapterPoll: 200 * time.Millisecond,
+		StartProc:    engine.StartProcess,
+		PickPort:     freePort,
+		Prefixes:     windows.AdapterPrefixes,
+		Log:          slog.Default(),
+		events:       make(chan engine.Event, 256),
+		resetAdapter: ResetDCOAdapter,
+		runTapctl:    runHidden,
+		adapterWait:  15 * time.Second,
+		adapterPoll:  200 * time.Millisecond,
 	}
 	// tapctl lists only present adapters; an alias lookup can still resolve a removed one.
-	a.adapterExists = func(alias string) bool {
+	a.adapterExists = func() (bool, error) {
 		names, err := windows.DcoAdapters(a.Tapctl)
-		return err == nil && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, alias) })
+		return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, DCOAdapter) }), err
 	}
 	a.EnsureAdapter = a.ensureAdapter
 	for _, e := range lock.Engines {
@@ -92,15 +94,15 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 	return a
 }
 
-// ensureAdapter creates the client's ovpn-dco adapter unless it exists: it exists only while a
-// session runs (003 US13) and Release deletes it. The driver itself is installed only by
-// vpnsvc install; without it the connect fails with DRIVER_MISSING before tapctl runs.
+// ensureAdapter creates the client's ovpn-dco adapter on first use and reuses it thereafter.
+// The driver itself is installed by vpnsvc install.
 func (a *Adapter) ensureAdapter(ctx context.Context) error {
 	if err := a.Verify(a.Tapctl); err != nil {
 		return err
 	}
-	if a.adapterExists(DCOAdapter) {
-		return nil
+	exists, err := a.adapterExists()
+	if err != nil || exists {
+		return err
 	}
 	if a.DriverInstalled != nil && !a.DriverInstalled() {
 		return engine.Errorf(engine.DriverMissing, "The OpenVPN driver is missing. Repair the installation in Windows Settings > Apps > Splitway.")
@@ -109,44 +111,40 @@ func (a *Adapter) ensureAdapter(ctx context.Context) error {
 	if err := a.runTapctl(ctx, a.Tapctl, "create", "--hwid", "ovpn-dco", "--name", DCOAdapter); err != nil {
 		return err
 	}
-	if !a.waitAdapter(ctx, true) {
-		return fmt.Errorf("tapctl created %s but it is not listed after %s", DCOAdapter, a.adapterWait)
+	if err := a.waitAdapter(ctx); err != nil {
+		return err
 	}
 	a.Log.Info("openvpn adapter created", "adapter", DCOAdapter, "ms", time.Since(start).Milliseconds())
 	return nil
 }
 
-// Release deletes the client's ovpn-dco adapter when the session ends (engine.Releaser, 003
-// US13), so nothing of the client stays in Network Connections while disconnected. It waits until
-// tapctl no longer lists it: a connect right after must not take the dying adapter for its own.
-func (a *Adapter) Release(ctx context.Context) error {
-	if !a.adapterExists(DCOAdapter) {
-		return nil
-	}
+// Release clears the session state from the client's adapter while keeping the device registered.
+func (a *Adapter) Release(context.Context) error {
 	if err := a.Verify(a.Tapctl); err != nil {
 		return err
 	}
-	start := time.Now()
-	if err := a.runTapctl(ctx, a.Tapctl, "delete", DCOAdapter); err != nil {
-		return fmt.Errorf("delete adapter %s: %w", DCOAdapter, err)
+	exists, err := a.adapterExists()
+	if err != nil || !exists {
+		return err
 	}
-	if !a.waitAdapter(ctx, false) {
-		return fmt.Errorf("adapter %s still listed %s after tapctl delete", DCOAdapter, a.adapterWait)
-	}
-	a.Log.Info("openvpn adapter deleted", "adapter", DCOAdapter, "ms", time.Since(start).Milliseconds())
-	return nil
+	return a.resetAdapter()
 }
 
-// waitAdapter polls tapctl until DCOAdapter is listed (present true) or gone, at most adapterWait.
-func (a *Adapter) waitAdapter(ctx context.Context, present bool) bool {
+func (a *Adapter) waitAdapter(ctx context.Context) error {
 	deadline := time.Now().Add(a.adapterWait)
-	for a.adapterExists(DCOAdapter) != present {
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			return false
+	for {
+		exists, err := a.adapterExists()
+		if err != nil || exists {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("tapctl created %s but it is not listed after %s", DCOAdapter, a.adapterWait)
 		}
 		time.Sleep(a.adapterPoll)
 	}
-	return true
 }
 
 func runHidden(ctx context.Context, bin string, args ...string) error {
@@ -373,6 +371,12 @@ func (a *Adapter) cleanup() {
 			a.send("signal SIGTERM")
 			return a.proc.Stdin().Close()
 		})
+		if a.proc.ExitErr() != nil {
+			// A forced stop can skip OpenVPN's own address cleanup before the next retry.
+			if err := a.Release(context.Background()); err != nil {
+				a.Log.Warn("resetting the OpenVPN adapter after an abnormal exit failed", "err", err)
+			}
+		}
 		a.proc = nil
 	}
 	if a.conn != nil {

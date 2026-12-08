@@ -38,10 +38,10 @@ function Leftovers {
     "engine processes $p, TUN $tun, awg adapter $awg, default routes: $(DefaultRoutes)"
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
-        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
-        & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+    if ($setupInstalled) { Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service splitway-svc -ErrorAction SilentlyContinue) {
+        Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue
+        & "$dest\splitway-svc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
 }
@@ -62,7 +62,7 @@ function Rpc([string]$method, $params) {
     while ($true) {
         $task = $script:pipeIn.ReadLineAsync()
         if (-not $task.Wait(45000)) { throw "no answer from the service to $method within 45 s" }
-        if ($null -eq $task.Result) { throw "the service closed the pipe during $method (service: $((Get-Service Splitway).Status))" }
+        if ($null -eq $task.Result) { throw "the service closed the pipe during $method (service: $((Get-Service splitway-svc).Status))" }
         $m = $task.Result | ConvertFrom-Json
         if ($m.event) { continue }
         if ($m.id -eq "r$script:id") { return $m }
@@ -105,13 +105,13 @@ Log "baseline: $own; $(Leftovers)"
 if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
     StopService
     New-Item -ItemType Directory -Force $dest | Out-Null
-    Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
+    Copy-Item "$bundle\splitway-svc.exe", "$bundle\splitway-ui.exe", "$bundle\wintun.dll" $dest -Force
     Copy-Item "$bundle\engines" $dest -Recurse -Force
-    Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+    Log "install: $((& "$dest\splitway-svc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
 }
-Start-Service Splitway
+Start-Service splitway-svc
 Start-Sleep 2
-Log "service: $((Get-Service Splitway).Status)"
+Log "service: $((Get-Service splitway-svc).Status)"
 Open-Pipe # throws into the catch below when the service does not listen
 $h = Rpc 'hello' @{ clientVersion = 'lab-us1' }
 Log "hello: service $($h.result.serviceVersion) protocol $($h.result.protocol)"
@@ -178,10 +178,10 @@ if ($first) {
     $svcPid = (Get-CimInstance Win32_Service -Filter "Name='Splitway'").ProcessId
     Stop-Process -Id $svcPid -Force
     Log "killed vpnsvc (pid $svcPid); right after: $(Leftovers); address $(Trace)"
-    for ($i = 0; $i -lt 30 -and (Get-Service Splitway).Status -ne 'Running'; $i++) { Start-Sleep 1 }
+    for ($i = 0; $i -lt 30 -and (Get-Service splitway-svc).Status -ne 'Running'; $i++) { Start-Sleep 1 }
     Start-Sleep 3
     $addr = Trace
-    Check 'V13 service restarted after a crash' ((Get-Service Splitway).Status -eq 'Running') "after ~${i} s; $(Leftovers)"
+    Check 'V13 service restarted after a crash' ((Get-Service splitway-svc).Status -eq 'Running') "after ~${i} s; $(Leftovers)"
     Check 'V13 direct internet after recovery' ($addr -eq $own) "address $addr"
 }
 
@@ -189,12 +189,12 @@ if ($first) {
     $script:fails++
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); vpnsvc.exe present: $(Test-Path "$dest\vpnsvc.exe"); $(Leftovers)"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); splitway-svc.exe present: $(Test-Path "$dest\splitway-svc.exe"); $(Leftovers)"
     $scm = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = $started } -ErrorAction SilentlyContinue |
         Where-Object { $_.Message -match 'Splitway' } | Select-Object -First 6
     foreach ($e in $scm) { Log "SCM event $($e.Id): $($e.Message -replace '\s+', ' ')" }
     $crash = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = $started } -ErrorAction SilentlyContinue |
-        Where-Object { $_.Message -match 'vpnsvc' } | Select-Object -First 2
+        Where-Object { $_.Message -match 'splitway-svc' } | Select-Object -First 2
     foreach ($e in $crash) { Log "app crash event $($e.Id): $(($e.Message -split "`n" | Select-Object -First 8) -join ' ')" }
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 40) -join "`n")" } else { Log 'no service log' }

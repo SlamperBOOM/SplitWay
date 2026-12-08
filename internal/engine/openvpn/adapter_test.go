@@ -87,6 +87,7 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 	a := New("openvpn.exe", "tapctl.exe", t.TempDir(), engine.Lock{})
 	a.Verify = func(string) error { return nil }
 	a.EnsureAdapter = func(context.Context) error { return nil }
+	a.adapterExists = func() (bool, error) { return false, nil }
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
 	}
@@ -306,7 +307,7 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 		}
 		return nil
 	}
-	a.adapterExists = func(string) bool { return false }
+	a.adapterExists = func() (bool, error) { return false, nil }
 	ran := false
 	a.runTapctl = func(context.Context, string, ...string) error { ran = true; return nil }
 	if err := a.ensureAdapter(context.Background()); !errors.Is(err, engine.ErrIntegrity) || ran {
@@ -316,14 +317,14 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 	var args []string
 	a.runTapctl = func(_ context.Context, _ string, x ...string) error {
 		args = x
-		a.adapterExists = func(string) bool { return true }
+		a.adapterExists = func() (bool, error) { return true, nil }
 		return nil
 	}
 	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name Splitway-OpenVPN" {
 		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
 	}
 	args = nil
-	a.adapterExists = func(string) bool { return true }
+	a.adapterExists = func() (bool, error) { return true, nil }
 	if err := a.ensureAdapter(context.Background()); err != nil || args != nil {
 		t.Fatalf("existing adapter recreated: err %v, args %v", err, args)
 	}
@@ -339,13 +340,13 @@ type fakeTapctl struct {
 	calls   []string
 }
 
-func (f *fakeTapctl) list(string) bool {
+func (f *fakeTapctl) list() (bool, error) {
 	if f.pending > 0 {
 		if f.pending--; f.pending == 0 {
 			f.present = f.want
 		}
 	}
-	return f.present
+	return f.present, nil
 }
 
 func (f *fakeTapctl) run(_ context.Context, _ string, args ...string) error {
@@ -366,26 +367,37 @@ func tapctlAdapter(t *testing.T, f *fakeTapctl) *Adapter {
 	return a
 }
 
-// 003 US13: Release deletes the adapter only when present and waits until tapctl no longer lists it.
-func TestReleaseDeletesAdapter(t *testing.T) {
-	f := &fakeTapctl{present: true, lag: 3}
+func TestOpenVPNSessionsReuseAdapter(t *testing.T) {
+	f := &fakeTapctl{lag: 3}
 	a := tapctlAdapter(t, f)
-	if err := a.Release(context.Background()); err != nil {
+	ctx := context.Background()
+	var cleared int
+	a.resetAdapter = func() error { cleared++; return nil }
+	if err := a.Release(ctx); err != nil || cleared != 0 {
+		t.Fatalf("release before first connection: resets %d, err %v", cleared, err)
+	}
+	if err := a.ensureAdapter(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if f.present || len(f.calls) != 1 || f.calls[0] != "delete Splitway-OpenVPN" {
-		t.Fatalf("present %v, calls %v", f.present, f.calls)
+	if err := a.Release(ctx); err != nil {
+		t.Fatal(err)
 	}
-	f.calls = nil
-	if err := a.Release(context.Background()); err != nil || f.calls != nil {
-		t.Fatalf("absent adapter: err %v, calls %v", err, f.calls)
+	// The service creates a new Go adapter instance for a new session.
+	if err := tapctlAdapter(t, f).ensureAdapter(ctx); err != nil {
+		t.Fatal(err)
 	}
-	// An adapter that never goes away is reported, bounded.
-	f = &fakeTapctl{present: true, lag: 1 << 30}
-	a = tapctlAdapter(t, f)
-	a.adapterWait = 50 * time.Millisecond
-	if err := a.Release(context.Background()); err == nil || !strings.Contains(err.Error(), "still listed") {
-		t.Fatalf("err %v, want a timeout", err)
+	if !f.present || cleared != 1 || len(f.calls) != 1 || f.calls[0] != "create --hwid ovpn-dco --name Splitway-OpenVPN" {
+		t.Fatalf("present %v, resets %d, tapctl calls %v", f.present, cleared, f.calls)
+	}
+}
+
+func TestAdapterListErrorDoesNotCreateDevice(t *testing.T) {
+	f := &fakeTapctl{}
+	a := tapctlAdapter(t, f)
+	listError := errors.New("tapctl list failed")
+	a.adapterExists = func() (bool, error) { return false, listError }
+	if err := a.ensureAdapter(context.Background()); !errors.Is(err, listError) || len(f.calls) != 0 {
+		t.Fatalf("ensureAdapter: err %v, tapctl calls %v", err, f.calls)
 	}
 }
 

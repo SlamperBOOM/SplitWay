@@ -20,9 +20,8 @@ import (
 )
 
 // install registers the service and installs the ovpn-dco driver package (002
-// contracts/vpnsvc-install.md). It creates no network adapter: the OpenVPN adapter exists only
-// while connected (003 US13), and one an older version left is deleted. Idempotent; the error
-// names the failed step so the MSI shows it and rolls back (FR-006).
+// contracts/vpnsvc-install.md) and ensures the OpenVPN adapter is ready before setup finishes.
+// Setup keeps any existing Splitway-OpenVPN device.
 func install() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -41,28 +40,29 @@ func install() error {
 	if err := e.lock.VerifyBinary(e.tapctl); err != nil {
 		return fmt.Errorf("verify tapctl.exe: %w", err)
 	}
-	// A major upgrade skips the old version's uninstall, so 0.3.x and older leave their permanent
-	// adapter. Deleted before the driver install, so the old driver package is unused and an
-	// upgrade can remove it.
-	deleted, err := deleteOwnAdapters(e.tapctl)
-	if len(deleted) > 0 || err != nil {
-		installLog(fmt.Sprintf("deleted adapters %q (error %v)", deleted, err))
-	}
 	if err := e.lock.VerifyBinary(e.dcoInf); err != nil {
 		return fmt.Errorf("verify driver package: %w", err)
+	}
+	deleted, err := deleteOwnAdapters(e.tapctl, false)
+	if len(deleted) > 0 || err != nil {
+		installLog(fmt.Sprintf("deleted adapters %q (error %v)", deleted, err))
 	}
 	if err := windows.InstallDcoDriver(e.dcoInf); err != nil {
 		return fmt.Errorf("install ovpn-dco driver: %w", err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := openvpn.New(e.openVPN, e.tapctl, "", e.lock).EnsureAdapter(ctx); err != nil {
+		return fmt.Errorf("prepare the OpenVPN adapter: %w", err)
+	}
 	return nil
 }
 
-// ownAdapters picks the client's ovpn-dco adapters, current and 0.1.x names, from the names
-// tapctl lists. Another program's adapter is never touched (002 FR-006).
-func ownAdapters(listed []string) []string {
+// ownAdapters always selects the legacy alias and can include the current one for removal.
+func ownAdapters(listed []string, includeCurrent bool) []string {
 	var own []string
 	for _, n := range listed {
-		if strings.EqualFold(n, openvpn.DCOAdapter) || strings.EqualFold(n, openvpn.OldDCOAdapter) {
+		if strings.EqualFold(n, openvpn.OldDCOAdapter) || (includeCurrent && strings.EqualFold(n, openvpn.DCOAdapter)) {
 			own = append(own, n)
 		}
 	}
@@ -72,14 +72,14 @@ func ownAdapters(listed []string) []string {
 // deleteOwnAdapters deletes the client's ovpn-dco adapters and waits (at most 10 s each) until
 // tapctl no longer lists them: an adapter can outlive tapctl briefly (002 lab run 2). The caller
 // verified tapctl.exe.
-func deleteOwnAdapters(tapctlPath string) ([]string, error) {
+func deleteOwnAdapters(tapctlPath string, includeCurrent bool) ([]string, error) {
 	names, err := windows.DcoAdapters(tapctlPath)
 	if err != nil {
 		return nil, err
 	}
 	var deleted []string
 	var errs []error
-	for _, n := range ownAdapters(names) {
+	for _, n := range ownAdapters(names, includeCurrent) {
 		if _, err := tapctl(tapctlPath, "delete", n); err != nil {
 			errs = append(errs, fmt.Errorf("delete adapter %s: %w", n, err))
 			continue
@@ -117,7 +117,7 @@ func uninstall() error {
 	var first error
 	note := func(step string, err error) {
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "vpnsvc: %s: %v\n", step, err)
+			fmt.Fprintf(os.Stderr, "splitway-svc: %s: %v\n", step, err)
 			if first == nil {
 				first = fmt.Errorf("%s: %w", step, err)
 			}
@@ -128,7 +128,7 @@ func uninstall() error {
 	e := findEngines()
 	others := true // unknown means keep the driver
 	if e.lock.VerifyBinary(e.tapctl) == nil {
-		_, err := deleteOwnAdapters(e.tapctl) // normally none: they exist only while connected
+		_, err := deleteOwnAdapters(e.tapctl, true)
 		note("delete adapters", err)
 		o, err := windows.OtherDcoAdapters(e.tapctl, openvpn.DCOAdapter)
 		note("list ovpn-dco adapters", err)

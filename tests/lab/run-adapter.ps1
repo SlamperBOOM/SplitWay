@@ -1,23 +1,23 @@
 #Requires -RunAsAdministrator
-# US13 validation (feature 003 T154, quickstart Q13): the OpenVPN adapter exists only while
-# connected. Run INSIDE the lab VM from an elevated PowerShell with any VPN on the host or router
-# switched off, on a client installed by SplitwaySetup.exe (run-installer.ps1 -InstallOnly):
-#   powershell -ExecutionPolicy Bypass -File <lab>\run\us7-13\run-adapter.ps1
+# OpenVPN adapter lifecycle. Run inside the lab VM from an elevated PowerShell with the host VPN
+# switched off. -Install installs the setup next to this script. -Uninstall removes the
+# installed bundle, keeps user data, and checks that its adapter and service are gone.
+#   powershell -ExecutionPolicy Bypass -File <lab>\run\us7-13\run-adapter.ps1 -Install -ReuseOnly
 # Needs one OpenVPN profile (imported from the lab folder when none exists).
-#   1. Disconnected: tapctl lists no Splitway-OpenVPN and no cvpn-ovpn; the driver
-#      package the client recorded is in the driver store.
-#   2. Five connects: the adapter is there while Connected and gone once Disconnected; time to
-#      Connected compared with the 0.3.x connects in older installer-*.txt results (baseline).
+#   1. Disconnected: one Splitway-OpenVPN device is present before the first connection.
+#   2. Five connects: the same adapter name and GUID across connect and disconnect.
+#      After disconnect, the adapter has no tunnel addresses or default route.
 #   3. Server outage with the kill switch: openvpn.exe blocked in Windows Firewall and killed;
 #      the adapter stays between reconnect attempts and there is exactly one after the
 #      reconnect; first request through the tunnel after Connected (T073: the ~2.9 s delay), with
 #      the openvpn log lines of the reconnect.
-#   4. vpnsvc.exe killed while connected: after the service restarts no adapter is left and the
-#      internet works directly.
+#   4. splitway-svc.exe killed while connected: the service restarts, resets the same adapter, and
+#      direct internet access works.
 #   5. Driver package deleted with pnputil: connect fails with DRIVER_MISSING and creates no
 #      adapter; the bundle's Repair puts the package back and the connect works. Skipped when the
 #      package is shared with an official OpenVPN (002 FR-006).
-# Writes <lab>\results\adapter-<time>.txt. No addresses or keys are written to it.
+# Writes <lab>\results\adapter-<time>.txt.
+param([switch]$ReuseOnly, [switch]$Install, [switch]$Uninstall)
 $ErrorActionPreference = 'Continue'
 $started = Get-Date
 $bundle = $PSScriptRoot
@@ -44,9 +44,17 @@ function Ip([string[]]$extra = @()) {
 }
 # The ovpn-dco adapters tapctl lists (present ones only, unlike Get-NetAdapter).
 function DcoAdapters {
+    if (-not (Test-Path -LiteralPath $tapctl)) { return }
     @(& $tapctl list --hwid ovpn-dco 2>$null | ForEach-Object { $f = "$_".Trim() -split "`t"; if ($f.Count -ge 2) { $f[1].Trim() } })
 }
 function Own { @(DcoAdapters | Where-Object { $_ -like 'Splitway-OpenVPN*' -or $_ -eq 'cvpn-ovpn' }) }
+function ClientAdapter { Get-NetAdapter -Name Splitway-OpenVPN -ErrorAction SilentlyContinue }
+function AdapterIsIdle($adapter) {
+    if (-not $adapter) { return $false }
+    $routes = @(Get-NetRoute -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -in '0.0.0.0/0', '::/0' })
+    $addresses = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(fe80:|169\.254\.)' })
+    $routes.Count -eq 0 -and $addresses.Count -eq 0
+}
 function Block([bool]$on) {
     Remove-NetFirewallRule -DisplayName $fwRule -ErrorAction SilentlyContinue
     if ($on) { New-NetFirewallRule -DisplayName $fwRule -Direction Outbound -Program "$dest\engines\openvpn\openvpn.exe" -Action Block | Out-Null }
@@ -54,6 +62,22 @@ function Block([bool]$on) {
 function Product { Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Splitway' -and $_.BundleCachePath } | Select-Object -First 1 }
 function DriverRecord { Get-ItemProperty 'HKLM:\SOFTWARE\Splitway' -ErrorAction SilentlyContinue }
 function DriverInStore([string]$oem) { [bool]$oem -and (Test-Path (Join-Path $env:windir "INF\$oem")) }
+
+function RunSetup([string]$file, [string[]]$action) {
+    $temp = Join-Path $env:TEMP ('splitway-adapter-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp -ErrorAction Stop | Out-Null
+    $exe = Join-Path $temp 'SplitwaySetup.exe'
+    $log = Join-Path $temp 'setup.log'
+    Copy-Item -LiteralPath $file -Destination $exe -ErrorAction Stop
+    try {
+        $process = Start-Process -FilePath $exe -ArgumentList ($action + @('/quiet', '/norestart', '/log', "`"$log`"")) -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+    } finally {
+        if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination ($res -replace '\.txt$', '-setup.txt') }
+        Remove-Item -LiteralPath $exe, $log -ErrorAction SilentlyContinue
+        if (-not (Get-ChildItem -LiteralPath $temp -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue }
+    }
+    if ($process.ExitCode -ne 0) { throw "setup exit $($process.ExitCode); see the setup log next to the report" }
+}
 
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
 $script:pipe = $null; $script:rpcId = 0; $script:events = New-Object System.Collections.ArrayList
@@ -117,17 +141,50 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "US13 adapter run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
 $ovpn = $null
 try {
-    Block $false
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: run run-installer.ps1 -InstallOnly first' }
+    if ($Install -and $Uninstall) { throw 'Choose -Install or -Uninstall' }
+    if ($Uninstall) {
+        $product = Product
+        if (-not $product) { throw 'Splitway is not installed' }
+        $hadProfiles = Test-Path -LiteralPath (Join-Path $data 'profiles.json')
+        RunSetup $product.BundleCachePath @('/uninstall')
+        Check 'adapter removed' (-not (ClientAdapter)) ''
+        Check 'service removed' (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) ''
+        Check 'both executables removed' (-not (Test-Path "$dest\splitway-ui.exe") -and -not (Test-Path "$dest\splitway-svc.exe")) ''
+        if ($hadProfiles) { Check 'uninstall preserved the profiles file' (Test-Path -LiteralPath (Join-Path $data 'profiles.json')) '' }
+        exit ([int]($script:fails -gt 0))
+    }
+    if (-not $ReuseOnly) { Block $false }
+    if ($Install) {
+        if (Get-Service Splitway -ErrorAction SilentlyContinue) { throw 'Uninstall the previous Splitway from Settings > Apps before running -Install' }
+        $setup = Join-Path $bundle 'SplitwaySetup.exe'
+        $expectedVersion = (Get-Item -LiteralPath $setup -ErrorAction Stop).VersionInfo.ProductVersion
+        $priorAdapter = ClientAdapter
+        RunSetup $setup @()
+        Check 'expected version installed' ((Product).DisplayVersion -eq $expectedVersion) $expectedVersion
+        if ($priorAdapter) {
+            Check 'setup preserved the existing adapter' ((ClientAdapter).InterfaceGuid -eq $priorAdapter.InterfaceGuid) "GUID $($priorAdapter.InterfaceGuid)"
+        }
+    }
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'The splitway-svc service is missing; rerun with -Install' }
+    $svcImage = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\splitway-svc' -Name ImagePath -ErrorAction Stop).ImagePath
+    Check 'service uses the renamed executable' ($svcImage -match 'splitway-svc\.exe"?\s+run$') ''
+    Check 'both renamed executables are installed' ((Test-Path "$dest\splitway-ui.exe") -and (Test-Path "$dest\splitway-svc.exe")) ''
+    Check 'old service and executable names are gone' (-not (Get-Service Splitway -ErrorAction SilentlyContinue) -and -not (Test-Path "$dest\vpnui.exe") -and -not (Test-Path "$dest\vpnsvc.exe")) ''
     if (-not (Test-Path $tapctl)) { throw "$tapctl is missing" }
+    Start-Service splitway-svc
+    Open-Pipe
+    Disconnect
+    $profiles = @((Rpc 'profile.list').result | Where-Object { $_ })
+    $rec = DriverRecord
+    $initial = @(Own)
+    $stable = ClientAdapter
+    Check 'setup prepared one idle Splitway-OpenVPN adapter' ($initial.Count -eq 1 -and $initial[0] -eq 'Splitway-OpenVPN' -and (AdapterIsIdle $stable)) "GUID $($stable.InterfaceGuid)"
+    Check 'driver package recorded and in the driver store' (DriverInStore $rec.DcoDriver) "$($rec.DcoDriver) shared=$($rec.DcoDriverShared)"
     $own = Ip
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
     $ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
     $nic = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Where-Object { $ours -notcontains $_.InterfaceAlias } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1).InterfaceAlias
     $leakArgs = @('--interface', $nic)
-    Start-Service Splitway
-    Open-Pipe
-    $profiles = @((Rpc 'profile.list').result | Where-Object { $_ })
     if (-not ($profiles | Where-Object protocol -EQ 'openvpn')) {
         foreach ($f in @(Get-ChildItem $lab -File -Filter '*.ovpn')) {
             $r = Rpc 'profile.import' @{ content = [IO.File]::ReadAllText($f.FullName); sourceName = $f.Name }
@@ -141,12 +198,6 @@ try {
     $null = Rpc 'profile.update' @{ id = $ovpn.id; killSwitch = $true }
     Disconnect
 
-    # --- 1: nothing while disconnected; the driver package is installed
-    $rec = DriverRecord
-    Check 'disconnected: no client OpenVPN adapter' (@(Own).Count -eq 0) "listed: $((DcoAdapters) -join ', ')"
-    Check 'disconnected: not in Network Connections either' (@(Get-NetAdapter -Name Splitway-OpenVPN, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
-    Check 'driver package recorded and in the driver store' (DriverInStore $rec.DcoDriver) "$($rec.DcoDriver) shared=$($rec.DcoDriverShared)"
-
     # --- 2: five connects
     $times = @()
     foreach ($i in 1..5) {
@@ -157,10 +208,23 @@ try {
         $up = (Own) -contains 'Splitway-OpenVPN'
         Check "connect $i" ($s.state -eq 'Connected' -and $up) ("{0} in {1:N1} s, adapter listed {2}{3}" -f $s.state, $secs, $up, $(if ($s.lastError) { "; $($s.lastError.code): $($s.lastError.message)" }))
         if ($s.state -eq 'Connected') { $times += $secs }
-        $t1 = Get-Date
+        $connected = ClientAdapter
+        Check "connect $i uses the same adapter" ($connected -and $connected.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($connected.InterfaceGuid), ifIndex $($connected.ifIndex)"
         Disconnect
-        $left = @(Own)
-        Check "disconnect $i removes the adapter" ($left.Count -eq 0) ("{0:N1} s to Disconnected; listed: {1}" -f ((Get-Date) - $t1).TotalSeconds, ($left -join ', '))
+        $idle = ClientAdapter
+        Check "disconnect $i keeps the same adapter and clears the tunnel" ((AdapterIsIdle $idle) -and $idle.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($idle.InterfaceGuid), ifIndex $($idle.ifIndex)"
+    }
+    if ($ReuseOnly) {
+        $script:pipe.Dispose(); $script:pipe = $null
+        try {
+            Stop-Service splitway-svc -ErrorAction Stop
+            $idle = ClientAdapter
+            Check 'service stop keeps the same adapter' ((AdapterIsIdle $idle) -and $idle.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($idle.InterfaceGuid)"
+        } finally {
+            Start-Service splitway-svc -ErrorAction Stop
+            Open-Pipe
+        }
+        exit ([int]($script:fails -gt 0))
     }
     $base = Baseline
     $mNow, $mBase = (Median $times), (Median $base)
@@ -186,7 +250,7 @@ try {
     Check 'adapter kept between reconnect attempts' (@($seen | Where-Object { $_ -ne 1 }).Count -eq 0) "counts seen: $(($seen | Select-Object -Unique) -join ','); attempt $attempts"
     $leak = Ip $leakArgs
     Check 'reconnecting: request bound to the physical NIC blocked' ($leak -like 'FAILED*') $leak
-    Block $false
+    if (-not $ReuseOnly -and -not $Uninstall) { Block $false }
     $s = WaitSession @('Connected') 90
     $tConn = Get-Date
     $first = $null
@@ -199,20 +263,22 @@ try {
     $ovpnLog = Join-Path $data 'run\openvpn.log'
     if (Test-Path $ovpnLog) { Log "openvpn log of the reconnect (T073):`n$((Get-Content $ovpnLog -Tail 40) -join "`n")" }
     Disconnect
-    Check 'disconnect after the outage removes the adapter' (@(Own).Count -eq 0) "listed: $((Own) -join ', ')"
+    $idle = ClientAdapter
+    Check 'disconnect after the outage keeps the same idle adapter' ((AdapterIsIdle $idle) -and $idle.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($idle.InterfaceGuid)"
 
     # --- 4: service crash while connected
     $null = Rpc 'session.connect' @{ profileId = $ovpn.id }
     $s = WaitSession @('Connected', 'Disconnected') 45
     Check 'connected before the crash' ($s.state -eq 'Connected' -and @(Own).Count -eq 1) "$($s.state)"
     $script:pipe.Dispose(); $script:pipe = $null
-    Stop-Process -Name vpnsvc -Force
+    Stop-Process -Name splitway-svc -Force
     $deadline = (Get-Date).AddSeconds(90)
-    do { Start-Sleep 2; $svc = Get-Service Splitway } while ($svc.Status -ne 'Running' -and (Get-Date) -lt $deadline)
+    do { Start-Sleep 2; $svc = Get-Service splitway-svc } while ($svc.Status -ne 'Running' -and (Get-Date) -lt $deadline)
     Check 'service restarted after the crash' ($svc.Status -eq 'Running') "$($svc.Status)"
     Open-Pipe
     Start-Sleep 3
-    Check 'after the restart: no client OpenVPN adapter left' (@(Own).Count -eq 0) "listed: $((DcoAdapters) -join ', ')"
+    $idle = ClientAdapter
+    Check 'after the restart: same adapter and tunnel cleared' ((AdapterIsIdle $idle) -and $idle.InterfaceGuid -eq $stable.InterfaceGuid) "GUID $($idle.InterfaceGuid)"
     Check 'after the restart: no openvpn.exe left' (@(Get-Process openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
     $direct = Ip
     Check 'after the restart: internet works directly' ($direct -eq $own) $(if ($direct -eq $own) { 'own address' } else { $direct })
@@ -226,6 +292,8 @@ try {
     } elseif (-not (DriverInStore $rec.DcoDriver)) {
         Check 'driver package present before the driver check' $false "$($rec.DcoDriver)"
     } else {
+        & $tapctl delete Splitway-OpenVPN | Out-Null
+        for ($i = 0; $i -lt 50 -and ((Own) -contains 'Splitway-OpenVPN'); $i++) { Start-Sleep -Milliseconds 200 }
         $out = & pnputil.exe /delete-driver $rec.DcoDriver 2>&1
         Check "pnputil /delete-driver $($rec.DcoDriver)" (-not (DriverInStore $rec.DcoDriver)) "exit $LASTEXITCODE $(($out | Select-Object -Last 1))"
         $null = Rpc 'session.connect' @{ profileId = $ovpn.id }
@@ -244,21 +312,26 @@ try {
         if ($x.ExitCode -notin 0, 3010 -and (Test-Path $burnLog)) { Log "repair log tail:`n$((Get-Content $burnLog -Tail 40) -join "`n")" }
         $rec = DriverRecord
         Check 'Repair put the driver package back' (DriverInStore $rec.DcoDriver) "$($rec.DcoDriver)"
-        Start-Service Splitway -ErrorAction SilentlyContinue
+        Start-Service splitway-svc -ErrorAction SilentlyContinue
         Open-Pipe
         $null = Rpc 'session.connect' @{ profileId = $ovpn.id }
         $s = WaitSession @('Connected', 'Disconnected') 45
         Check 'connect after Repair' ($s.state -eq 'Connected' -and @(Own).Count -eq 1) "$($s.state) $($s.lastError.code)"
         Disconnect
-        Check 'disconnect after Repair removes the adapter' (@(Own).Count -eq 0) ''
+        Check 'disconnect after Repair leaves an idle adapter' (AdapterIsIdle (ClientAdapter)) ''
     }
 } catch {
     $script:fails++
     Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     Block $false
-    if ($script:pipe) { try { $null = Rpc 'session.disconnect' } catch { Log "cleanup failed: $_" } }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); adapters listed: $((DcoAdapters) -join ', ')"
+    if ($script:pipe) {
+        try {
+            Disconnect
+            if ($ovpn) { $null = Rpc 'profile.update' @{ id = $ovpn.id; killSwitch = [bool]$ovpn.killSwitch } }
+        } catch { Log "cleanup failed: $_" }
+    }
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); adapters listed: $((DcoAdapters) -join ', ')"
     $log = Join-Path $data 'logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 150) -join "`n")" } else { Log 'no service log' }
     $crash = Join-Path $data 'logs\crash.log'
@@ -266,3 +339,4 @@ try {
     Log "US13 adapter done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null
 }
+if ($script:fails -gt 0) { exit 1 }

@@ -12,7 +12,7 @@ import (
 )
 
 // ServiceName is the Windows service name.
-const ServiceName = "Splitway"
+const ServiceName = "splitway-svc"
 
 // ErrServiceExists is returned by InstallService when the service is already registered.
 var ErrServiceExists = errors.New("service already exists")
@@ -29,7 +29,7 @@ func InstallService(exePath string) error {
 		return fmt.Errorf("%s: %w", ServiceName, ErrServiceExists)
 	}
 	s, err := m.CreateService(ServiceName, exePath, mgr.Config{
-		DisplayName:  "Splitway Service",
+		DisplayName:  ServiceName,
 		Description:  "Privileged part of Splitway: VPN engines, split-tunnel routing, kill switch.",
 		StartType:    mgr.StartAutomatic,
 		ErrorControl: mgr.ErrorNormal,
@@ -52,8 +52,11 @@ func UninstallService() error {
 	}
 	defer m.Disconnect() //nolint:errcheck
 	s, err := m.OpenService(ServiceName)
+	if errors.Is(err, win.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
 	if err != nil {
-		return fmt.Errorf("service %s is not installed", ServiceName)
+		return fmt.Errorf("open service %s: %w", ServiceName, err)
 	}
 	defer s.Close()
 	if st, err := s.Control(svc.Stop); err == nil {

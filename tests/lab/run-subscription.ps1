@@ -89,8 +89,8 @@ try {
             if ($ips -contains $own) { throw "the VM's public address equals a lab VPN server: switch off the VPN on the host or router, then run again" }
         }
     }
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
-    Start-Service Splitway
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
 
@@ -173,7 +173,7 @@ try {
             if ($office) { $null = Rpc 'policy.delete' @{ id = $office.id } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip)"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); address $(Ip)"
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Select-Object -Last 150) -join "`n")" } else { Log 'no service log' }
     Log "US11 subscription done: $script:fails failure(s). Results: $res"

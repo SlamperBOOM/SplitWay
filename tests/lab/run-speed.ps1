@@ -87,7 +87,7 @@ Start-Transcript -Path ($res -replace '\.txt$', '-console.txt') | Out-Null
 Log "speed run on $env:COMPUTERNAME: download $DownMB MB, upload $UpMB MB, $Runs runs each"
 $rows = @()
 try {
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'the client is not installed: run SplitwaySetup.exe or run-us1.ps1 first' }
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'the client is not installed: run SplitwaySetup.exe or run-us1.ps1 first' }
     # Same precheck as run-t106.ps1: a VPN on the host to a lab server makes every number meaningless.
     $own = PublicIP
     if (-not $own) { throw 'no internet in the VM before the test' }
@@ -104,7 +104,7 @@ try {
     $script:upFile = Join-Path $env:TEMP 'cvpn-speed-up.bin'
     $buf = New-Object byte[] ($UpMB * 1MB); (New-Object Random).NextBytes($buf); [IO.File]::WriteAllBytes($script:upFile, $buf)
 
-    Start-Service Splitway
+    Start-Service splitway-svc
     Open-Pipe
     $null = Rpc 'session.disconnect'
     $null = WaitSession @('Disconnected') 15

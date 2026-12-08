@@ -8,8 +8,8 @@
 #       request bound to the physical NIC never leave directly; unblock -> Connected again.
 #   V11 kill switch off: same drop -> Reconnecting with direct routing (1.1.1.1 = own address).
 #   V12 network change: restart the physical adapter -> Reconnecting, then Connected.
-#   V13 crash: kill vpnsvc.exe while connected -> no direct traffic meanwhile; the service
-#       manager restarts it and recovery restores direct internet; `vpnsvc --repair` exits 0.
+#   V13 crash: kill splitway-svc.exe while connected -> no direct traffic meanwhile; the service
+#       manager restarts it and recovery restores direct internet; `splitway-svc --repair` exits 0.
 # Sleep/wake (V12 second half) and reboot (V13 second half) need a person: see the notes at the end.
 # Writes <lab>\results\us5-<time>.txt. Afterwards the policy and blacklist are restored.
 $ErrorActionPreference = 'Continue'
@@ -23,9 +23,9 @@ $res = Join-Path $lab ("results\us5-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $script:fails = 0
 $fwRule = 'CVPN-US5-server-down'
-# Processes that own the VPN sockets (feature 002): private openvpn.exe, and vpnsvc.exe for the
+# Processes that own the VPN sockets (feature 002): private openvpn.exe, and splitway-svc.exe for the
 # in-process AmneziaWG exit.
-$engineBins = @("$dest\engines\openvpn\openvpn.exe", "$dest\vpnsvc.exe")
+$engineBins = @("$dest\engines\openvpn\openvpn.exe", "$dest\splitway-svc.exe")
 $ours = @('Splitway-Rules', 'Splitway-AmneziaWG', 'Splitway-OpenVPN')
 
 function Log([string]$m) { $line = "[{0:HH:mm:ss}] {1}" -f (Get-Date), $m; Write-Host $line; Add-Content -Path $res -Value $line -Encoding UTF8 }
@@ -45,10 +45,10 @@ function Leftovers {
     "engine processes $p, TUN $tun"
 }
 function StopService {
-    if ($setupInstalled) { Stop-Service Splitway -Force -ErrorAction SilentlyContinue; return }
-    if (Get-Service Splitway -ErrorAction SilentlyContinue) {
-        Stop-Service Splitway -Force -ErrorAction SilentlyContinue
-        & "$dest\vpnsvc.exe" uninstall 2>&1 | Out-Null
+    if ($setupInstalled) { Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue; return }
+    if (Get-Service splitway-svc -ErrorAction SilentlyContinue) {
+        Stop-Service splitway-svc -Force -ErrorAction SilentlyContinue
+        & "$dest\splitway-svc.exe" uninstall 2>&1 | Out-Null
         Start-Sleep 2
     }
 }
@@ -62,7 +62,7 @@ function Block([bool]$on) {
 function DropEngine([string]$protocol) {
     if ($protocol -eq 'openvpn') { Stop-Process -Name openvpn -Force -ErrorAction SilentlyContinue }
     # Disabling the Wintun adapter fails the device's reads, so it stops (the firewall rule on
-    # vpnsvc.exe alone would surface as a silent server after 90 s).
+    # splitway-svc.exe alone would surface as a silent server after 90 s).
     else { Disable-NetAdapter -Name Splitway-AmneziaWG -Confirm:$false -ErrorAction SilentlyContinue }
 }
 
@@ -133,11 +133,11 @@ try {
     if ($setupInstalled) { Log "using the client installed by SplitwaySetup.exe" } else {
         StopService
         New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item "$bundle\vpnsvc.exe", "$bundle\vpnui.exe", "$bundle\wintun.dll" $dest -Force
+        Copy-Item "$bundle\splitway-svc.exe", "$bundle\splitway-ui.exe", "$bundle\wintun.dll" $dest -Force
         Copy-Item "$bundle\engines" $dest -Recurse -Force
-        Log "install: $((& "$dest\vpnsvc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
+        Log "install: $((& "$dest\splitway-svc.exe" install 2>&1) -join ' ') exit $LASTEXITCODE"
     }
-    Start-Service Splitway
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
 
@@ -206,13 +206,13 @@ try {
 
         # --- V13 crash while connected (kill switch on)
         Log "=== V13 service crash: $($p.name)"
-        Stop-Process -Name vpnsvc -Force
+        Stop-Process -Name splitway-svc -Force
         $script:pipe.Dispose(); $script:pipe = $null
         $c = Ip 'https://1.1.1.1/cdn-cgi/trace'
         Check 'service dead: 1.1.1.1 not direct' ($c -ne $own) $c
         $deadline = (Get-Date).AddSeconds(60)
         do { Start-Sleep 2; $c = Ip 'https://1.1.1.1/cdn-cgi/trace' } while ($c -ne $own -and (Get-Date) -lt $deadline)
-        Check 'service restarted by SCM, recovery restored direct internet' ($c -eq $own) "$c; service $((Get-Service Splitway).Status); $(Leftovers)"
+        Check 'service restarted by SCM, recovery restored direct internet' ($c -eq $own) "$c; service $((Get-Service splitway-svc).Status); $(Leftovers)"
         Open-Pipe
         $s = (Rpc 'session.status').result
         Check 'after recovery: Disconnected' ($s.state -eq 'Disconnected') $s.state
@@ -239,10 +239,10 @@ try {
 
     # --- repair works with nothing to repair
     StopService
-    $out = & "$dest\vpnsvc.exe" --repair 2>&1
-    Check 'vpnsvc --repair' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE $out"
-    if (-not $setupInstalled) { & "$dest\vpnsvc.exe" install 2>&1 | Out-Null }
-    Start-Service Splitway
+    $out = & "$dest\splitway-svc.exe" --repair 2>&1
+    Check 'splitway-svc --repair' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE $out"
+    if (-not $setupInstalled) { & "$dest\splitway-svc.exe" install 2>&1 | Out-Null }
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
 } catch {
@@ -261,7 +261,7 @@ try {
             Log "policy back to mode $($pol.mode), blacklist $($origRules.Count) rules"
         } catch { Log "restoring the policy failed: $_" }
     }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); $(Leftovers); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); $(Leftovers); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 250) -join "`n")" } else { Log 'no service log' }
     $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'
@@ -274,7 +274,7 @@ try {
         $d = @(Get-MpThreatDetection -ErrorAction Stop | Where-Object { $_.InitialDetectionTime -ge $started.AddMinutes(-5) })
         Log "Defender detections: $($d.Count) $(($d | ForEach-Object { "$((Get-MpThreat -ThreatID $_.ThreatID).ThreatName) on $($_.Resources -join ';')" }) -join ' | ')"
     } catch { Log "Defender query failed: $_" }
-    Log 'Manual checks left: sleep/wake while connected (V12) and a reboot right after killing vpnsvc.exe (V13).'
+    Log 'Manual checks left: sleep/wake while connected (V12) and a reboot right after killing splitway-svc.exe (V13).'
     Log "US5 done: $script:fails failure(s). Results: $res"
     Stop-Transcript | Out-Null
 }

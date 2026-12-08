@@ -107,7 +107,7 @@ try {
     if ($NoReboot) { Log 'NEXT: reboot the VM yourself, sign in, and run this script with -AfterReboot.'; return }
     # V13 second half: the service and the GUI die mid-session, then the machine restarts.
     Log 'V13: killing vpnsvc and vpnui while connected and rebooting at once. Sign in afterwards and run this script with -AfterReboot.'
-    Stop-Process -Name vpnui, vpnsvc -Force -ErrorAction SilentlyContinue
+    Stop-Process -Name splitway-ui, splitway-svc -Force -ErrorAction SilentlyContinue
     Stop-Transcript | Out-Null
     Restart-Computer -Force
 } catch {

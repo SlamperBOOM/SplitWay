@@ -6,7 +6,7 @@
 # Needs one OpenVPN and one AmneziaWG profile (imported from the lab folder when none exist).
 #   1. profile.latency answers for every profile within 5 s, disconnected and connected.
 #   2. Connected with the kill switch: ICMP from ping.exe bound to the physical address stays
-#      blocked (only vpnsvc.exe may send echo requests, and only to profile servers, FR-017).
+#      blocked (only splitway-svc.exe may send echo requests, and only to profile servers, FR-017).
 #   3. OpenVPN primary with the AmneziaWG profile as backup: openvpn.exe is blocked in Windows
 #      Firewall and killed; after the third failed attempt session.failover arrives and the
 #      backup is Connected within 15 s (SC-006); a request bound to the physical address stays
@@ -112,8 +112,8 @@ try {
     Log "baseline address: $own; physical NIC '$nic' $nicIp"
     if ($own -like 'FAILED*') { throw 'no internet in the VM before the test' }
     $leakArgs = @('--interface', $nic)
-    if (-not (Get-Service Splitway -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
-    Start-Service Splitway
+    if (-not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) { throw 'Splitway is not installed: install it with SplitwaySetup.exe first' }
+    Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
 
@@ -183,7 +183,7 @@ try {
             if ($primary) { Update $primary @{ failoverProfileId = '' } }
         } catch { Log "cleanup failed: $_" }
     }
-    Log "service: $((Get-Service Splitway -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
+    Log "service: $((Get-Service splitway-svc -ErrorAction SilentlyContinue).Status); address $(Ip 'https://1.1.1.1/cdn-cgi/trace')"
     $log = Join-Path $env:ProgramData 'Splitway\logs\vpnsvc.log'
     if (Test-Path $log) { Log "service log tail:`n$((Get-Content $log -Tail 1500 | Where-Object { $_ -notmatch 'openvpn management' } | Select-Object -Last 200) -join "`n")" } else { Log 'no service log' }
     $crash = Join-Path $env:ProgramData 'Splitway\logs\crash.log'

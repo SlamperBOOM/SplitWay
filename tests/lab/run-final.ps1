@@ -81,7 +81,7 @@ function OldName {
     if (-not (Apps 'Splitway')) {
         $log = Join-Path $results ("final-blocked-{0:yyyyMMdd-HHmmss}.log" -f (Get-Date))
         $x = Start-Process $setup -ArgumentList '/quiet', '/norestart', '/log', "`"$log`"" -Wait -PassThru
-        Check 'rename: Splitway setup refuses while CustomVPNClient is installed' ($x.ExitCode -ne 0 -and -not (Apps 'Splitway') -and -not (Get-Service Splitway -ErrorAction SilentlyContinue)) "exit $($x.ExitCode)"
+        Check 'rename: Splitway setup refuses while CustomVPNClient is installed' ($x.ExitCode -ne 0 -and -not (Apps 'Splitway') -and -not (Get-Service splitway-svc -ErrorAction SilentlyContinue)) "exit $($x.ExitCode)"
         # Burn writes the MSI log beside its own, named <log>_000_<package>.log.
         $msg = Select-String -Path ($log -replace '\.log$', '*.log') -Pattern 'previous name' -SimpleMatch -ErrorAction SilentlyContinue | Select-Object -First 1
         Check 'rename: the refusal names the old program' ([bool]$msg)
@@ -159,7 +159,7 @@ try {
 
     if ($NoReboot) { Log 'NEXT: reboot the VM yourself, sign in, and run this script with -AfterReboot.'; return }
     Log 'V13: killing vpnsvc and vpnui while connected and rebooting at once. Sign in afterwards and run this script with -AfterReboot.'
-    Stop-Process -Name vpnui, vpnsvc -Force -ErrorAction SilentlyContinue
+    Stop-Process -Name splitway-ui, splitway-svc -Force -ErrorAction SilentlyContinue
     Stop-Transcript | Out-Null
     Restart-Computer -Force
 } catch {
