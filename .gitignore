@@ -29,6 +29,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Local agent configuration
+/.agents/
+/.claude/
+
 # Installer build output
 installer/out/
 
