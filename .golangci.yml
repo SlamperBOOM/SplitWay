@@ -14,9 +14,6 @@ linters:
     presets:
       - std-error-handling # unchecked Close/Flush/Remove in defers
     rules:
-      # Spikes are throwaway harnesses.
-      - path: spikes/
-        linters: [gosec, errcheck]
       - path: _test\.go
         linters: [gosec]
 

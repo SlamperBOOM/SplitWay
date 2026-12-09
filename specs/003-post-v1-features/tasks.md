@@ -188,8 +188,7 @@ description: "Task list for feature 003: post-v1 features"
   - *Status:* registered in `cmd/vpnsvc/main.go` next to the other routers; result is `{list, added, skipped, removed}`
 - [X] T054 [US5] Add the preset picker to `frontend/src/views/Rules.tsx` (name, description, mode hint, rule count, version; a warning when the mode hint differs from the list's mode) and show preset rules grouped and collapsed with a badge and "Remove preset"; bindings in `cmd/vpnui/service.go` and `frontend/src/api.ts`
   - *Status:* picker and folded preset groups live in the Rules tab (`frontend/src/views/Rules.tsx` `PresetTools`, groups in `Policy.tsx`); checked in the mock in Russian
-- [ ] T055 [US5] Optional updates: write failing tests in `internal/rules/preset_test.go` that an update older than or equal to the embedded version, or with an invalid line, is rejected; implement `rules.presets.update {presetId, content}` in `internal/ipc/handlers_presets.go` storing accepted files in `%ProgramData%\CustomVPNClient\presets\`; implement the fetch in `cmd/vpnui/presets_update.go` (only when `presetUpdates` is on; `rules/presets/index.json` and changed files from the raw GitHub URL of `releaseRepo`, see T061) and an offer in `frontend/src/views/Rules.tsx` that re-applies only after confirmation
-  - *Status:* service side done (`Catalog.Update`, `rules.presets.update`, contract tests). GUI fetch and offer wait for T061 (`releaseRepo`)
+- [X] T055 [US5] Transferred to [006 Updates, US2](../006-updates/tasks.md). The service already validates and stores accepted updates through `Catalog.Update` and `rules.presets.update`. Feature 006 owns fetching, offering and reapplying these updates.
 - [X] T056 [US5] Write `tests/lab/run-presets.ps1` (blacklist with `ru-direct`: a listed site shows the own address, another the VPN address; applying while connected takes effect without reconnect), bundle to `CustomVPNClient-lab\run\presets\`, run Q5 with the user and record results
   - *Status:* dropped by the user 2026-12-06; no lab script, not run (quickstart.md Q5)
 - [X] T057 [P] [US5] Document presets, their sources and the shared-IP limit in `docs/user-guide.md`
@@ -202,11 +201,11 @@ description: "Task list for feature 003: post-v1 features"
 
 **Independent Test**: quickstart Q6 with an `httptest` feed and a manual run against the real repository.
 
-- [ ] T058 [US6] Write failing tests in `cmd/vpnui/update_test.go` with an `httptest` server: semver comparison of tags `vX.Y.Z`; drafts and pre-releases ignored; offer only if latest > installed and latest > `skippedVersion`; no request when `updateCheck` is not "on" or the last check is under 24 h old; HTTP errors and rate limits give no offer and no error shown
-- [ ] T059 [US6] Implement `cmd/vpnui/update.go` until T058 passes: constant `releaseRepo` ("owner/name", empty = feature off), check at GUI start and every 24 h, store `lastUpdateCheck`, emit `update.available {version, url}` to the frontend and one notification (T016)
-- [ ] T060 [US6] In `frontend/src/App.tsx` ask once when `updateCheck` is "unset" (Yes/No saved to settings); show the offer banner with "Download" (opens the release `html_url` in the browser), "Skip this version" (saves `skippedVersion`) and "Later"; add the switch to `frontend/src/views/Settings.tsx`
-- [ ] T061 [US6] Blocked on the user: create the GitHub repository and release tags `v<Version>` from `installer/build.ps1` output; then set `releaseRepo` in `cmd/vpnui/update.go` and describe the release step in `README.md`
-- [ ] T062 [US6] Run Q6 and record results in `specs/003-post-v1-features/quickstart.md`
+- [X] T058 [US6] Release-check tests transferred to [006 Updates, US1](../006-updates/tasks.md).
+- [X] T059 [US6] Release checker, scheduling and notification transferred to [006 Updates, US1](../006-updates/tasks.md).
+- [X] T060 [US6] Update consent, settings and release offer transferred to [006 Updates, US1](../006-updates/tasks.md).
+- [X] T061 [US6] The SplitWay remote and draft installer workflow exist. Verifying the published stable release feed and configuring its use moved to [006 Updates](../006-updates/tasks.md).
+- [X] T062 [US6] Release-check acceptance scenario Q6 transferred to [006 Updates](../006-updates/spec.md).
 
 ---
 
@@ -473,7 +472,7 @@ description: "Task list for feature 003: post-v1 features"
 
 ## Phase 18: User requests after the US8-US11 lab run (added 2026-12-06)
 
-- [ ] T143 [US2] Redesign the Profiles tab (with the impeccable skill, as in US2) in `frontend/src/views/Profiles.tsx`, `frontend/src/views/Subscriptions.tsx` and `frontend/src/styles.css`. Problems the user found: subscriptions sit in a separate list under the profiles, and a profile row has Connect but no Disconnect. Done when: the connected (or connecting) profile's row offers Disconnect (Cancel while connecting) and the other rows offer Connect; subscription profiles are grouped under their subscription's header (title, traffic, expiry, last update, refresh and delete), with ordinary profiles in their own group; import, latency and the backup-profile choice (US8) stay reachable; strings through `t()` in en and ru; checked in the dev mock in both languages with no console errors
+- [X] T143 [US2] Closed as superseded on 2026-12-09. [Feature 004’s Profiles design](../004-simple-policies/ui-task.md#profiles-mock-profileshtml-variant-b-with-add-window-d1) ships subscription grouping in `frontend/src/views/Profiles.tsx` and puts connection controls on Status. The earlier criterion for connection controls in every profile row is retired.
 - [X] T144 [US4] Remove QR import (the user's call: QR codes are a phone workflow). Delete `cmd/vpnui/qr.go`, `qr_test.go`, `qrclip.go`, `qrclip_test.go`, the `ImportQR`/`PasteQR` bindings, the "Import from QR image" and "Paste QR image" buttons and the picture path of Ctrl+V in `Profiles.tsx`, the QR error codes and strings in `i18n.ts`, the mock methods, and the gozxing dependency (`go mod tidy`). Keep text import from the clipboard and the clipboard offer banner. Mark US4 scenarios 1, 2 and 5, FR-007 and SC-002 as removed in `spec.md`, drop gozxing from the dependency table in `plan.md`, and update `docs/user-guide.md` and quickstart Q4
 - [X] T145 [US10] Support Hysteria2 share links (`hysteria2://` and `hy2://`) as a sing-box `hysteria2` outbound, the same way as the other proxy protocols. Move them from the rejected list to the accepted schemes in `contracts/sharelinks.md`: password (secret), `sni`, `insecure`, `alpn`, `obfs=salamander` with `obfs-password` (secret); port ranges (`mport`) and unknown `obfs` values are rejected with a clear message. Add `profile.Hysteria2` (`IsProxy`, `protocolLabel` in `api.ts`), valid and invalid samples with goldens in `tests/testdata/sharelinks/`, outbound goldens accepted by `sing-box check`, subscription support (US11 takes it automatically), and a Hysteria2 line in `<lab>/proxy-links.txt` for `run-proxy.ps1`. Hysteria v1 (`hysteria://`) stays rejected unless the user asks for it
   - *Status:* Done in code 2026-12-07: parser, outbound, goldens accepted by `sing-box check`, subscriptions take it. `pinSHA256` is rejected too (sing-box pins the public key, not the certificate hash). The live line in `<lab>\proxy-links.txt` must come from the user (no Hysteria2 server in the lab yet).
@@ -498,8 +497,8 @@ description: "Task list for feature 003: post-v1 features"
 - **US2 Redesign**: Phase 2 only; best before US3-US11 so their screens are built in the new style
 - **US3 Russian**: after US2 (same frontend files); tray strings after US1
 - **US4 QR/clipboard**: Phase 2 and T001
-- **US5 Presets**: Phase 2; the optional update (T055) needs T061 (`releaseRepo`)
-- **US6 Update check**: Phase 2; shipping needs T061 (user creates the GitHub repository)
+- **US5 Presets**: Phase 2; optional network updates moved to [006 Updates](../006-updates/spec.md).
+- **US6 Update check**: moved to [006 Updates](../006-updates/spec.md) alongside optional preset updates.
 - **US7 Reliability**: none
 - **US8 Latency/failover**: Phase 2; failover notification uses T016 if US1 shipped
 - **US9 Backup**: Phase 2
@@ -562,6 +561,5 @@ Each release: `tools/check.ps1` (without `-Race`, see T114), installer build, th
 - T019 and every lab run: running bundles in the VM
 - T021: approving the design direction
 - T050: reviewing the preset domain lists
-- T061: creating the GitHub repository and the release process
 - T101, T109: proxy links and a test subscription
 - T122, T154: lab runs; T122 also retrying Spotify with an app rule

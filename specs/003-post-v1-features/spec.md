@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-04
 
-**Status**: Implemented except US6 (update check) and the preset update fetch (T055), both waiting for the public repository; lab runs listed in quickstart.md
+**Status**: Implemented scope and lab results are recorded in [tasks.md](tasks.md) and [quickstart.md](quickstart.md). Release checks (US6) and optional preset downloads (T055) moved to [006 Updates](../006-updates/spec.md).
 
 **Input**: User description: "11 features after v1: GUI redesign with impeccable, a proper tray, import from QR and clipboard, ready-made rule presets kept in the repository, server latency and an opt-in failover, update check through GitHub with 'skip this version', backup and transfer of settings, proxy protocols VLESS/VMess/Trojan/Shadowsocks, Happ subscriptions, Russian UI, and technical follow-ups from the v1 review (MTU, race detector, driver store, kill-switch DHCP filter, merge gate)."
 

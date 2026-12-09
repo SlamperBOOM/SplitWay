@@ -9,7 +9,7 @@ One row per user story, taken from each story's Independent Test in [spec.md](sp
 | Q3 | US3 Russian | Switch the language to Russian, walk through every screen, the tray menu, a failed connect and a notification; no English text remains except names, codes and paths. |
 | Q4 | US4 clipboard | Copy a `.conf` text and accept the clipboard offer; Ctrl+V on Profiles imports copied text. QR import removed 2026-12-07 (T144). |
 | Q5 | US5 Rule presets | Apply the "Russian sites directly" preset to the blacklist of a profile, connect, and confirm a listed Russian site shows the own address while another site shows the VPN address. |
-| Q6 | US6 Update notifications | With a fake release feed returning a newer version, see the offer, skip it, restart, see nothing; change the feed to an even newer version, see the offer again. |
+| Q6 | US6 Update notifications | Transferred to [006 Updates, US1](../006-updates/spec.md#us1--узнать-о-новой-версии-splitway-p1). |
 | Q7 | US7 Reliability | In the lab VM, set the NIC MTU to 1492 and connect an AmneziaWG profile without an `MTU` line; a 50 MB download and a TLS handshake to a large site succeed. |
 | Q8 | US8 Latency and failover | With three profiles, measure latency; set a backup for one profile, block its server, and see the client switch after the threshold. |
 | Q9 | US9 Backup and transfer | Export with a password, uninstall, reinstall, import with the password; every profile connects and every rule list matches. |
