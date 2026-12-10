@@ -8,9 +8,10 @@ import (
 	"strings"
 )
 
-// LineError is one rejected line of a text import.
+// LineError identifies a rejected rule by its line and, in a comma list, entry.
 type LineError struct {
 	Line    int    `json:"line"`
+	Entry   int    `json:"entry,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -73,19 +74,21 @@ func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportRe
 	}
 	own := OwnRules(out)
 	res := ImportResult{Errors: []LineError{}}
-	for i, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(strings.TrimSuffix(raw, "\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	add := func(text string, line, entry int, comment string) {
+		r, err := ParseLine(text)
+		if err == nil && entry != 0 {
+			if r.Kind != Domain && r.Kind != DomainWildcard {
+				err = fmt.Errorf("comma-separated entries must be domains or wildcard domains")
+			}
+			r.Comment = comment
 		}
-		r, err := ParseLine(line)
 		switch {
 		case err != nil:
-			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: err.Error()})
+			res.Errors = append(res.Errors, LineError{Line: line, Entry: entry, Message: err.Error()})
 		case seen[r.Key()]:
 			res.Skipped++
 		case own >= MaxRules || len(out) >= MaxListRules:
-			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: fmt.Sprintf("list is full (%d rules of your own)", MaxRules)})
+			res.Errors = append(res.Errors, LineError{Line: line, Entry: entry, Message: fmt.Sprintf("list is full (%d rules of your own)", MaxRules)})
 		default:
 			seen[r.Key()] = true
 			out = append(out, r)
@@ -93,7 +96,44 @@ func ImportText(existing []Rule, content string, replace bool) ([]Rule, ImportRe
 			res.Added++
 		}
 	}
+	for i, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		values, comment, commaRow := splitDomainRow(line)
+		if !commaRow {
+			add(line, i+1, 0, "")
+			continue
+		}
+		if err := validateComment(comment); err != nil {
+			res.Errors = append(res.Errors, LineError{Line: i + 1, Message: err.Error()})
+			continue
+		}
+		entry := 0
+		for value := range strings.SplitSeq(values, ",") {
+			entry++
+			if value = strings.TrimSpace(value); value != "" {
+				add(value, i+1, entry, comment)
+			}
+		}
+	}
 	return out, res
+}
+
+// splitDomainRow leaves single rules and application paths to the legacy parser.
+func splitDomainRow(line string) (string, string, bool) {
+	if strings.HasPrefix(line, "app:") {
+		return "", "", false
+	}
+	var comment string
+	for i := 1; i < len(line); i++ {
+		if line[i] == '#' && (line[i-1] == ' ' || line[i-1] == '\t') {
+			line, comment = line[:i], strings.TrimSpace(line[i+1:])
+			break
+		}
+	}
+	return line, comment, strings.Contains(line, ",")
 }
 
 var exportOrder = map[Kind]int{App: 0, IP: 1, Domain: 2, DomainWildcard: 3, CIDR: 4}

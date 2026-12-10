@@ -785,6 +785,13 @@ input.switch:checked::before {
 }
 .pol-new {
   padding: 12px 16px;
+  display: grid;
+  gap: 8px;
+}
+.policy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .pol-new button {
   width: 100%;

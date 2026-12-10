@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	win "golang.org/x/sys/windows"
@@ -371,6 +375,76 @@ func (v *VPN) SaveTextFile(content, filename string) (bool, error) {
 		return false, err
 	}
 	return true, os.WriteFile(path, []byte(content), 0o600)
+}
+
+// PolicyFileExport is a prepared export that the UI can confirm before saving.
+type PolicyFileExport struct {
+	Content     string `json:"content"`
+	OmittedApps int    `json:"omittedApps"`
+}
+
+// PreparePolicyExport retrieves a portable policy and the count of omitted app rules.
+func (v *VPN) PreparePolicyExport(id string) (PolicyFileExport, error) {
+	var out policy.ShareExport
+	if err := v.call("policy.export", ipc.IDParams{ID: id}, &out); err != nil {
+		return PolicyFileExport{}, err
+	}
+	return PolicyFileExport{Content: string(out.Document), OmittedApps: out.OmittedApps}, nil
+}
+
+// ImportPolicyFile opens a user-selected policy file. A nil policy means cancellation.
+func (v *VPN) ImportPolicyFile() (*policy.Policy, error) {
+	lang := v.lang()
+	path, err := v.app.Dialog.OpenFile().SetTitle(tr(lang, "dialog.importPolicy")).CanChooseFiles(true).
+		AddFilter(tr(lang, "dialog.policyFiles"), "*.splitway-policy").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return nil, err
+	}
+	f, err := os.Open(path) // #nosec G304 -- selected in the unprivileged GUI
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	content, err := io.ReadAll(io.LimitReader(f, policy.MaxShareBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > policy.MaxShareBytes {
+		return nil, errors.New(tr(lang, "dialog.policyTooLarge"))
+	}
+	if !utf8.Valid(content) || !json.Valid(content) {
+		return nil, errors.New(tr(lang, "dialog.policyInvalid"))
+	}
+	var imported policy.Policy
+	if err := v.call("policy.import", ipc.PolicyImportParams{Document: content}, &imported); err != nil {
+		return nil, err
+	}
+	return &imported, nil
+}
+
+// SavePolicyFile writes a prepared export using a native save dialog.
+func (v *VPN) SavePolicyFile(name, content string) (bool, error) {
+	lang := v.lang()
+	path, err := v.app.Dialog.SaveFile().SetFilename(policyFilename(name)).
+		AddFilter(tr(lang, "dialog.policyFiles"), "*.splitway-policy").PromptForSingleSelection()
+	if err != nil || path == "" {
+		return false, err
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func policyFilename(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	// The prefix also avoids Windows device names (for example CON and NUL).
+	return "SplitWay - " + strings.Trim(name, " .") + ".splitway-policy"
 }
 
 // ExportBackup has the service seal a backup under password and asks where to save it; false

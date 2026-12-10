@@ -2,11 +2,43 @@ package policy
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"splitway/internal/rules"
 	"splitway/internal/store"
 )
+
+func TestImportShareRollsBackListOnPublishFailure(t *testing.T) {
+	r := newRepo(t, nil)
+	if _, err := r.SavePolicy(Policy{Name: "Existing", Mode: rules.Blacklist}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r.Store.Dir, "policies.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".bak", original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// The store reads the backup but cannot replace the directory when publishing.
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const input = `{"format":"splitway-policy","version":1,"name":"Copy","mode":"whitelist","rules":[{"kind":"domain","value":"example.org"}]}`
+	if _, err := r.ImportShare([]byte(input)); err == nil {
+		t.Fatal("publication unexpectedly succeeded")
+	}
+	lists, err := r.Lists()
+	if err != nil || len(lists) != 1 || lists[0].Name != "Existing" {
+		t.Fatalf("lists after failure %+v, %v", lists, err)
+	}
+}
 
 func newRepo(t *testing.T, inUse map[string][]string) *Repo {
 	t.Helper()

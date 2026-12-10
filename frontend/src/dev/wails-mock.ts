@@ -5,10 +5,19 @@
 // &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
-import type { Subscription } from "../api";
+import type { ImportResult, Subscription } from "../api";
 const q = new URLSearchParams(location.search);
 const state = q.get("state") ?? "Connected";
 const long = q.get("long") === "1";
+let appendedPolicyNumber = 10;
+
+function createMockPolicy(name: string, mode: string, entries: (typeof lists)[string]["rules"] = []) {
+  const n = appendedPolicyNumber++;
+  const policy = { id: `pol${n}`, name, mode, listId: `l${n}` };
+  lists[policy.listId] = { id: policy.listId, name, rules: entries };
+  policies = [...policies, policy];
+  return policy;
+}
 
 const profiles =
   q.get("profiles") === "0"
@@ -208,12 +217,21 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     policies = policies.map((x) => (x.id === p.id ? { ...p, listId: old.listId } : x));
     return policies.find((x) => x.id === p.id);
   },
-  CreatePolicy: (name: string, mode: string) => {
-    const n = policies.length + 10;
-    lists[`l${n}`] = { id: `l${n}`, name, rules: [] };
-    policies = [...policies, { id: `pol${n}`, name, mode, listId: `l${n}` }];
-    return policies.at(-1);
+  CreatePolicy: createMockPolicy,
+  ImportPolicyFile: () => createMockPolicy("Shared policy", "whitelist", [
+    { kind: "domain", value: "shared.example", comment: "Imported rule" },
+  ]),
+  PreparePolicyExport: (id: string) => {
+    const policy = policies.find((p) => p.id === id);
+    if (!policy) throw new Error("Policy not found");
+    const list = lists[policy.listId];
+    const rules = list.rules.filter((rule) => rule.kind !== "app");
+    return {
+      content: JSON.stringify({ format: "splitway-policy", version: 1, name: policy.name, mode: policy.mode, rules }),
+      omittedApps: list.rules.length - rules.length,
+    };
   },
+  SavePolicyFile: () => true,
   DeletePolicy: (id: string) => {
     const users = profiles.filter((p) => p.policyId === id).map((p) => p.name);
     if (users.length) return Promise.reject(new Error(`BAD_REQUEST: the policy is used by: ${users.join(", ")}`));
@@ -287,14 +305,33 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     };
   },
   OpenTextFile: () => "*.example.org\nnot a rule\n",
-  ImportRules: () => ({
-    added: 3,
-    skipped: 1,
-    errors: [
-      { line: 4, message: 'unknown rule type "hostt"' },
-      { line: 9, message: 'invalid CIDR "10.0.0.0/33"' },
-    ],
-  }),
+  ImportRules: (listId: string, text: string, mode: string): ImportResult => {
+    const list = lists[listId];
+    const rules = mode === "replace" ? [] : [...list.rules];
+    const result: ImportResult = { added: 0, skipped: 0, errors: [] };
+    for (const [line, raw] of text.split(/\r?\n/).entries()) {
+      if (raw.trim().startsWith("#")) continue;
+      const marker = raw.search(/[ \t]#/);
+      const content = marker < 0 ? raw : raw.slice(0, marker);
+      const comment = marker < 0 ? undefined : raw.slice(marker + 2).trim();
+      const parts = content.split(",");
+      for (const [entry, part] of parts.entries()) {
+        const value = part.trim().toLowerCase().replace(/\.$/, "");
+        if (!value) continue;
+        const kind = value.startsWith("*.") ? "domainWildcard" : "domain";
+        if (!/^(\*\.)?[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u.test(value)) {
+          result.errors.push({ line: line + 1, entry: parts.length > 1 ? entry + 1 : undefined, message: "invalid hostname" });
+        } else if (rules.some((r) => r.kind === kind && r.value === value)) {
+          result.skipped++;
+        } else {
+          rules.push({ kind, value, comment });
+          result.added++;
+        }
+      }
+    }
+    lists[listId] = { ...list, rules };
+    return result;
+  },
   ListPresets: () => presets,
   ApplyPreset: (listId: string, presetId: string) => {
     const l = lists[listId];

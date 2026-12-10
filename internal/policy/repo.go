@@ -109,20 +109,68 @@ func (r *Repo) SavePolicy(p Policy) (Policy, error) {
 	}
 	p.Name = strings.TrimSpace(p.Name)
 	if i < 0 {
-		p.ID, p.ListID = store.NewID(), store.NewID()
-		ls = append(ls, rules.List{ID: p.ListID, Name: p.Name, Rules: []rules.Rule{}})
-		ps = append(ps, p)
-	} else {
-		ps[i] = p
-		if j := slices.IndexFunc(ls, func(l rules.List) bool { return l.ID == p.ListID }); j >= 0 {
-			ls[j].Name = p.Name
-		}
+		return r.createPolicy(ps, ls, p, []rules.Rule{})
+	}
+	ps[i] = p
+	if j := slices.IndexFunc(ls, func(l rules.List) bool { return l.ID == p.ListID }); j >= 0 {
+		ls[j].Name = p.Name
 	}
 	// Lists first: a policy must never point at a list that does not exist.
 	if err := r.Store.Save(rulelistsDoc, docVersion, ls); err != nil {
 		return Policy{}, err
 	}
 	return p, r.Store.Save(policiesDoc, docVersion, ps)
+}
+
+// createPolicy publishes a fully populated policy and its list. Callers hold r.mu.
+func (r *Repo) createPolicy(ps []Policy, ls []rules.List, p Policy, entries []rules.Rule) (Policy, error) {
+	p.ID, p.ListID = store.NewID(), store.NewID()
+	next := append(ls, rules.List{ID: p.ListID, Name: p.Name, Rules: entries})
+	if err := r.Store.Save(rulelistsDoc, docVersion, next); err != nil {
+		return Policy{}, err
+	}
+	if err := r.Store.Save(policiesDoc, docVersion, append(ps, p)); err != nil {
+		if rollback := r.Store.Save(rulelistsDoc, docVersion, ls); rollback != nil {
+			err = errors.Join(err, fmt.Errorf("restore rule lists: %w", rollback))
+		}
+		return Policy{}, err
+	}
+	return p, nil
+}
+
+// ImportShare creates a new, unassigned policy from a validated portable document.
+func (r *Repo) ImportShare(data []byte) (Policy, error) {
+	doc, err := decodeShare(data)
+	if err != nil {
+		return Policy{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, ls, err := r.load()
+	if err != nil {
+		return Policy{}, err
+	}
+	return r.createPolicy(ps, ls, Policy{Name: doc.Name, Mode: doc.Mode}, doc.Rules)
+}
+
+// ExportShare reads the policy and its list from one repository snapshot.
+func (r *Repo) ExportShare(id string) (ShareExport, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ps, ls, err := r.load()
+	if err != nil {
+		return ShareExport{}, err
+	}
+	i := slices.IndexFunc(ps, func(p Policy) bool { return p.ID == id })
+	if i < 0 {
+		return ShareExport{}, ErrNotFound
+	}
+	p := ps[i]
+	j := slices.IndexFunc(ls, func(l rules.List) bool { return l.ID == p.ListID })
+	if j < 0 {
+		return ShareExport{}, ErrNotFound
+	}
+	return encodeShare(p, ls[j])
 }
 
 // DeletePolicy removes a policy no profile uses, together with its list (004 FR-002, FR-005).

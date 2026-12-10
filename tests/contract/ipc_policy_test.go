@@ -15,9 +15,7 @@ import (
 	"splitway/internal/store"
 )
 
-// policyClient serves the policy handlers over a temp store with one blacklist policy "Default";
-// inUse names the profiles that use any policy; changes counts change callbacks.
-func policyClient(t *testing.T, inUse ...string) (*ipc.Client, policy.Policy, *atomic.Int32) {
+func policyRouter(t *testing.T, inUse ...string) (*ipc.Router, policy.Policy, *atomic.Int32) {
 	t.Helper()
 	repo := &policy.Repo{Store: store.New(t.TempDir()), InUse: func(string) ([]string, error) { return inUse, nil }}
 	pol, err := repo.SavePolicy(policy.Policy{Name: "Default", Mode: rules.Blacklist})
@@ -27,6 +25,13 @@ func policyClient(t *testing.T, inUse ...string) (*ipc.Client, policy.Policy, *a
 	var changes atomic.Int32
 	r := ipc.NewRouter()
 	ipc.RegisterPolicy(r, repo, func() { changes.Add(1) })
+	return r, pol, &changes
+}
+
+// policyClient serves the policy handlers over a pipe with a temporary store.
+func policyClient(t *testing.T, inUse ...string) (*ipc.Client, policy.Policy, *atomic.Int32) {
+	t.Helper()
+	r, pol, changes := policyRouter(t, inUse...)
 	name := fmt.Sprintf(`\\.\pipe\Splitway-contract-policy-%d`, time.Now().UnixNano())
 	l, err := ipc.Listen(name)
 	if err != nil {
@@ -40,7 +45,67 @@ func policyClient(t *testing.T, inUse ...string) (*ipc.Client, policy.Policy, *a
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	return c, pol, &changes
+	return c, pol, changes
+}
+
+// dispatchPolicy exercises the wire format and registered handlers without requiring a named pipe.
+func dispatchPolicy(t *testing.T, r *ipc.Router, method string, params, result any) error {
+	t.Helper()
+	line, err := json.Marshal(map[string]any{"v": ipc.ProtocolVersion, "id": "test", "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := r.Dispatch(context.Background(), line)
+	if res.Error != nil {
+		return res.Error
+	}
+	if result == nil {
+		return nil
+	}
+	data, err := json.Marshal(res.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return json.Unmarshal(data, result)
+}
+
+func TestIPCPolicyShare(t *testing.T) {
+	r, original, changes := policyRouter(t)
+	want := rules.Rule{Kind: rules.Domain, Value: "example.org", Comment: "keep"}
+	list := rules.List{ID: original.ListID, Rules: []rules.Rule{want, {Kind: rules.App, Value: `C:\Personal\app.exe`}}}
+	if err := dispatchPolicy(t, r, "rules.list.save", list, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := changes.Load()
+	var export struct {
+		Document    json.RawMessage `json:"document"`
+		OmittedApps int             `json:"omittedApps"`
+	}
+	if err := dispatchPolicy(t, r, "policy.export", ipc.IDParams{ID: original.ID}, &export); err != nil || export.OmittedApps != 1 {
+		t.Fatalf("omitted %d, export error %v", export.OmittedApps, err)
+	}
+	last := original
+	for range 2 {
+		var imported policy.Policy
+		if err := dispatchPolicy(t, r, "policy.import", map[string]any{"document": export.Document}, &imported); err != nil {
+			t.Fatal(err)
+		}
+		if imported.ID == "" || imported.ID == original.ID || imported.ID == last.ID || imported.ListID == original.ListID ||
+			imported.ListID == last.ListID || imported.Name != original.Name || imported.Mode != original.Mode {
+			t.Fatalf("unexpected imported policy %+v", imported)
+		}
+		var copied rules.List
+		if err := dispatchPolicy(t, r, "rules.list.get", ipc.IDParams{ID: imported.ListID}, &copied); err != nil ||
+			len(copied.Rules) != 1 || copied.Rules[0] != want {
+			t.Fatalf("copied rules %+v, %v", copied, err)
+		}
+		last = imported
+	}
+	wantCode(t, dispatchPolicy(t, r, "policy.import", map[string]any{"document": map[string]int{"version": 2}}, nil), ipc.CodeBadRequest)
+	var policies []policy.Policy
+	if err := dispatchPolicy(t, r, "policy.list", nil, &policies); err != nil || len(policies) != 3 || changes.Load() != before {
+		t.Fatalf("policies %+v, notifications %d, %v", policies, changes.Load()-before, err)
+	}
 }
 
 func call(t *testing.T, c *ipc.Client, method string, params, result any) error {

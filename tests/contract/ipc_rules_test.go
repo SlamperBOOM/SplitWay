@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -13,6 +14,38 @@ import (
 	"splitway/internal/profile"
 	"splitway/internal/rules"
 )
+
+func TestIPCRulesImportCommaDomains(t *testing.T) {
+	r, pol, changes := policyRouter(t)
+	before := changes.Load()
+	for _, step := range []struct {
+		mode, text string
+		count      int
+	}{
+		{"append", "foo.example, bar.example, , bad host", 2},
+		{"replace", "new.example, , , bad host", 1},
+	} {
+		var result struct {
+			Added  int               `json:"added"`
+			Errors []json.RawMessage `json:"errors"`
+		}
+		err := dispatchPolicy(t, r, "rules.import", ipc.RulesImportParams{ListID: pol.ListID, Content: step.text, Mode: step.mode}, &result)
+		if err != nil || result.Added != step.count || len(result.Errors) != 1 {
+			t.Fatalf("%s result %+v, %v", step.mode, result, err)
+		}
+		var position struct{ Line, Entry int }
+		if err := json.Unmarshal(result.Errors[0], &position); err != nil || position.Line != 1 || position.Entry != 4 {
+			t.Fatalf("%s position %+v, %v", step.mode, position, err)
+		}
+		var list rules.List
+		if err := dispatchPolicy(t, r, "rules.list.get", ipc.IDParams{ID: pol.ListID}, &list); err != nil || len(list.Rules) != step.count {
+			t.Fatalf("%s saved list %+v, %v", step.mode, list, err)
+		}
+	}
+	if got := changes.Load(); got != before+2 {
+		t.Fatalf("received %d notifications, want 2", got-before)
+	}
+}
 
 func TestIPCRulesImportExport(t *testing.T) {
 	c, def, changes := policyClient(t)

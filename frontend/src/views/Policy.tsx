@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { PresetTools, RuleFileTools, presetName } from "./Rules";
 import { ModePlan } from "./ModePlan";
 import { Window } from "./Window";
-import { api, message, on, type Applied, type Policy as PolicyT, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { api, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
 import { errorText, t, type Key } from "../i18n";
 
 interface Props {
@@ -64,6 +64,8 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createMode, setCreateMode] = useState<PolicyMode>("blacklist");
+  const [shareBusy, setShareBusy] = useState(false);
+  const [pendingExport, setPendingExport] = useState<{ name: string; file: PolicyFileExport }>();
   const [help, setHelp] = useState(false);
   // The table header sticks right under the bar, whose height changes with banners and hints.
   const barRef = useRef<HTMLDivElement>(null);
@@ -216,6 +218,53 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
     }
   };
 
+  const importPolicy = async () => {
+    setShareBusy(true);
+    setError(undefined);
+    try {
+      const imported = await api.importPolicyFile();
+      if (!imported) return;
+      await load(imported.id);
+      requestAnimationFrame(() => document.getElementById(`pol-${imported.id}`)?.focus());
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const exportPolicy = async (selection: PolicyT) => {
+    setShareBusy(true);
+    setError(undefined);
+    try {
+      const file = await api.preparePolicyExport(selection.id);
+      if (file.omittedApps > 0) setPendingExport({ name: selection.name, file });
+      else await api.savePolicyFile(selection.name, file.content);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const saveConfirmedExport = async ({ name, file }: NonNullable<typeof pendingExport>) => {
+    setPendingExport(undefined);
+    setShareBusy(true);
+    try {
+      await api.savePolicyFile(name, file.content);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setShareBusy(false);
+      requestAnimationFrame(() => document.getElementById("policy-export")?.focus());
+    }
+  };
+
+  const cancelExport = () => {
+    setPendingExport(undefined);
+    requestAnimationFrame(() => document.getElementById("policy-export")?.focus());
+  };
+
   // Up and down move along the policy list, as in a list box.
   const listKeys = (e: KeyboardEvent, i: number) => {
     const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: policies.length - 1 }[e.key];
@@ -244,6 +293,11 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
       {t("policy.new")}
     </button>
   );
+  const importButton = (
+    <button className="secondary" disabled={shareBusy} onClick={() => void importPolicy()}>
+      {t("policy.importFile")}
+    </button>
+  );
 
   const banners = (
     <>
@@ -268,6 +322,17 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
 
   const windows = (
     <>
+      {pendingExport && (
+        <Window title={t("policy.exportTitle")} onClose={cancelExport} width={440} foot={
+          <>
+            <span className="grow" />
+            <button type="button" className="link" autoFocus onClick={cancelExport}>{t("common.cancel")}</button>
+            <button type="button" onClick={() => void saveConfirmedExport(pendingExport)}>{t("common.save")}</button>
+          </>
+        }>
+          <p>{t("policy.exportOmissions", { n: pendingExport.file.omittedApps })}</p>
+        </Window>
+      )}
       {creating && (
         <Window
           title={t("policy.newTitle")}
@@ -335,7 +400,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
         <div className="profiles-empty">
           <h2>{t("policy.none")}</h2>
           <p className="muted">{t("policy.noneText")}</p>
-          {newButton}
+          <div className="policy-actions">{newButton}{importButton}</div>
         </div>
         {windows}
       </div>
@@ -403,7 +468,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
               </li>
             ))}
           </ul>
-          <div className="pol-new">{newButton}</div>
+          <div className="pol-new">{newButton}{importButton}</div>
         </div>
       </nav>
 
@@ -442,6 +507,9 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
           )}
           {!renaming && (
             <>
+              <button id="policy-export" className="link" disabled={shareBusy} onClick={() => void exportPolicy(policy)}>
+                {t("policy.exportFile")}
+              </button>
               <button
                 id="policy-rename"
                 className="link"
@@ -571,7 +639,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
                   {t("find.app")}
                 </button>
                 <PresetTools list={list} which={policy.mode} presets={presets} onApplied={setList} onError={setError} />
-                <RuleFileTools list={list} onImported={() => void load()} onError={setError} />
+                <RuleFileTools key={list.id} list={list} onImported={() => void load()} onError={setError} />
               </div>
               {/* Shown while the field has focus and holds a domain; the field reads it as its description. */}
               {domainText && (

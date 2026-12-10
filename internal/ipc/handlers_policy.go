@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"splitway/internal/policy"
@@ -18,6 +19,11 @@ type PolicyService interface {
 	SaveList(l rules.List) (rules.List, error)
 }
 
+// PolicyImportParams carries a portable policy document as an embedded JSON value.
+type PolicyImportParams struct {
+	Document json.RawMessage `json:"document"`
+}
+
 // PolicySaveParams are the params of policy.save (004 plan, IPC changes): an empty ID creates the
 // policy together with its empty rule list; the result carries the list's ID. A listId in the
 // request is ignored, so it is not a field. The service validates name and mode (BAD_REQUEST).
@@ -31,11 +37,23 @@ type PolicySaveParams struct {
 // rejected with RULE_INVALID, so this type has no Validate of its own.
 type RuleListParams rules.List
 
-// RegisterPolicy adds policy.list, policy.get, policy.save, policy.delete, rules.list.get,
-// rules.list.save, rules.import, and rules.export. changed runs after every successful save, so a
-// connected session applies the edit live (FR-011).
-func RegisterPolicy(r *Router, svc PolicyService, changed func()) {
+// RegisterPolicy registers policy and rule-list methods. changed notifies a connected
+// session after edits to existing state (FR-011).
+func RegisterPolicy(r *Router, svc interface {
+	PolicyService
+	ExportShare(id string) (policy.ShareExport, error)
+	ImportShare(data []byte) (policy.Policy, error)
+}, changed func()) {
 	registerRules(r, svc, changed)
+	Register(r, "policy.export", func(_ context.Context, p IDParams) (policy.ShareExport, error) {
+		out, err := svc.ExportShare(p.ID)
+		// The compact document is at most 4 MiB, below the 8 MiB IPC frame limit.
+		return out, policyErr(err)
+	})
+	Register(r, "policy.import", func(_ context.Context, p PolicyImportParams) (policy.Policy, error) {
+		out, err := svc.ImportShare(p.Document)
+		return out, policyErr(err)
+	})
 	Register(r, "policy.list", func(context.Context, Empty) ([]policy.Policy, error) {
 		ps, err := svc.ListPolicies()
 		if ps == nil {

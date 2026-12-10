@@ -11,11 +11,8 @@ import (
 // Normalize validates r per kind and returns it in canonical form: lowercase domain without
 // trailing dot, canonical IP, CIDR with masked host bits, clean absolute app path.
 func Normalize(r Rule) (Rule, error) {
-	if utf8.RuneCountInString(r.Comment) > 200 {
-		return r, errors.New("comment longer than 200 characters")
-	}
-	if strings.ContainsAny(r.Comment, "\r\n\t") {
-		return r, errors.New("comment must be a single line")
+	if err := validateComment(r.Comment); err != nil {
+		return r, err
 	}
 	v := strings.TrimSpace(r.Value)
 	var err error
@@ -61,6 +58,16 @@ func Normalize(r Rule) (Rule, error) {
 		return r, fmt.Errorf("invalid preset id %q", r.Source)
 	}
 	return Rule{Kind: r.Kind, Value: v, Comment: r.Comment, Source: r.Source}, nil
+}
+
+func validateComment(comment string) error {
+	if utf8.RuneCountInString(comment) > 200 {
+		return errors.New("comment longer than 200 characters")
+	}
+	if strings.ContainsAny(comment, "\r\n\t") {
+		return errors.New("comment must be a single line")
+	}
+	return nil
 }
 
 // normalizeHost validates an RFC 1123 hostname and lowercases it.

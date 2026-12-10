@@ -47,6 +47,38 @@ func TestImportCRLF(t *testing.T) {
 	}
 }
 
+func TestImportCommaDomains(t *testing.T) {
+	list, result := ImportText(nil, "challenges.cloudflare.com, statsigapi.net, featuregates.org, sentry.io, intercom.io, intercomcdn.com\r\n"+
+		"SENTRY.IO., , invalid host, *.example.net\t# shared, comment\r\n"+
+		"192.0.2.0/24\r\napp:C:\\Tools\\My, App\\app.exe # local, path\r\n"+
+		"single.example # one, two\r\n", false)
+	if len(list) != 10 || result.Added != 10 || result.Skipped != 1 || len(result.Errors) != 1 || result.Errors[0].Line != 2 || result.Errors[0].Entry != 3 {
+		t.Fatalf("rules %v, result %+v", list, result)
+	}
+	if list[7].Kind != CIDR || list[6].Comment != "shared, comment" || list[8].Value != `C:\Tools\My, App\app.exe` ||
+		list[8].Comment != "local, path" || list[9].Comment != "one, two" {
+		t.Fatalf("rules %v", list)
+	}
+}
+
+func TestImportCommaDomainsListLimit(t *testing.T) {
+	var content strings.Builder
+	for i := range MaxRules + 1 {
+		fmt.Fprintf(&content, "host%d.example,", i)
+	}
+	got, result := ImportText(nil, content.String(), false)
+	if len(got) != MaxRules || len(result.Errors) != 1 || result.Errors[0].Entry != MaxRules+1 || !strings.Contains(result.Errors[0].Message, "5000") {
+		t.Fatalf("got %d rules, %d errors", len(got), len(result.Errors))
+	}
+}
+
+func TestImportCommaDomainsInvalidSharedComment(t *testing.T) {
+	_, result := ImportText(nil, "one.example, two.example # "+strings.Repeat("x", 201), false)
+	if result.Added != 0 || len(result.Errors) != 1 || result.Errors[0].Line != 1 {
+		t.Fatalf("result %+v", result)
+	}
+}
+
 func TestImportInvalid(t *testing.T) {
 	got, res := ImportText(nil, readRulesFile(t, "invalid.txt"), false)
 	want := []struct {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, message, type ImportResult, type PolicyMode, type Preset, type RuleList } from "../api";
 import { language, t } from "../i18n";
 import { Menu } from "./Menu";
+import { Window } from "./Window";
 
 /** A preset's name in the window's language. */
 export const presetName = (p: Preset) => (language() === "ru" && p.nameRu) || p.name;
@@ -94,30 +95,37 @@ interface ToolsProps {
   onError: (msg: string) => void;
 }
 
-/** Import from and export to a plain-text file (contracts/rules-text-format.md). */
+/** Import pasted text or a plain-text file, and export a plain-text file. */
 export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
   const [result, setResult] = useState<ImportResult>();
   const [busy, setBusy] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const [paste, setPaste] = useState<string>();
+  const [pasteError, setPasteError] = useState<string>();
 
-  const importFile = async (mode: "append" | "replace") => {
+  const importText = async (mode: "append" | "replace", pasted?: string) => {
     setResult(undefined);
     setConfirmReplace(false);
+    setPasteError(undefined);
+    setBusy(true);
     try {
-      const content = await api.openTextFile();
+      const content = pasted ?? await api.openTextFile();
       if (!content) return;
-      setBusy(true);
       setResult(await api.importRules(list.id, content, mode));
+      setPaste(undefined);
       onImported();
     } catch (e) {
-      onError(message(e));
+      if (pasted === undefined) onError(message(e));
+      else setPasteError(message(e));
     } finally {
       setBusy(false);
     }
   };
 
-  const cancelReplace = () => {
+  const closeInput = () => {
     setConfirmReplace(false);
+    setPaste(undefined);
+    setPasteError(undefined);
     requestAnimationFrame(() => document.getElementById("rule-file")?.focus());
   };
 
@@ -136,23 +144,44 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
         id="rule-file"
         label={t("rules.file")}
         items={[
-          { label: t("rules.import"), disabled: busy, onSelect: () => void importFile("append") },
-          { label: t("rules.replace"), disabled: busy, onSelect: () => (list.rules.length > 0 ? setConfirmReplace(true) : void importFile("replace")) },
+          { label: t("rules.paste"), disabled: busy || paste !== undefined, onSelect: () => { setConfirmReplace(false); setPaste(""); } },
+          { label: t("rules.import"), disabled: busy || paste !== undefined, onSelect: () => void importText("append") },
+          { label: t("rules.replace"), disabled: busy || paste !== undefined, onSelect: () => (list.rules.length > 0 ? setConfirmReplace(true) : void importText("replace")) },
           { label: t("rules.export"), disabled: busy || list.rules.length === 0, onSelect: () => void exportFile() },
         ]}
       />
+      {paste !== undefined && (
+        <Window title={t("rules.paste")} onClose={() => { if (!busy) closeInput(); }} foot={
+          <>
+            <span className="grow" />
+            <button type="button" className="link" disabled={busy} onClick={closeInput}>{t("common.cancel")}</button>
+            <button type="submit" form="rule-paste-form" disabled={busy || !paste.trim()}>{t("rules.pasteAdd")}</button>
+          </>
+        }>
+          <form className="win-form" id="rule-paste-form" onSubmit={(e) => {
+            e.preventDefault();
+            if (!busy && paste.trim()) void importText("append", paste);
+          }}>
+            <label className="field">
+              {t("rules.pasteLabel")}
+              <textarea rows={5} value={paste} disabled={busy} onChange={(e) => setPaste(e.target.value)} />
+            </label>
+            {pasteError && <p className="banner error" role="alert">{pasteError}</p>}
+          </form>
+        </Window>
+      )}
       {confirmReplace && (
         <div
           className="banner warn file-banner"
           role="alert"
           onKeyDown={(e) => {
-            if (e.key === "Escape") cancelReplace();
+            if (e.key === "Escape") closeInput();
           }}
         >
           <span>{t("rules.confirmReplace", { n: list.rules.length, name: list.name })}</span>
-          <button onClick={() => void importFile("replace")}>{t("rules.chooseReplace")}</button>
+          <button onClick={() => void importText("replace")}>{t("rules.chooseReplace")}</button>
           {/* Focus starts on the safe choice. */}
-          <button className="link" autoFocus onClick={cancelReplace}>
+          <button className="link" autoFocus onClick={closeInput}>
             {t("common.cancel")}
           </button>
         </div>
@@ -165,8 +194,8 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
             {result.errors.length > 0 && (
               <ul className="line-errors">
                 {result.errors.slice(0, 50).map((e) => (
-                  <li key={e.line}>
-                    {t("rules.line", { n: e.line, message: e.message })}
+                  <li key={`${e.line}:${e.entry ?? 0}`}>
+                    {e.entry ? t("rules.entry", { line: e.line, entry: e.entry, message: e.message }) : t("rules.line", { n: e.line, message: e.message })}
                   </li>
                 ))}
                 {result.errors.length > 50 && <li>{t("rules.more", { n: result.errors.length - 50 })}</li>}

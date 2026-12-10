@@ -172,9 +172,18 @@ type, of the profile's policy, or of the kill switch reconnects the session.
 
 ### Import and export
 
-- **Import** reads a text file with one rule per line and either appends to the list or
-  replaces it. Lines that are not valid are skipped and reported with their line numbers.
-- **Export** saves the list in the same format.
+- In the rule list's **File** menu, **Paste domains…** appends domains from pasted text. Separate
+  hostnames or wildcard hostnames with commas or line breaks.
+- **Import…** adds rules from a text file. **Replace from file…** replaces the list after
+  confirmation. A text file can mix comma-separated domain rows and single-rule rows.
+  SplitWay reports invalid entries by line and by position within a comma-separated row.
+- **Export…** saves the rule list as text.
+
+Use **Export policy…** to share the selected policy as a `.splitway-policy` file. The file
+includes the policy name, type, network rules and applied preset rules. If the policy has
+application rules, SplitWay shows how many it will omit before saving. Choose **Import
+policy…** to create a new policy from that file, then assign it to a profile from the
+Profiles tab.
 
 ### Ready-made lists
 

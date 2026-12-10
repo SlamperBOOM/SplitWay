@@ -116,7 +116,12 @@ export interface Applied {
 export interface ImportResult {
   added: number;
   skipped: number;
-  errors: { line: number; message: string }[];
+  errors: { line: number; entry?: number; message: string }[];
+}
+
+export interface PolicyFileExport {
+  content: string;
+  omittedApps: number;
 }
 
 export interface Explanation {
@@ -173,6 +178,9 @@ export const api = {
   pickExecutable: () => call<string>("PickExecutable"),
   listPolicies: async () => (await call<Policy[] | null>("ListPolicies")) ?? [],
   createPolicy: (name: string, mode: PolicyMode) => call<Policy>("CreatePolicy", name, mode),
+  importPolicyFile: () => call<Policy | null>("ImportPolicyFile"),
+  preparePolicyExport: (id: string) => call<PolicyFileExport>("PreparePolicyExport", id),
+  savePolicyFile: (name: string, content: string) => call<boolean>("SavePolicyFile", name, content),
   deletePolicy: (id: string) => call<void>("DeletePolicy", id), // refused while a profile uses it
   setProfilePolicy: (profileId: string, policyId: string) => // "" clears it
     call<Profile>("SetProfilePolicy", profileId, policyId),
