@@ -1,5 +1,5 @@
 # id: ru-direct
-# version: 2026-12-06
+# version: 1
 # name: Russian sites directly
 # name-ru: Российские сайты напрямую
 # description: Russian domain zones (.ru, .su, .рф) and Russian services on other domains go around the VPN: banks, government services, marketplaces, mail, maps, media.

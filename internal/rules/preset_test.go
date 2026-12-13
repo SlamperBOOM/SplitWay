@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"splitway/rules/presets"
 )
@@ -114,5 +115,36 @@ func TestEmbeddedPresets(t *testing.T) {
 		if len(p.Rules) == 0 || len(p.Rules) > MaxListRules {
 			t.Errorf("%s: %d rules", f, len(p.Rules))
 		}
+	}
+}
+
+func TestPresetVersionOrder(t *testing.T) {
+	for _, pair := range [][2]string{{"2026-12-01", "2026-12-02"}, {"2099-12-31", "1"}, {"2", "10"}} {
+		if ComparePresetVersions(pair[0], pair[1]) >= 0 || ComparePresetVersions(pair[1], pair[0]) <= 0 {
+			t.Fatalf("unexpected order of %q", pair)
+		}
+	}
+	for _, v := range []string{"0", "-1", "01", "+1", "2026-02-29"} {
+		if _, err := ParsePreset(strings.Replace(presetHead, "2026-12-01", v, 1)); err == nil {
+			t.Errorf("accepted version %q", v)
+		}
+	}
+}
+
+func TestCatalogPreservesAcceptedPreset(t *testing.T) {
+	dir := t.TempDir()
+	const id = "test-direct"
+	builtIn := fstest.MapFS{id + ".txt": {Data: []byte(presetHead + "old.example\n")}}
+	cat := Catalog{Embedded: builtIn, Dir: dir}
+	for _, version := range []string{"2", "10"} {
+		content := strings.Replace(presetHead, "2026-12-01", version, 1) + "new.example\n"
+		if _, err := cat.Update(id, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted := Catalog{Embedded: fstest.MapFS{}, Dir: dir}
+	items, err := restarted.List()
+	if err != nil || len(items) != 1 || items[0].ID != id || items[0].Version != "10" || items[0].Rules[0].Value != "new.example" {
+		t.Fatalf("reloaded catalog = %+v, %v", items, err)
 	}
 }

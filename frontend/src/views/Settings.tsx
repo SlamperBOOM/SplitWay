@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, message, type Settings as SettingsData } from "../api";
+import { api, message, type ReleaseOffer, type Settings as SettingsData } from "../api";
 import { setLanguage, t, type Language } from "../i18n";
 import { Window } from "./Window";
 
@@ -173,6 +173,74 @@ function RestoreBackup({ onClose, onDone }: { onClose: () => void; onDone: (note
   );
 }
 
+function ManualReleaseCheck() {
+  const [offer, setOffer] = useState<ReleaseOffer | null>();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const check = async () => {
+    if (checking) return;
+    setChecking(true);
+    setError(undefined);
+    setOffer(undefined);
+    try {
+      setOffer(await api.checkReleaseNow());
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="manual-update">
+      <div className="inline-actions">
+        <button id="set-check-release" type="button" className="secondary" aria-describedby="set-check-release-hint release-status"
+          disabled={checking} onClick={() => void check()}>
+          {t("settings.checkRelease")}
+        </button>
+        {offer && <button type="button" onClick={() => void api.openRelease(offer.version).catch(() => setError(t("app.releaseOpenFailed")))}>
+          {t("app.releaseOpen")}
+        </button>}
+      </div>
+      <div id="release-status" className="action-status" role="status">
+        {checking && t("app.releaseChecking")}
+        {offer === null && t("app.releaseCurrent")}
+        {offer && t("app.releaseAvailable", { version: offer.version })}
+        {error && <div className="field-error">{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+function SampleNotification() {
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState<string>();
+  const send = async () => {
+    if (state === "sending") return;
+    setState("sending");
+    setError(undefined);
+    try {
+      await api.sendSampleNotification();
+      setState("sent");
+    } catch (e) {
+      setState("idle");
+      setError(message(e));
+    }
+  };
+  return (
+    <div className="notification-sample">
+      <button type="button" className="secondary" disabled={state === "sending"} onClick={() => void send()}>
+        {t("settings.sendSample")}
+      </button>
+      <span className="action-status" role="status">
+        {state === "sent" && t("settings.sampleSent")}
+        {error && <span className="field-error">{error}</span>}
+      </span>
+    </div>
+  );
+}
+
 export function Settings({ onChanged }: { onChanged: () => void }) {
   const [settings, setSettings] = useState<SettingsData>();
   const [error, setError] = useState<string>();
@@ -206,7 +274,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
   };
 
   // invert: the switch shows the opposite of the stored flag ("Notifications" = not muted).
-  const toggle = (id: string, key: "startWithWindows" | "connectOnStart" | "keepRunning" | "muteNotifications", invert = false) =>
+  const toggle = (id: string, key: "startWithWindows" | "connectOnStart" | "keepRunning" | "muteNotifications" | "presetUpdates", invert = false) =>
     settings && (
       <input
         id={id}
@@ -247,6 +315,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
         <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
         <Row id="set-keep" title={t("settings.keepRunning")} hint={t("settings.keepRunningHint")} control={toggle("set-keep", "keepRunning")} />
         <Row id="set-notes" title={t("settings.notifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
+        {settings && !settings.muteNotifications && <SampleNotification />}
         <Row
           id="set-lang"
           title={t("settings.language")}
@@ -262,6 +331,18 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
             )
           }
         />
+      </section>
+
+      <section className="set-group" aria-labelledby="set-updates">
+        <h2 id="set-updates">{t("settings.updates")}</h2>
+        <Row id="set-app-updates" title={t("settings.appUpdates")} hint={t("settings.appUpdatesHint")} control={settings && (
+          <input id="set-app-updates" type="checkbox" role="switch" className="switch"
+            aria-describedby="set-app-updates-hint" checked={settings.updateCheck === "on"}
+            onChange={(e) => void save({ updateCheck: e.target.checked ? "on" : "off" })} />
+        )} />
+        <Row id="set-check-release" title={t("settings.release")} hint={t("settings.checkReleaseHint")} control={<ManualReleaseCheck />} />
+        <Row id="set-preset-updates" title={t("settings.presetUpdates")} hint={t("settings.presetUpdatesHint")}
+          control={toggle("set-preset-updates", "presetUpdates")} />
       </section>
 
       <section className="set-group" aria-labelledby="set-backup">

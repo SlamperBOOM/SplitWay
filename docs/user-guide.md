@@ -118,7 +118,34 @@ Right-click it for the menu:
 The app shows a Windows notification when the connection drops (and says whether the kill
 switch now blocks traffic), when it comes back, and when a connect fails. Connecting and
 disconnecting yourself, and each new reconnect attempt, stay quiet. Turn them off with
-**Settings → Show notifications**.
+**Settings → Notifications**. This switch also controls failover and release notifications.
+
+To check delivery, enable notifications and click **Send notification**. If Windows accepts the
+message but no banner appears, press **Win + N** to open Notification Center. In Windows
+**System → Notifications**, check the main switch, banners for SplitWay and Do not disturb.
+
+## Updates
+
+The two automatic GitHub checks in **Settings → Updates** are independent and off by default.
+**Check for updates** shows the result below the button and includes skipped stable releases.
+The automatic check runs at most once every 24 hours. **Later** hides the banner until the
+next successful check. **Skip this version** remembers your choice across restarts. Clicking
+the Windows notification opens the release dialog. **Open on GitHub** opens the release page
+in your browser. You choose when to run the installer.
+
+Open **Rules → Preset catalog** and select **Check for preset updates** to check all
+local presets on GitHub. You can do this even when automatic checks are off. Checking
+leaves the setting, saved versions and policies unchanged.
+
+**Update preset** saves the selected version locally. Review the changes for each
+connected policy and choose **Update policies** to apply them together. Cancel keeps
+the current rules. When there are unapplied changes, **Pending policy changes** shows
+the saved version. **Update policies…** reopens the preview without a network request.
+
+A retired preset stays in the catalog. In a policy, a short note links back to the catalog.
+Its rules remain active after a restart. Each policy remembers its expanded groups during
+the session.
+**Disconnect** affects only the selected policy.
 
 ## Split tunneling
 
@@ -276,7 +303,7 @@ for programs bypassed by an application rule (see Rule kinds).
 - **Keep VPN running after Quit**: Quit closes only the app; the VPN service keeps the connection
   and starts with Windows (before anyone signs in). Off by default: Quit disconnects and stops the
   service, and opening the app starts it again.
-- **Show notifications**: see [Tray icon and notifications](#tray-icon-and-notifications). On
+- **Notifications**. See [Tray icon and notifications](#tray-icon-and-notifications). On
   by default.
 - **Language**: English or Russian; by default the Windows display language. The window, the tray
   menu and notifications switch at once. Names, codes and paths stay as they are; a service error

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"slices"
@@ -19,23 +20,24 @@ const trayFlag = "--tray"
 
 func main() {
 	var window *application.WebviewWindow
-	vpn := &VPN{pipe: ipc.PipeName}
-	// Toasts for an unpackaged exe (T002): the service registers the app's AppUserModelID in HKCU.
+	// Register the notification service before starting the pipe listener and update checks.
 	notifier := notifications.New()
+	vpn := &VPN{pipe: ipc.PipeName, submitNotice: notifier.SendNotification}
 	app := application.New(application.Options{
 		Name:        "Splitway",
 		Description: "VPN client with split tunneling",
 		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets())},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.splitway.ui",
-			// Opening the app again (Start menu, a click on a notification) shows the running one.
+			// Opening the app again from Start shows the running instance.
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if window != nil {
 					window.Show().Focus()
+					go vpn.checkRelease(context.Background())
 				}
 			},
 		},
-		Services: []application.Service{application.NewService(vpn), application.NewService(notifier)},
+		Services: []application.Service{application.NewService(notifier), application.NewService(vpn)},
 		// SC-004: an idle client sends nothing. WebView2 otherwise phones Microsoft by itself
 		// (component updates, variations), 003 final lab run 2026-12-08.
 		Windows: application.WindowsOptions{AdditionalBrowserArgs: []string{
@@ -57,10 +59,24 @@ func main() {
 		window.Hide()
 		e.Cancel()
 	})
-	open := func() { window.Show().Focus() }
+	open := func() { window.Show().Focus(); go vpn.checkRelease(context.Background()) }
+	notifier.OnNotificationResponse(func(result notifications.NotificationResult) {
+		if !vpn.release.activateNotification(result, clientVersion) {
+			return
+		}
+		go func() {
+			if window.IsMinimised() {
+				window.UnMinimise()
+			}
+			window.Show().Focus()
+			app.Event.Emit("release.opened")
+		}()
+	})
 
 	note := func(n Note) {
-		_ = notifier.SendNotification(notifications.NotificationOptions{ID: "cvpn-state", Title: n.Title, Body: n.Body})
+		if !vpn.Snapshot().Settings.MuteNotifications {
+			_ = vpn.sendNotification(notifications.NotificationOptions{ID: "cvpn-state", Title: n.Title, Body: n.Body})
+		}
 	}
 	do := func(it TrayItem) {
 		var err error
@@ -93,6 +109,14 @@ func main() {
 	draw(Snapshot{Link: Link{Up: true}}) // "Disconnected" until the service answers
 	vpn.OnChange(func(prev, next Snapshot) {
 		draw(next)
+		if prev.Settings.UpdateCheck != next.Settings.UpdateCheck {
+			if vpn.Snapshot().Settings.UpdateCheck == "on" {
+				go vpn.checkRelease(context.Background())
+			} else {
+				vpn.release.stop()
+				app.Event.Emit("release.changed")
+			}
+		}
 		if n, ok := notification(prev.Status, next.Status, killSwitch(next.Profiles, next.Status.ProfileID), next.Settings.MuteNotifications, uiLang(next.Settings.Language)); ok {
 			note(n)
 		}

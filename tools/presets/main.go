@@ -12,6 +12,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -20,14 +21,17 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
+
+	"splitway/internal/rules"
 
 	"go4.org/netipx"
 )
@@ -49,14 +53,25 @@ const ruIPHead = `# id: ru-ip
 
 func main() {
 	ripe := flag.String("ripe", "", "use this copy of the RIPE delegated file instead of downloading it")
+	check := flag.Bool("check", false, "validate preset publication versions and index without downloading")
+	base := flag.String("base", "HEAD", "Git revision with the last published catalog")
 	flag.Parse()
-	if err := run(*ripe); err != nil {
+	baseCommit, err := publicationBase(*base)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *check {
+		if err := checkPublications(baseCommit); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if err := run(*ripe, baseCommit); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ripePath string) error {
-	today := time.Now().Format(time.DateOnly)
+func run(ripePath, base string) error {
 	files := map[string][]byte{}
 
 	srcs, err := filepath.Glob(filepath.Join(srcDir, "*.txt"))
@@ -103,9 +118,13 @@ func run(ripePath string) error {
 	files["ru-ip.txt"] = []byte(b.String())
 
 	for name, content := range files {
-		version := today
-		if old, err := os.ReadFile(filepath.Join(outDir, name)); err == nil && body(string(old)) == body(string(content)) { // #nosec G304
-			version = headerValue(string(old), "version")
+		previous, restored, err := previousPublication(".", name, base)
+		if err != nil {
+			return err
+		}
+		version, err := publicationVersion(previous, string(content), restored)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 		files[name] = []byte(stampVersion(string(content), version))
 		if err := os.WriteFile(filepath.Join(outDir, name), files[name], 0o644); err != nil { // #nosec G306 -- repository file
@@ -187,7 +206,7 @@ type indexEntry struct {
 
 // index lists every preset file for the optional update check (T055), sorted by id.
 func index(files map[string][]byte) ([]byte, error) {
-	var out []indexEntry
+	out := make([]indexEntry, 0, len(files))
 	for _, b := range files {
 		sum := sha256.Sum256(b)
 		out = append(out, indexEntry{ID: headerValue(string(b), "id"), Version: headerValue(string(b), "version"), SHA256: hex.EncodeToString(sum[:])})
@@ -195,4 +214,100 @@ func index(files map[string][]byte) ([]byte, error) {
 	slices.SortFunc(out, func(a, b indexEntry) int { return strings.Compare(a.ID, b.ID) })
 	b, err := json.MarshalIndent(out, "", "  ")
 	return append(b, '\n'), err
+}
+
+// previousPublication finds the last committed version even if HEAD removed the file.
+func previousPublication(dir, name, base string) (content string, restored bool, err error) {
+	path := outDir + "/" + name
+	git := func(args ...string) (string, error) {
+		cmd := exec.Command("git", args...) // #nosec G204 -- arguments are repository paths and Git object IDs
+		cmd.Dir = dir
+		b, err := cmd.Output()
+		return string(b), err
+	}
+	head, err := git("ls-tree", "--name-only", base, "--", path)
+	if err != nil {
+		return "", false, err
+	}
+	restored = strings.TrimSpace(head) == ""
+	last, err := git("log", "-1", "--format=%H", "--diff-filter=AM", base, "--", path)
+	if err != nil {
+		return "", false, fmt.Errorf("read publication history for %s: %w", path, err)
+	}
+	if strings.TrimSpace(last) == "" {
+		return "", false, nil
+	}
+	content, err = git("show", strings.TrimSpace(last)+":"+path)
+	return strings.ReplaceAll(content, "\r\n", "\n"), restored, err
+}
+
+func publicationVersion(previous, content string, restored bool) (string, error) {
+	last := headerValue(previous, "version")
+	n, numeric := rules.PresetVersionNumber(last)
+	if !numeric {
+		return "1", nil
+	}
+	if !restored && body(previous) == body(content) {
+		return last, nil
+	}
+	if n == math.MaxUint64 {
+		return "", fmt.Errorf("publication version exhausted")
+	}
+	return strconv.FormatUint(n+1, 10), nil
+}
+
+func publicationBase(base string) (string, error) {
+	// Resolve the ref first so it cannot be interpreted as a Git option.
+	rev, err := exec.Command("git", "rev-parse", "--verify", "--end-of-options", base+"^{commit}").Output() // #nosec G204 -- a Git revision
+	if err != nil {
+		return "", fmt.Errorf("resolve publication base %q: %w", base, err)
+	}
+	return strings.TrimSpace(string(rev)), nil
+}
+
+func checkPublications(base string) error {
+	paths, err := filepath.Glob(filepath.Join(outDir, "*.txt"))
+	if err != nil {
+		return err
+	}
+	files := make(map[string][]byte, len(paths))
+	for _, path := range paths {
+		b, err := os.ReadFile(path) // #nosec G304 -- an output preset path
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(path)
+		b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+		preset, err := rules.ParsePreset(string(b))
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if preset.ID+".txt" != name {
+			return fmt.Errorf("%s: preset id does not match the filename", path)
+		}
+		previous, restored, err := previousPublication(".", name, base)
+		if err != nil {
+			return err
+		}
+		want, err := publicationVersion(previous, string(b), restored)
+		if err != nil {
+			return err
+		}
+		if preset.Version != want {
+			return fmt.Errorf("%s: version %s, expected %s against %s", path, preset.Version, want, base)
+		}
+		files[name] = b
+	}
+	want, err := index(files)
+	if err != nil {
+		return err
+	}
+	got, err := os.ReadFile(filepath.Join(outDir, "index.json"))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n")), want) {
+		return fmt.Errorf("preset index does not match the published files")
+	}
+	return nil
 }

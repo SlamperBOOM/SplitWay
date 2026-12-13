@@ -25,11 +25,20 @@ export function Window({ title, onClose, width = 520, tabs, foot, children }: Pr
 
   useEffect(() => {
     const el = box.current;
-    if (el?.contains(document.activeElement)) return () => void (opener?.isConnected && opener.focus());
-    // The first field, else the first control after ✕.
-    const first = el?.querySelector<HTMLElement>("input:not([type=radio]):not(:disabled), textarea, select") ?? el?.querySelectorAll<HTMLElement>(focusable)[1];
-    (first ?? el)?.focus();
-    return () => void (opener?.isConnected && opener.focus());
+    if (!el?.contains(document.activeElement)) {
+      // The first field, else the first control after ✕.
+      const first = el?.querySelector<HTMLElement>("input:not([type=radio]):not(:disabled), textarea, select") ?? el?.querySelectorAll<HTMLElement>(focusable)[1];
+      (first ?? el)?.focus();
+    }
+    return () => {
+      // A Windows toast can activate the window without a focused control.
+      if (opener?.isConnected && opener !== document.body && opener.getClientRects().length) {
+        opener.focus({ preventScroll: true });
+      }
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+      }
+    };
   }, [opener]);
 
   const keys = (e: KeyboardEvent) => {
@@ -52,7 +61,7 @@ export function Window({ title, onClose, width = 520, tabs, foot, children }: Pr
   };
 
   return createPortal(
-    <div className="scrim">
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}>
       <div className="win" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={box} tabIndex={-1} style={{ width }} onKeyDown={keys}>
         <div className="win-head">
           <h2 id={titleId}>{title}</h2>

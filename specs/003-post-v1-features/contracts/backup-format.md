@@ -67,6 +67,6 @@ ordinary profiles.
   policy name that already exists gets " (2)", " (3)", ...; settings stay as they are.
 - **replace**: the session is disconnected, every profile, policy and list is removed and the
   backup's are stored with their own ids. Settings are restored except the ones that belong to
-  this computer (`startWithWindows`, `keepRunning`, `lastUpdateCheck`).
+  this computer (`startWithWindows`, `keepRunning`, `updateCheck`, `presetUpdates`, `lastUpdateCheck`, `skippedVersion`).
 
 Result: `{profiles, policies, lists}`, the counts stored.

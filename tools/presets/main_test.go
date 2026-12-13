@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -68,5 +71,64 @@ func TestStampVersion(t *testing.T) {
 	}
 	if got := stampVersion("# id: x\nexample.com\n", "2026-12-06"); !strings.HasPrefix(got, "# id: x\n# version: 2026-12-06\n") {
 		t.Fatalf("no version line: %q", got)
+	}
+}
+
+func TestPublicationVersions(t *testing.T) {
+	old := "# id: x\nexample.com\n"
+	changed := old + "other.example\n"
+	for _, tc := range []struct {
+		prev, content, want string
+		restored            bool
+	}{
+		{"", old, "1", false},
+		{stampVersion(old, "2026-12-01"), old, "1", false},
+		{stampVersion(old, "1"), old, "1", false},
+		{stampVersion(old, "1"), changed, "2", false},
+		{stampVersion(changed, "2"), old, "3", false},
+		{stampVersion(old, "3"), old, "4", true},
+	} {
+		got, err := publicationVersion(tc.prev, tc.content, tc.restored)
+		if err != nil || got != tc.want {
+			t.Fatalf("version=%q, want %q: %v", got, tc.want, err)
+		}
+	}
+}
+
+func TestPreviousPublicationAfterWithdrawal(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, b)
+		}
+	}
+	git("init", "-q")
+	git("config", "user.name", "Preset tests")
+	git("config", "user.email", "tests@example.com")
+	git("config", "commit.gpgsign", "false")
+	name := "demo.txt"
+	previous := "# id: demo\n# version: 9\nexample.com\n"
+	if err := os.MkdirAll(filepath.Join(dir, outDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, outDir, name), []byte(previous), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "--", outDir+"/"+name)
+	git("commit", "-qm", "publish preset")
+	git("rm", "-q", "--", outDir+"/"+name)
+	git("commit", "-qm", "withdraw preset")
+	got, restored, err := previousPublication(dir, name, "HEAD")
+	if got != previous || !restored || err != nil {
+		t.Fatalf("publication=%q, restored=%t, err=%v", got, restored, err)
+	}
+	if version, err := publicationVersion(got, previous, restored); version != "10" || err != nil {
+		t.Fatalf("restored version=%q, err=%v", version, err)
 	}
 }

@@ -377,6 +377,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
           {subBusy === sub.id ? t("subs.refreshing") : t("subs.refresh")}
         </button>
         <Menu
+          id={`sub-actions-${sub.id}`}
           label="···"
           name={t("subs.moreName", { name: sub.title })}
           className="link more"
@@ -410,7 +411,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
           onKeyDown={(e) => {
             if (e.key !== "Escape") return;
             setSubDeleting(undefined);
-            focusId(`sub-${sub.id}`);
+            focusId(`sub-actions-${sub.id}`);
           }}
         >
           <span>{t("subs.confirmDelete", { name: sub.title })}</span>

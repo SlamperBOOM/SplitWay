@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	win "golang.org/x/sys/windows"
 
 	"splitway/internal/backup"
@@ -45,8 +46,11 @@ const startWait = 30 * time.Second
 // VPN is the Wails service the frontend calls as main.VPN.<Method>. It holds no secrets and
 // does nothing privileged: every action is a typed request to vpnsvc (Constitution V).
 type VPN struct {
-	app  *application.App
-	pipe string
+	release       releaseState
+	submitNotice  func(notifications.NotificationOptions) error
+	presetUpdates presetUpdateState
+	app           *application.App
+	pipe          string
 
 	mu            sync.Mutex
 	c             *ipc.Client
@@ -68,6 +72,18 @@ func (v *VPN) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 		}
 	}()
 	go v.loop(ctx)
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				v.checkRelease(ctx)
+			}
+		}
+	}()
 	return nil
 }
 
@@ -115,7 +131,7 @@ func (v *VPN) loop(ctx context.Context) {
 		v.c = c
 		v.mu.Unlock()
 		v.setLink(Link{Up: true})
-		go v.refresh()
+		go func() { v.refresh(); v.checkRelease(ctx) }()
 		for e := range c.Events() { // closed when the service goes away
 			v.app.Event.Emit(e.Name, e.Data) // json.RawMessage: forwarded to the frontend as is
 			v.event(e.Name, e.Data)
@@ -332,7 +348,36 @@ func (v *VPN) ListPresets() ([]ipc.PresetInfo, error) {
 	return ps, v.call("rules.presets.list", nil, &ps)
 }
 
-// ApplyPreset adds a preset to a rule list, replacing its earlier rules; applied live.
+// PendingPresetPolicies returns only local changes that still need confirmation.
+func (v *VPN) PendingPresetPolicies() (map[string]ipc.PresetBatchPreview, error) {
+	var pending map[string]ipc.PresetBatchPreview
+	return pending, v.call("rules.presets.pending", nil, &pending)
+}
+
+func (v *VPN) PreviewPresetPolicies(presetID string) (ipc.PresetBatchPreview, error) {
+	var preview ipc.PresetBatchPreview
+	return preview, v.call("rules.presets.previewAll", ipc.PresetBatchParams{PresetID: presetID}, &preview)
+}
+
+func (v *VPN) ConfirmPresetPolicies(presetID, revision string) error {
+	return v.call("rules.presets.applyAll", ipc.PresetBatchParams{PresetID: presetID, Revision: revision}, nil)
+}
+
+// PreviewPreset computes the effects on a single policy without writing it.
+func (v *VPN) PreviewPreset(listID, presetID string) (ipc.PresetPreview, error) {
+	var preview ipc.PresetPreview
+	return preview, v.call("rules.presets.preview", ipc.PresetApplyParams{ListID: listID, PresetID: presetID}, &preview)
+}
+
+// ConfirmPreset applies an update if its preview still matches.
+func (v *VPN) ConfirmPreset(listID, presetID, revision string) (ipc.PresetApplyResult, error) {
+	var result ipc.PresetApplyResult
+	if revision == "" {
+		return result, errors.New("a preset preview is required")
+	}
+	return result, v.call("rules.presets.apply", ipc.PresetApplyParams{ListID: listID, PresetID: presetID, Revision: revision}, &result)
+}
+
 func (v *VPN) ApplyPreset(listID, presetID string) (ipc.PresetApplyResult, error) {
 	var r ipc.PresetApplyResult
 	return r, v.call("rules.presets.apply", ipc.PresetApplyParams{ListID: listID, PresetID: presetID}, &r)
@@ -537,6 +582,9 @@ func (v *VPN) SetSettings(change ipc.SettingsParams) (store.Settings, error) {
 	var set store.Settings
 	if err := v.call("settings.set", change, &set); err != nil {
 		return set, err
+	}
+	if change.PresetUpdates != nil && !set.PresetUpdates {
+		v.presetUpdates.stop()
 	}
 	v.change(func(s *Snapshot) { s.Settings = set })
 	return set, nil

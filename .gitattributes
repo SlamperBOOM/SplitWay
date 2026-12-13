@@ -1,2 +1,4 @@
 tests/testdata/rules/crlf.txt -text
 *.go text eol=lf
+rules/presets/*.txt text eol=lf
+rules/presets/index.json text eol=lf

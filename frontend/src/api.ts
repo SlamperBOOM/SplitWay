@@ -89,7 +89,7 @@ export interface Preset {
   description: string;
   descriptionRu?: string;
   mode: PolicyMode;
-  version: string; // YYYY-MM-DD
+  version: string; // Decimal publication number or a legacy YYYY-MM-DD.
   source: string;
   ruleCount: number;
 }
@@ -130,6 +130,35 @@ export interface Explanation {
   matchedRule?: Rule;
   resolvedIPs?: string[];
   sharedIPWarning?: string;
+}
+
+export interface PresetUpdates {
+  checked: boolean;
+  failed?: boolean;
+  indexFailed?: boolean;
+  rejected?: string[];
+  published: string[] | null;
+  available: Record<string, string> | null;
+}
+
+export interface PresetBatchPreview {
+  version: string;
+  revision: string;
+  policies: { name: string; added: number; removed: number }[];
+}
+
+export interface PresetPreview {
+  changed: boolean;
+  revision: string;
+  version: string;
+  added: number;
+  removed: number;
+  skipped: number;
+}
+
+export interface ReleaseOffer {
+  version: string;
+  url: string;
 }
 
 export interface Settings {
@@ -186,11 +215,28 @@ export const api = {
     call<Profile>("SetProfilePolicy", profileId, policyId),
   importRules: (listId: string, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", listId, content, mode),
   exportRules: (listId: string) => call<string>("ExportRules", listId),
+  checkPresetUpdates: () => call<PresetUpdates>("CheckPresetUpdates"),
+  checkPresetUpdatesNow: () => call<PresetUpdates>("CheckPresetUpdatesNow"),
+  pendingPresetPolicies: () => call<Record<string, PresetBatchPreview>>("PendingPresetPolicies"),
+  previewPresetPolicies: async (id: string) => {
+    const preview = await call<PresetBatchPreview>("PreviewPresetPolicies", id);
+    return { ...preview, policies: preview.policies ?? [] };
+  },
+  confirmPresetPolicies: (id: string, revision: string) => call<void>("ConfirmPresetPolicies", id, revision),
+  savePresetUpdate: (id: string, version: string) => call<void>("SavePresetUpdate", id, version),
+  previewPreset: (listId: string, presetId: string) => call<PresetPreview>("PreviewPreset", listId, presetId),
+  confirmPreset: (listId: string, presetId: string, revision: string) => call<PresetApplied>("ConfirmPreset", listId, presetId, revision),
   listPresets: async () => (await call<Preset[] | null>("ListPresets")) ?? [],
   applyPreset: (listId: string, presetId: string) => call<PresetApplied>("ApplyPreset", listId, presetId),
   explain: (profileId: string, kind: "domain" | "ip" | "app", value: string) => call<Explanation>("Explain", profileId, kind, value),
   openTextFile: () => call<string>("OpenTextFile"),
   saveTextFile: (content: string, filename: string) => call<boolean>("SaveTextFile", content, filename),
+  release: () => call<ReleaseOffer | null>("Release"),
+  checkReleaseNow: () => call<ReleaseOffer | null>("CheckReleaseNow"),
+  takeReleaseActivation: () => call<ReleaseOffer | null>("TakeReleaseActivation"),
+  openRelease: (version: string) => call<void>("OpenRelease", version),
+  dismissRelease: (version: string, skip: boolean) => call<void>("DismissRelease", version, skip),
+  sendSampleNotification: () => call<void>("SendSampleNotification"),
   getSettings: () => call<Settings>("GetSettings"),
   setSettings: (change: Partial<Settings>) => call<Settings>("SetSettings", change),
   exportLogs: () => call<string>("ExportLogs"),
@@ -205,7 +251,7 @@ export const api = {
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated", fn: (data: T) => void): () => void {
+export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

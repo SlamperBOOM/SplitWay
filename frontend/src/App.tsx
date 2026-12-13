@@ -1,14 +1,45 @@
 import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, message, on, type ErrorInfo, type Link, type Profile, type Status as SessionStatus } from "./api";
+import { api, message, on, type ErrorInfo, type Link, type Profile, type ReleaseOffer, type Status as SessionStatus } from "./api";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
 import { Settings } from "./views/Settings";
 import { Status } from "./views/Status";
+import { Window } from "./views/Window";
 import { errorText, setLanguage, t, useLang } from "./i18n";
 import "./styles.css";
 
 type Tab = "status" | "profiles" | "rules" | "settings";
 const tabs: Tab[] = ["status", "profiles", "rules", "settings"];
+
+function ReleaseActions({ offer, dialog, onDismiss }: { offer: ReleaseOffer; dialog?: boolean; onDismiss?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const act = async (choice: "open" | "later" | "skip") => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (choice === "open") await api.openRelease(offer.version);
+      else {
+        await api.dismissRelease(offer.version, choice === "skip");
+        onDismiss?.();
+      }
+    } catch (e) {
+      setError(choice === "open" ? t("app.releaseOpenFailed") : message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {error && <span className="release-error" role="alert">{error}</span>}
+      <button type="button" className="link" aria-disabled={busy} autoFocus={dialog} onClick={() => void act("later")}>{t("app.releaseLater")}</button>
+      <button type="button" className="link" aria-disabled={busy} onClick={() => void act("skip")}>{t("app.releaseSkip")}</button>
+      <button type="button" aria-disabled={busy} onClick={() => void act("open")}>{t("app.releaseOpen")}</button>
+    </>
+  );
+}
 
 const idle: SessionStatus = { state: "Disconnected", bytesUp: 0, bytesDown: 0, attempt: 0 };
 
@@ -23,6 +54,8 @@ export function App() {
   const [failover, setFailover] = useState<{ from: string; to: string }>();
   const [tab, setTab] = useState<Tab>("status");
   const [expand, setExpand] = useState<string>(); // a profile Rules asked Profiles to open
+  const [release, setRelease] = useState<ReleaseOffer | null>(null);
+  const [releaseDialog, setReleaseDialog] = useState<ReleaseOffer>();
   const [backupRevision, setBackupRevision] = useState(0);
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
@@ -49,7 +82,13 @@ export function App() {
 
   useEffect(() => {
     void api.link().then(setLink);
+    const refreshRelease = () => void api.release().then(setRelease, () => undefined);
+    const showActivatedRelease = () => void api.takeReleaseActivation().then((offer) => {
+      if (offer) setReleaseDialog(offer);
+    }, () => undefined);
     const offs = [
+      on("release.changed", refreshRelease),
+      on("release.opened", showActivatedRelease),
       on<Link>("service.link", (l) =>
         setLink((prev) => {
           // A start the GUI asked for ran out of time: say so next to the button (T142).
@@ -70,6 +109,8 @@ export function App() {
       on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => setStatus((s) => ({ ...s, ...t }))),
       on<{ from: string; to: string }>("session.failover", setFailover),
     ];
+    refreshRelease();
+    showActivatedRelease();
     return () => offs.forEach((off) => off());
   }, []);
 
@@ -128,7 +169,7 @@ export function App() {
         </div>
         <span className={`service ${link.up ? "up" : "down"}`}>{link.up ? t("app.serviceRunning") : t("app.serviceStopped")}</span>
       </header>
-      <main>
+      <div className="global-notices">
         {!link.up && link.starting && (
           <div className="banner warn service-banner" role="status">
             <span className="spinner" aria-hidden="true" />
@@ -149,6 +190,12 @@ export function App() {
               </button>
             )}
             {startError && <span className="muted">{startError}</span>}
+          </div>
+        )}
+        {link.up && release && (
+          <div className="banner done service-banner release-banner" role="status">
+            <span>{t("app.releaseAvailable", { version: release.version })}</span>
+            <ReleaseActions key={release.version} offer={release} />
           </div>
         )}
         {link.up && clip && (
@@ -179,6 +226,8 @@ export function App() {
             </button>
           </div>
         )}
+      </div>
+      <main>
         {link.up && (
           <>
             {panel(
@@ -202,6 +251,7 @@ export function App() {
                 profiles={profiles}
                 status={status}
                 backupRevision={backupRevision}
+                visible={tab === "rules"}
                 onOpenProfile={(id) => {
                   setExpand(id);
                   setTab("profiles");
@@ -218,6 +268,15 @@ export function App() {
           </>
         )}
       </main>
+      {releaseDialog && (
+        <Window title={t("settings.updates")} width={490} onClose={() => setReleaseDialog(undefined)}
+          foot={<>
+            <span className="grow" />
+            <ReleaseActions key={releaseDialog.version} dialog offer={releaseDialog} onDismiss={() => setReleaseDialog(undefined)} />
+          </>}>
+          <p>{t("app.releaseAvailable", { version: releaseDialog.version })}</p>
+        </Window>
+      )}
     </>
   );
 }

@@ -25,7 +25,10 @@ var trEN = map[string]string{
 	"tray.open":            "Open",
 	"tray.quit":            "Quit",
 	"tray.failed":          "%s failed",
+	"update.available":     "SplitWay %s is available",
 
+	"note.sample":        "Notification check",
+	"note.sampleBody":    "SplitWay notifications work.",
 	"note.lost":          "Connection lost",
 	"note.reconnecting":  "Reconnecting…",
 	"note.blocked":       " The kill switch is on: traffic is blocked until the VPN is back.",
@@ -75,7 +78,10 @@ var trRU = map[string]string{
 	"tray.open":            "Открыть",
 	"tray.quit":            "Выход",
 	"tray.failed":          "Не удалось: %s",
+	"update.available":     "Вышел SplitWay %s",
 
+	"note.sample":        "Проверка уведомлений",
+	"note.sampleBody":    "Уведомления SplitWay работают.",
 	"note.lost":          "Подключение потеряно",
 	"note.reconnecting":  "Переподключение…",
 	"note.blocked":       " Kill switch включён: трафик заблокирован, пока VPN не вернётся.",

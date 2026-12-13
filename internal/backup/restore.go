@@ -238,16 +238,15 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 	}
 	if mode == Replace {
 		// Settings that belong to this computer stay: start with Windows (a registry entry),
-		// keep running (the service start type) and the time of the last update check.
+		// keep running (the service start type) and local update preferences.
 		_, err := r.Settings.Update(func(s *store.Settings) error {
 			b := in.Settings
-			b.StartWithWindows, b.KeepRunning, b.LastUpdateCheck = s.StartWithWindows, s.KeepRunning, s.LastUpdateCheck
+			b.StartWithWindows, b.KeepRunning = s.StartWithWindows, s.KeepRunning
+			b.UpdateCheck, b.PresetUpdates = s.UpdateCheck, s.PresetUpdates
+			b.LastUpdateCheck, b.SkippedVersion = s.LastUpdateCheck, s.SkippedVersion
 			b.LastProfileID = id(b.LastProfileID)
 			if b.Language == "" {
 				b.Language = s.Language
-			}
-			if b.UpdateCheck == "" {
-				b.UpdateCheck = s.UpdateCheck
 			}
 			*s = b
 			return nil

@@ -1,9 +1,11 @@
 package rules
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,7 +22,7 @@ type Preset struct {
 	Description   string `json:"description"`
 	DescriptionRU string `json:"descriptionRu,omitempty"`
 	Mode          Mode   `json:"mode"`    // the mode the preset is meant for
-	Version       string `json:"version"` // YYYY-MM-DD; a later date is a newer version
+	Version       string `json:"version"` // positive integer, or a legacy YYYY-MM-DD date
 	Source        string `json:"source"`  // where the list comes from
 	Rules         []Rule `json:"-"`
 }
@@ -73,8 +75,10 @@ func ParsePreset(content string) (Preset, error) {
 	case p.Source == "":
 		return Preset{}, errors.New("header source is missing")
 	}
-	if _, err := time.Parse(time.DateOnly, p.Version); err != nil {
-		return Preset{}, fmt.Errorf("header version: %q, want YYYY-MM-DD", p.Version)
+	if _, numeric := PresetVersionNumber(p.Version); !numeric {
+		if date, err := time.Parse(time.DateOnly, p.Version); err != nil || date.Format(time.DateOnly) != p.Version {
+			return Preset{}, fmt.Errorf("header version: %q, want a positive integer or YYYY-MM-DD", p.Version)
+		}
 	}
 	if len(p.Rules) > MaxListRules {
 		return Preset{}, fmt.Errorf("preset has %d rules; the limit is %d", len(p.Rules), MaxListRules)
@@ -144,4 +148,26 @@ func RemovePreset(l List, id string) List {
 	}
 	l.Rules = out
 	return l
+}
+
+// ValidPresetID reports whether an ID can name a preset file.
+func ValidPresetID(id string) bool { return presetID.MatchString(id) }
+
+// PresetVersionNumber parses a publication number in canonical decimal form.
+func PresetVersionNumber(s string) (uint64, bool) {
+	if len(s) == 0 || s[0] < '1' || s[0] > '9' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	return n, err == nil
+}
+
+// ComparePresetVersions orders validated versions, with every legacy date before number 1.
+func ComparePresetVersions(a, b string) int {
+	x, xOK := PresetVersionNumber(a)
+	y, yOK := PresetVersionNumber(b)
+	if !xOK && !yOK {
+		return strings.Compare(a, b)
+	}
+	return cmp.Compare(x, y)
 }

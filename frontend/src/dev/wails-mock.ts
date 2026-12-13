@@ -3,6 +3,9 @@
 // The URL picks the scene: ?state=Connected|Disconnected|Connecting|Reconnecting|Failed
 // &mode=blacklist|whitelist (the first policy's type) &pol=0 (no policies) &ks=0 (kill switch off) &link=down|starting &profiles=0 &long=1
 // &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
+// &updates=1|withdrawn|error|file-error|current for release and preset checks.
+// &presetAuto=0 disables the automatic preset check while keeping manual checks available.
+// &releaseToast=1 opens the release dialog as after a Windows notification click.
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
 import type { ImportResult, Subscription } from "../api";
@@ -183,6 +186,46 @@ const presets = [
   },
 ];
 const presetRules = direct;
+const updates = q.get("updates");
+const demoRelease = { version: "2.0.0", url: "https://github.com/SlamperBOOM/SplitWay/releases/tag/v2.0.0" };
+let activatedRelease = q.get("releaseToast") === "1" ? demoRelease : null;
+const updatedPreset = presets[0];
+if (updates) {
+  updatedPreset.version = "1";
+  for (const id of ["l1", "l3"]) lists[id].rules.push({ kind: "domain", value: "old.example", source: updatedPreset.id });
+}
+let releaseVisible = !!updates && updates !== "error" && updates !== "file-error" && updates !== "current";
+const previewPreset = (listId: string, presetId: string) => {
+  const list = lists[listId];
+  const changed = updatedPreset.version === "2" && presetId === updatedPreset.id &&
+    list.rules.some((r) => r.source === presetId && r.value === "old.example");
+  return { changed, added: changed ? 1 : 0, removed: changed ? 1 : 0, skipped: 0,
+    version: updatedPreset.version, revision: JSON.stringify([list, updatedPreset.version]) };
+};
+
+const previewPolicies = (presetId: string) => {
+  const revisions = Object.values(lists).map((list) => ({ list, preview: previewPreset(list.id, presetId) }));
+  return {
+    version: updatedPreset.version,
+    revision: JSON.stringify(revisions.map(({ preview }) => preview.revision)),
+    policies: revisions.filter(({ preview }) => preview.changed).map(({ list, preview }) => ({
+      name: list.name, added: preview.added, removed: preview.removed,
+    })),
+  };
+};
+
+let manuallyChecked = false;
+function catalogResult() {
+  const checked = settings.presetUpdates || manuallyChecked;
+  const failed = checked && updates === "error";
+  return {
+    checked: checked && !failed,
+    failed: failed || (checked && updates === "file-error"), indexFailed: failed,
+    rejected: checked && updates === "file-error" ? [updatedPreset.id] : [],
+    published: checked && !failed ? presets.filter((p) => p !== updatedPreset || updates !== "withdrawn").map((p) => p.id) : null,
+    available: checked && updates === "1" && updatedPreset.version === "1" ? { [updatedPreset.id]: "2" } : {},
+  };
+}
 
 const handlers: Record<string, (...a: any[]) => unknown> = {
   Link: () =>
@@ -277,8 +320,13 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       : { profiles: 3, policies: 2, lists: 4 },
   ExportLogs: () => "",
   SaveTextFile: () => true,
+  SendSampleNotification: () => undefined,
   GetSettings: () => ({ ...settings }),
-  SetSettings: (change: Record<string, unknown>) => ({ ...Object.assign(settings, change) }),
+  SetSettings: (change: Record<string, unknown>) => {
+    Object.assign(settings, change);
+    if ("updateCheck" in change) emit("release.changed", null);
+    return { ...settings };
+  },
   Explain: (profileId: string, kind: string, link: string) => {
     const mode = policyOf(profileId)?.mode ?? "off";
     // Like the service: a link is checked by its host.
@@ -332,7 +380,54 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     lists[listId] = { ...list, rules };
     return result;
   },
-  ListPresets: () => presets,
+  Release: () => releaseVisible && settings.updateCheck === "on" ? demoRelease : null,
+  CheckReleaseNow: () => {
+    if (updates === "error") throw new Error("UPDATE_CHECK_FAILED: Could not check for updates.");
+    return updates && updates !== "current" ? demoRelease : null;
+  },
+  TakeReleaseActivation: () => {
+    const offer = activatedRelease;
+    activatedRelease = null;
+    return offer;
+  },
+  OpenRelease: () => null,
+  DismissRelease: (version: string, skip: boolean) => {
+    if (skip) settings.skippedVersion = version;
+    releaseVisible = false;
+    emit("release.changed", null);
+  },
+  ListPresets: () => presets.map((preset) => ({ ...preset })),
+  CheckPresetUpdates: catalogResult,
+  CheckPresetUpdatesNow: async () => {
+    manuallyChecked = true;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    return catalogResult();
+  },
+  SavePresetUpdate: () => { updatedPreset.version = "2"; },
+  PreviewPreset: previewPreset,
+  PendingPresetPolicies: () => {
+    const preview = previewPolicies(updatedPreset.id);
+    return preview.policies.length ? { [updatedPreset.id]: preview } : {};
+  },
+  PreviewPresetPolicies: previewPolicies,
+  ConfirmPresetPolicies: (presetId: string, revision: string) => {
+    const affected = Object.values(lists).map((list) => ({ list, preview: previewPreset(list.id, presetId) }));
+    if (revision !== JSON.stringify(affected.map(({ preview }) => preview.revision))) {
+      throw new Error("PRESET_STALE: the preset or its policies changed");
+    }
+    for (const { list, preview } of affected) {
+      if (preview.changed) {
+        list.rules = list.rules.map((rule) => rule.source === presetId && rule.value === "old.example" ? { ...rule, value: "new.example" } : rule);
+      }
+    }
+  },
+  ConfirmPreset: (listId: string, presetId: string, revision: string) => {
+    const preview = previewPreset(listId, presetId);
+    if (revision !== preview.revision) throw new Error("PRESET_STALE: the preset or policy changed");
+    const list = lists[listId];
+    lists[listId] = { ...list, rules: list.rules.map((r) => r.source === presetId && r.value === "old.example" ? { ...r, value: "new.example" } : r) };
+    return { list: lists[listId], added: preview.added, removed: preview.removed, skipped: 0 };
+  },
   ApplyPreset: (listId: string, presetId: string) => {
     const l = lists[listId];
     const kept = l.rules.filter((r) => r.source !== presetId);
@@ -382,8 +477,9 @@ if (steps.length)
       const [verb, arg = ""] = [step.slice(0, step.indexOf(":")), step.slice(step.indexOf(":") + 1)];
       if (verb === "scroll") {
         await new Promise((r) => setTimeout(r, 300));
-        const main = document.querySelector("main")!;
-        main.scrollTop = arg === "end" ? main.scrollHeight : Number(arg);
+        const panel = document.querySelector(".panel:not([hidden])");
+        const scroller = panel?.querySelector(".pol-main") ?? panel;
+        if (scroller) scroller.scrollTop = arg === "end" ? scroller.scrollHeight : Number(arg);
         continue;
       }
       const [name, text] = arg.split("=");
@@ -402,7 +498,7 @@ if (steps.length)
 // Screenshots should not catch anything mid-animation.
 if (checks.length || steps.length) document.head.insertAdjacentHTML("beforeend", "<style>*{animation:none!important}</style>");
 
-const settings = { startWithWindows: true, connectOnStart: false, muteNotifications: false, language: q.get("lang") ?? "system", updateCheck: "unset", skippedVersion: "", lastUpdateCheck: "", presetUpdates: false, keepRunning: false };
+const settings = { startWithWindows: true, connectOnStart: false, muteNotifications: false, language: q.get("lang") ?? "system", updateCheck: updates ? "on" : "unset", skippedVersion: "", lastUpdateCheck: "", presetUpdates: !!updates && q.get("presetAuto") !== "0", keepRunning: false };
 
 export const Call = {
   ByName: async (name: string, ...args: unknown[]) => {

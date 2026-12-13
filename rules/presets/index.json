@@ -1,17 +1,17 @@
 [
   {
     "id": "blocked-in-ru",
-    "version": "2026-12-06",
-    "sha256": "2a7b6d3673a40cd70ded059eb9377dce1b505469b3972eb1b54361ba36e5cf89"
+    "version": "1",
+    "sha256": "42c55cdbf83f815479794f864fb32e9c85f336203281924dca8a65ae25babc44"
   },
   {
     "id": "ru-direct",
-    "version": "2026-12-06",
-    "sha256": "ca6462c7affb67e50c11a1558482befac295fcb520f8efbc386822cc3a9cf3c9"
+    "version": "1",
+    "sha256": "4c69ca979d6650ba7ddc4c02132a3efa871245f85d00ec1026342cfc48cb518c"
   },
   {
     "id": "ru-ip",
-    "version": "2026-12-06",
-    "sha256": "dafbdd157e32051d0636cff7713ed43cf5a3f5fdeb51ce7edb4e577479ab31ef"
+    "version": "1",
+    "sha256": "00d30a2a63247cac56877d12180a0c5abe647e11ef965c2b0e131f76674cd9ed"
   }
 ]

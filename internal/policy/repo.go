@@ -16,6 +16,9 @@ import (
 // ErrNotFound means no policy or rule list has the requested ID.
 var ErrNotFound = errors.New("not found")
 
+// ErrListChanged means the list has changed since it was read.
+var ErrListChanged = errors.New("rule list changed")
+
 // InvalidError is input the data model rejects; Rule marks a bad rule or rule count.
 type InvalidError struct {
 	Msg  string
@@ -223,6 +226,15 @@ func (r *Repo) GetList(id string) (rules.List, error) {
 // SaveList normalizes and stores the rules of an existing list. Lists are created with their
 // policy and keep its name, so the name in l is ignored.
 func (r *Repo) SaveList(l rules.List) (rules.List, error) {
+	return r.saveList(l, nil)
+}
+
+// SaveListIfUnchanged atomically checks the previous list and saves its replacement.
+func (r *Repo) SaveListIfUnchanged(l, expected rules.List) (rules.List, error) {
+	return r.saveList(l, &expected)
+}
+
+func (r *Repo) saveList(l rules.List, expected *rules.List) (rules.List, error) {
 	if l.ID == "" {
 		return rules.List{}, &InvalidError{Msg: "a rule list is created with its policy"}
 	}
@@ -244,6 +256,9 @@ func (r *Repo) SaveList(l rules.List) (rules.List, error) {
 	i := slices.IndexFunc(ls, func(q rules.List) bool { return q.ID == l.ID })
 	if i < 0 {
 		return rules.List{}, ErrNotFound
+	}
+	if expected != nil && (ls[i].ID != expected.ID || ls[i].Name != expected.Name || !slices.Equal(ls[i].Rules, expected.Rules)) {
+		return rules.List{}, ErrListChanged
 	}
 	l.Name = ls[i].Name
 	if err := l.Validate(); err != nil { // count and duplicates
@@ -292,6 +307,21 @@ func (r *Repo) Lists() ([]rules.List, error) {
 	defer r.mu.Unlock()
 	_, ls, err := r.load()
 	return ls, err
+}
+
+// EditLists saves all edits to the rule list document in one write.
+func (r *Repo) EditLists(edit func([]rules.List) (bool, error)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, lists, err := r.load()
+	if err != nil {
+		return err
+	}
+	changed, err := edit(lists)
+	if err != nil || !changed {
+		return err
+	}
+	return r.Store.Save(rulelistsDoc, docVersion, lists)
 }
 
 // ReplaceAll stores ps and ls as the whole set (backup restore); the caller validated them.

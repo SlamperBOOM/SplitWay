@@ -46,6 +46,22 @@ Run `SplitwaySetup.exe` from a GitHub release or a Windows installer workflow ar
 newer installer to update the client. Use **Settings → Apps** to uninstall it. The unsigned
 installer may prompt for confirmation in Windows SmartScreen.
 
+In **Settings → Updates**, enable **Check for SplitWay updates** to check GitHub for stable
+releases at most once every 24 hours. An offer opens the release in your browser, skips that
+version, or hides the offer until the next successful check. Click a Windows update
+notification to open the release dialog. Use **Check for updates** for a one-time GitHub
+check that includes skipped versions. The result appears under the button. Run the downloaded
+installer when you are ready. **Settings → Notifications → Send notification** lets you
+check Windows delivery independently of release checks.
+
+**Check for rule preset updates** controls automatic checks. In **Rules → Preset catalog**,
+**Check for preset updates** checks all local presets immediately, even when automatic
+checks are off. **Update preset** saves a selected version locally. Review changes for
+each connected policy and choose **Update policies** to apply them together. Cancel
+preserves the current rules. **Pending policy changes** appears only while local differences
+remain. **Update policies…** reopens the preview without a network request. A retired
+preset has a note linking back to the catalog. Its rules stay active until disconnected.
+
 Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.ru.md)).
 
 ## How it works
@@ -53,7 +69,7 @@ Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.r
 - `splitway-svc.exe` is a Windows service running as LocalSystem. It runs the engines, applies the
   kill switch, stores profiles and keys, and provides a local named pipe for the interface.
 - `splitway-ui.exe` is the unprivileged window and tray icon (Wails v3, React). It only talks to the
-  service over the pipe.
+  service over the pipe and checks GitHub when you enable updates.
 - AmneziaWG runs inside the service through `amneziawg-go` and Wintun. OpenVPN runs
   as a separate `openvpn.exe` with the ovpn-dco driver; sing-box runs as a separate process and
   does the routing: a TUN adapter takes the traffic and sends each connection to the VPN exit or
@@ -72,6 +88,19 @@ Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.r
 - `tests/`: contract and integration tests, golden files, leak tests and lab scripts for a VM
 - `specs/`: specifications, plans and task lists per feature (Spec Kit)
 - `docs/`: user guide and test lab notes
+
+## Publish rule presets
+
+Edit `tools/presets/src` and run `go run ./tools/presets` from the repository root (or pass
+`-ripe FILE` for a local copy of the RIPE statistics). The generator uses Git history to keep
+an unchanged preset's version and increment the version of a changed preset. Run
+`go run ./tools/presets -check` and commit the TXT files and index together. For an already
+committed candidate, pass `-base REF` with the last published revision.
+
+To withdraw a preset, remove its TXT file and index entry in the same commit and remove its
+input from the generator. To restore an ID, use a checkout with the full publication history,
+restore that input, and regenerate. The restored preset advances the last published number
+even when it reuses the same rules.
 
 ## Build from source
 

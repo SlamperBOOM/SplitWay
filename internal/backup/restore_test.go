@@ -184,6 +184,8 @@ func TestRestoreReplace(t *testing.T) {
 	dst := newRepos(t)
 	old := sampleProfile(t, dst, "awg31-amnezia.conf", "Old.conf")
 
+	p.Settings.UpdateCheck, p.Settings.PresetUpdates = "on", true
+	p.Settings.LastUpdateCheck, p.Settings.SkippedVersion = "2026-12-10T00:00:00Z", "3.0.0"
 	got, err := dst.Restore(p, Replace)
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +205,9 @@ func TestRestoreReplace(t *testing.T) {
 		t.Errorf("%d secret blobs, want 2", n)
 	}
 	s, _ := dst.Settings.Get()
+	if s.UpdateCheck != "unset" || s.PresetUpdates || s.LastUpdateCheck != "" || s.SkippedVersion != "" {
+		t.Errorf("backup changed local update settings: %+v", s)
+	}
 	if s.Language != "ru" || s.KeepRunning || s.LastProfileID != byName(t, dst, "Work").ID {
 		t.Errorf("settings %+v: language and last profile restored, keepRunning stays this computer's", s)
 	}

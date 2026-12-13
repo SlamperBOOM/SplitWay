@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
-// ErrPresetNotFound: no embedded preset has this id.
+// ErrPresetNotFound: no embedded or previously accepted preset has this id.
 var ErrPresetNotFound = errors.New("preset not found")
 
 // Catalog is the set of presets the service offers: the ones built in (rules/presets) and newer
-// versions of them the user accepted, stored in Dir (plan D5). Only built-in ids exist; a stored
-// file wins only while it is newer than the built-in one, so a client update with a newer list
-// replaces an old download.
+// versions the user accepted, including those omitted from a newer build.
 type Catalog struct {
+	mu       sync.Mutex
 	Embedded fs.FS  // <id>.txt files
 	Dir      string // accepted updates, <id>.txt; "" for none
 }
@@ -28,9 +28,24 @@ func (c *Catalog) List() ([]Preset, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.Dir != "" {
+		entries, err := os.ReadDir(c.Dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if !e.IsDir() && strings.HasSuffix(name, ".txt") && !slices.Contains(names, name) && ValidPresetID(strings.TrimSuffix(name, ".txt")) {
+				names = append(names, name)
+			}
+		}
+	}
 	out := make([]Preset, 0, len(names))
 	for _, n := range names {
 		p, err := c.Get(strings.TrimSuffix(n, ".txt"))
+		if errors.Is(err, ErrPresetNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", n, err)
 		}
@@ -45,27 +60,34 @@ func (c *Catalog) Get(id string) (Preset, error) {
 	if !presetID.MatchString(id) {
 		return Preset{}, ErrPresetNotFound
 	}
+	var p Preset
 	b, err := fs.ReadFile(c.Embedded, id+".txt")
-	if err != nil {
-		return Preset{}, ErrPresetNotFound
-	}
-	p, err := ParsePreset(string(b))
-	if err != nil {
+	if err == nil {
+		p, err = ParsePreset(string(b))
+		if err != nil {
+			return Preset{}, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Preset{}, err
 	}
 	if c.Dir != "" {
 		if b, err := os.ReadFile(filepath.Join(c.Dir, id+".txt")); err == nil { // #nosec G304 -- id matched presetID
-			if u, err := ParsePreset(string(b)); err == nil && u.ID == id && u.Version > p.Version {
+			if u, err := ParsePreset(string(b)); err == nil && u.ID == id &&
+				(p.ID == "" || ComparePresetVersions(u.Version, p.Version) > 0) {
 				p = u
 			}
 		}
 	}
+	if p.ID == "" {
+		return Preset{}, ErrPresetNotFound
+	}
 	return p, nil
 }
 
-// Update stores a newer version of a built-in preset after checking every line (FR-011). The
-// version is a date, so string order is time order.
+// Update stores a newer version of a known preset after checking every line.
 func (c *Catalog) Update(id, content string) (Preset, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	cur, err := c.Get(id)
 	if err != nil {
 		return Preset{}, err
@@ -76,7 +98,7 @@ func (c *Catalog) Update(id, content string) (Preset, error) {
 		return Preset{}, &PresetError{Msg: err.Error()}
 	case p.ID != id:
 		return Preset{}, &PresetError{Msg: fmt.Sprintf("the file is preset %q, not %q", p.ID, id)}
-	case p.Version <= cur.Version:
+	case ComparePresetVersions(p.Version, cur.Version) <= 0:
 		return Preset{}, &PresetError{Msg: fmt.Sprintf("version %s is not newer than %s", p.Version, cur.Version)}
 	case c.Dir == "":
 		return Preset{}, errors.New("no directory for preset updates")

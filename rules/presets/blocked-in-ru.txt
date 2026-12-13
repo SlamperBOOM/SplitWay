@@ -1,5 +1,5 @@
 # id: blocked-in-ru
-# version: 2026-12-06
+# version: 1
 # name: Services blocked in Russia
 # name-ru: Сервисы, заблокированные в России
 # description: Services blocked or slowed down in Russia, or closed to Russian users, with their content networks, use the VPN; everything else goes directly.

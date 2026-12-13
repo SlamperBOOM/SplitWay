@@ -1,5 +1,5 @@
 # id: ru-ip
-# version: 2026-12-06
+# version: 1
 # name: Russian IP ranges directly
 # name-ru: Российские IP-адреса напрямую
 # description: IPv4 ranges registered to Russia go around the VPN, for services the domain list misses. Large; a range can also hold foreign services.

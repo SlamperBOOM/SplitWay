@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { PresetTools, RuleFileTools, presetName } from "./Rules";
+import { PresetCatalog, PresetTools, RuleFileTools, presetName, usePresetCatalog } from "./Rules";
 import { ModePlan } from "./ModePlan";
 import { Window } from "./Window";
 import { api, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
@@ -9,6 +9,7 @@ interface Props {
   profiles: Profile[];
   status: Status;
   backupRevision: number;
+  visible: boolean;
   onOpenProfile: (id: string) => void;
 }
 
@@ -46,7 +47,7 @@ function detect(text: string): Detected {
   return { error: "find.invalid" };
 }
 
-export function Policy({ profiles, status, backupRevision, onOpenProfile }: Props) {
+export function Policy({ profiles, status, backupRevision, visible, onOpenProfile }: Props) {
   const [policies, setPolicies] = useState<PolicyT[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [lists, setLists] = useState<Record<string, RuleList>>({});
@@ -58,7 +59,10 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
   const [note, setNote] = useState<string>();
   const [warning, setWarning] = useState<string>();
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [openPresets, setOpenPresets] = useState<string[]>([]); // preset groups shown expanded
+  const catalog = usePresetCatalog(visible, setPresets);
+  const [showCatalog, setShowCatalog] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, string[]>>({});
+  const catalogReturn = useRef("preset-catalog-link");
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -90,6 +94,19 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
 
   const policy = policies.find((p) => p.id === selId) ?? policies[0];
   const list = policy && lists[policy.listId];
+  const openPresets = policy && expanded[policy.id];
+  const expandPreset = (id: string, open: boolean) => {
+    if (!policy) return;
+    setExpanded((previous) => {
+      const current = previous[policy.id] ?? [];
+      return { ...previous, [policy.id]: open ? [...current, id] : current.filter((x) => x !== id) };
+    });
+  };
+  const attached = useMemo(() => {
+    const ids = new Set<string>();
+    for (const l of Object.values(lists)) for (const rule of l.rules) if (rule.source) ids.add(rule.source);
+    return ids;
+  }, [lists]);
   const setList = (l: RuleList) => setLists((m) => ({ ...m, [l.id]: l }));
   const users = policy ? profiles.filter((p) => p.policyId === policy.id) : [];
   const connectedUser = status.state === "Connected" && users.some((p) => p.id === status.profileId);
@@ -97,10 +114,19 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
   useEffect(() => {
     const bar = barRef.current;
     if (!bar) return;
-    const ro = new ResizeObserver(() => bar.parentElement?.style.setProperty("--bar-h", `${bar.offsetHeight}px`));
+    const scroller = bar.closest(".pol-main");
+    const sheet = bar.parentElement;
+    if (!scroller || !sheet) return;
+    const ro = new ResizeObserver(() => {
+      // A tall import report must scroll away so the last rule remains reachable.
+      const pinned = bar.offsetHeight + 100 < scroller.clientHeight;
+      bar.classList.toggle("unpinned", !pinned);
+      sheet.style.setProperty("--bar-h", pinned ? `${bar.offsetHeight}px` : "0px");
+    });
     ro.observe(bar);
+    ro.observe(scroller);
     return () => ro.disconnect();
-  }, [!!list]); // the bar mounts with the list
+  }, [!!list, showCatalog, visible]);
 
   // A new policy starts fresh: no search, no open dialogs from the last one.
   useEffect(() => {
@@ -133,7 +159,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
     const rules = list?.rules ?? [];
     return ql
       ? rules.filter((r) => r.value.toLowerCase().includes(ql) || r.comment?.toLowerCase().includes(ql) || kindLabel(r.kind).toLowerCase().includes(ql))
-      : rules.filter((r) => !r.source || openPresets.includes(r.source)); // a preset's rules stay folded until asked for
+      : rules.filter((r) => !r.source || openPresets?.includes(r.source)); // a preset's rules stay folded until asked for
   }, [list, q, openPresets]);
   // The presets in the list and how many rules each added, in list order.
   const groups = useMemo(() => {
@@ -141,7 +167,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
     for (const r of list?.rules ?? []) if (r.source) n.set(r.source, (n.get(r.source) ?? 0) + 1);
     return [...n].map(([id, count]) => {
       const p = presets.find((x) => x.id === id);
-      return { id, count, name: p ? presetName(p) : id };
+      return { id, count, preset: p };
     });
   }, [list, presets]);
   // A list of thousands renders its first rows; the rest on request (search narrows it anyway).
@@ -387,7 +413,31 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
     </>
   );
 
+  const openCatalog = (open: boolean, origin = "preset-catalog-link") => {
+    if (open) catalogReturn.current = origin;
+    setShowCatalog(open);
+    requestAnimationFrame(() => {
+      const target = document.getElementById(open ? "preset-catalog-title" : catalogReturn.current);
+      (target ?? document.getElementById("preset-catalog-link"))?.focus();
+    });
+  };
+  const catalogButton = (
+    <button id="preset-catalog-link" className="secondary" onClick={() => openCatalog(true)}>
+      {t("presets.catalog")}
+    </button>
+  );
   if (!loaded) return null;
+  if (showCatalog) {
+    return (
+      <div className="screen">
+        <div className="screen-head">
+          <div className="screen-title"><h1 id="preset-catalog-title" tabIndex={-1}>{t("presets.catalog")}</h1></div>
+          <button className="secondary" onClick={() => openCatalog(false)}>{t("presets.backToPolicies")}</button>
+        </div>
+        <PresetCatalog presets={presets} {...catalog} visible={visible} attached={attached} onApplied={load} />
+      </div>
+    );
+  }
   if (!policy) {
     return (
       <div className="screen">
@@ -400,7 +450,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
         <div className="profiles-empty">
           <h2>{t("policy.none")}</h2>
           <p className="muted">{t("policy.noneText")}</p>
-          <div className="policy-actions">{newButton}{importButton}</div>
+          <div className="policy-actions">{newButton}{importButton}{catalogButton}</div>
         </div>
         {windows}
       </div>
@@ -468,7 +518,7 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
               </li>
             ))}
           </ul>
-          <div className="pol-new">{newButton}{importButton}</div>
+          <div className="pol-new">{newButton}{importButton}{catalogButton}</div>
         </div>
       </nav>
 
@@ -638,8 +688,8 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
                 >
                   {t("find.app")}
                 </button>
-                <PresetTools list={list} which={policy.mode} presets={presets} onApplied={setList} onError={setError} />
-                <RuleFileTools key={list.id} list={list} onImported={() => void load()} onError={setError} />
+                <PresetTools key={list.id} list={list} which={policy.mode} presets={presets} onApplied={setList} onError={setError} />
+                <RuleFileTools key={`file-${list.id}`} list={list} onImported={() => void load()} onError={setError} />
               </div>
               {/* Shown while the field has focus and holds a domain; the field reads it as its description. */}
               {domainText && (
@@ -655,20 +705,36 @@ export function Policy({ profiles, status, backupRevision, onOpenProfile }: Prop
               </div>
             )}
             {list.rules.length === 0 && policy.mode !== "whitelist" && !offer && <p className="rule-empty">{t("policy.noRules")}</p>}
-            {list.rules.length > 0 && groups.length > 0 && !q && (
+            {groups.length > 0 && (
               <ul className="preset-groups">
                 {groups.map((g) => {
-                  const open = openPresets.includes(g.id);
+                  const open = openPresets?.includes(g.id) ?? false;
+                  const retired = catalog.published && !catalog.published.has(g.id);
+                  const name = g.preset ? presetName(g.preset) : g.id;
                   return (
                     <li key={g.id}>
                       <span className="preset-badge">{t("presets.badge")}</span>
-                      <span className="grow">{t("presets.inList", { rules: t("count.rules", { n: g.count }), name: g.name })}</span>
-                      <button className="link" aria-expanded={open} onClick={() => setOpenPresets(open ? openPresets.filter((x) => x !== g.id) : [...openPresets, g.id])}>
+                      <div className="grow">
+                        {t("presets.inList", { rules: t("count.rules", { n: g.count }), name })}
+                        {retired && (
+                          <div className="preset-retired">
+                            {t("presets.retiredHint")}{" "}
+                            <button id={`retired-${g.id}`} type="button" className="link inline"
+                              onClick={() => openCatalog(true, `retired-${g.id}`)}>{t("presets.openCatalog")}</button>
+                          </div>
+                        )}
+                      </div>
+                      <button className="link" aria-expanded={open} onClick={() => expandPreset(g.id, !open)}>
                         {open ? t("presets.hide") : t("presets.show")}
                       </button>
                       <button
                         className="link quiet"
-                        onClick={() => void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => ok && setNote(t("presets.removed", { name: g.name })))}
+                        onClick={() => void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => {
+                          if (ok) {
+                            expandPreset(g.id, false);
+                            setNote(t("presets.removed", { name }));
+                          }
+                        })}
                       >
                         {t("presets.remove")}
                       </button>
