@@ -3,6 +3,7 @@ package ipc
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,8 @@ func TestEnvelopeRejects(t *testing.T) {
 
 func TestEnvelopeHandlerErrors(t *testing.T) {
 	r := NewRouter()
+	var logs strings.Builder
+	r.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	Register(r, "x.typed", func(context.Context, Empty) (Empty, error) {
 		return Empty{}, Errorf(CodeNotFound, "no such profile")
 	})
@@ -76,6 +79,9 @@ func TestEnvelopeHandlerErrors(t *testing.T) {
 	wantCode(t, dispatch(t, r, `{"v":1,"id":"a","method":"x.typed"}`), CodeNotFound)
 	resp := dispatch(t, r, `{"v":1,"id":"b","method":"x.plain","params":{}}`)
 	wantCode(t, resp, CodeInternal)
+	if strings.Contains(logs.String(), "hunter2") {
+		t.Fatal("untyped error leaked to logs")
+	}
 	if strings.Contains(resp.Error.Message, "hunter2") {
 		t.Fatal("untyped error message leaked to client")
 	}

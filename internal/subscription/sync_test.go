@@ -2,17 +2,17 @@ package subscription
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"splitway/internal/policy"
 	"splitway/internal/profile"
-	"splitway/internal/rules"
 	"splitway/internal/store"
 )
 
@@ -32,7 +32,6 @@ func xor(b []byte) []byte {
 type env struct {
 	svc       *Service
 	profiles  *profile.Repo
-	policies  *policy.Repo
 	secrets   *store.Secrets
 	body      string
 	header    http.Header
@@ -47,7 +46,6 @@ func newEnv(t *testing.T) *env {
 	dir := t.TempDir()
 	st := store.New(dir)
 	e := &env{body: plain, header: http.Header{"Profile-Title": {"Lab"}}, now: time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)}
-	e.policies = &policy.Repo{Store: st}
 	e.secrets = &store.Secrets{Dir: filepath.Join(dir, "secrets"), P: xorProtector{}}
 	e.profiles = &profile.Repo{Store: st, Secrets: e.secrets}
 	e.svc = &Service{Store: st, Secrets: e.secrets, Profiles: e.profiles,
@@ -128,12 +126,12 @@ func TestRefreshMatchesProfiles(t *testing.T) {
 			t.Errorf("%s created with policy %q", n, p.PolicyID)
 		}
 	}
-	office, _ := e.policies.SavePolicy(policy.Policy{Name: "Office", Mode: rules.Blacklist})
+	officeID := store.NewID() // Only the assigned ID crosses a refresh.
 	name, off := "Home NL", false
 	if _, err := e.profiles.Update(before["Amsterdam"].ID, profile.Update{Name: &name}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.profiles.Update(before["Berlin"].ID, profile.Update{PolicyID: &office.ID, KillSwitch: &off}); err != nil {
+	if _, err := e.profiles.Update(before["Berlin"].ID, profile.Update{PolicyID: &officeID, KillSwitch: &off}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,7 +156,7 @@ func TestRefreshMatchesProfiles(t *testing.T) {
 	if ams.ID != before["Amsterdam"].ID || !strings.Contains(string(ams.Settings), `"/ws2"`) {
 		t.Errorf("Amsterdam not updated in place: %+v", ams)
 	}
-	if b := after["Berlin"]; b.ID != before["Berlin"].ID || b.PolicyID != office.ID || b.KillSwitch {
+	if b := after["Berlin"]; b.ID != before["Berlin"].ID || b.PolicyID != officeID || b.KillSwitch {
 		t.Errorf("Berlin lost its local settings: %+v", b)
 	}
 	if _, ok := after["Paris"]; ok {
@@ -268,5 +266,109 @@ func TestDelete(t *testing.T) {
 	}
 	if err := newEnv(t).svc.Delete("missing", false); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleting a missing subscription: %v", err)
+	}
+}
+
+func TestRejectedOnlyPreservesLastGoodRefresh(t *testing.T) {
+	e := newEnv(t)
+	sub, err := e.svc.Add(t.Context(), "https://sub.example.com/api/sub/token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.connected = e.subProfiles(t, sub.ID)["Paris"].ID
+	e.body = linkTrojan + "\n" + linkVLESS
+	sub, err = e.svc.Refresh(t.Context(), sub.ID)
+	if err != nil || len(sub.PendingRemoval) != 1 {
+		t.Fatalf("setup: %v", err)
+	}
+	before := e.subProfiles(t, sub.ID)
+	e.now = e.now.Add(time.Hour)
+	for _, bad := range []string{linkTUIC, "<html>https://status.example/</html>", "happ://crypt3/AAAA"} {
+		e.body = bad
+		var failed *FetchError
+		if _, err := e.svc.Refresh(t.Context(), sub.ID); !errors.As(err, &failed) {
+			t.Fatalf("rejected-only response: %v", err)
+		}
+		list, err := e.svc.List()
+		if err != nil || len(list) != 1 || list[0].LastError == "" || !list[0].LastFetch.Equal(sub.LastFetch) ||
+			!slices.Equal(list[0].PendingRemoval, sub.PendingRemoval) || !reflect.DeepEqual(before, e.subProfiles(t, sub.ID)) {
+			t.Fatalf("last successful snapshot lost: %v", err)
+		}
+		for _, p := range before {
+			if _, err := e.secrets.Get(p.SecretRef); err != nil {
+				t.Fatalf("missing key: %v", err)
+			}
+		}
+	}
+	e.body = plain
+	updated, err := e.svc.Refresh(t.Context(), sub.ID)
+	if err != nil || updated.LastError != "" || !updated.LastFetch.Equal(e.now) || len(updated.PendingRemoval) != 0 ||
+		e.subProfiles(t, sub.ID)["Paris"].ID != e.connected {
+		t.Fatalf("recovery: %v", err)
+	}
+}
+
+func TestRefreshRefusesSilentTLSChange(t *testing.T) {
+	e := newEnv(t)
+	e.body = linkVLESS
+	sub, err := e.svc.Add(t.Context(), "https://sub.example.com/api/sub/token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := e.subProfiles(t, sub.ID)
+	for _, body := range []string{
+		strings.Replace(linkVLESS, "type=ws", "type=ws&allowInsecure=1", 1),
+		strings.Replace(linkVLESS, "security=tls", "security=none", 1),
+	} {
+		e.body = body
+		if _, err := e.svc.Refresh(t.Context(), sub.ID); err == nil {
+			t.Fatal("silently disabled TLS verification")
+		}
+		list, err := e.svc.List()
+		if err != nil || len(list) != 1 || !strings.Contains(list[0].LastError, "TLS") || !reflect.DeepEqual(before, e.subProfiles(t, sub.ID)) {
+			t.Fatalf("TLS change was not reported and rejected: %v", err)
+		}
+	}
+}
+
+func TestTLSApprovalBoundToProposedSettings(t *testing.T) {
+	e := newEnv(t)
+	e.body = linkTrojan
+	sub, err := e.svc.Add(t.Context(), "https://sub.example.com/api/sub/token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.body = strings.Replace(linkTrojan, "security=tls", "security=tls&allowInsecure=true", 1)
+	if _, err := e.svc.Refresh(t.Context(), sub.ID); err == nil {
+		t.Fatal("no approval required")
+	}
+	list, err := e.svc.List()
+	if err != nil || len(list) != 1 || list[0].TLSChange == nil || list[0].TLSChange.Revision == "" {
+		t.Fatalf("no pending approval: %v", err)
+	}
+	first := list[0].TLSChange.Revision
+	e.body = strings.Replace(e.body, "security=tls", "security=tls&sni=other.example", 1)
+	if _, err := e.svc.RefreshConfirmed(t.Context(), sub.ID, first); err == nil {
+		t.Fatal("accepted stale approval")
+	}
+	list, err = e.svc.List()
+	if err != nil || len(list) != 1 || list[0].TLSChange == nil {
+		t.Fatalf("no updated approval: %v", err)
+	}
+	approved, err := e.svc.RefreshConfirmed(t.Context(), sub.ID, list[0].TLSChange.Revision)
+	if err != nil || approved.TLSChange != nil || approved.LastError != "" {
+		t.Fatalf("confirmed: %v", err)
+	}
+	var settings profile.ProxySettings
+	if err := json.Unmarshal(e.subProfiles(t, sub.ID)["Berlin"].Settings, &settings); err != nil || !settings.Insecure {
+		t.Fatal("approved change missing")
+	}
+	e.body = linkTrojan
+	if _, err := e.svc.Refresh(t.Context(), sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.body = strings.Replace(linkTrojan, "security=tls", "security=tls&allowInsecure=true", 1)
+	if _, err := e.svc.RefreshConfirmed(t.Context(), sub.ID, first); err == nil {
+		t.Fatal("approval persisted")
 	}
 }

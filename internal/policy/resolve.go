@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -15,17 +16,17 @@ import (
 // learns their addresses from the DNS answers passing through it (sing-box reverse mapping plus
 // domain_suffix rules), so they are never looked up here.
 type Resolver struct {
-	// Lookup resolves through the local resolver. In production it is the system resolver:
-	// before connect that is the physical network's DNS, while connected the data plane's DNS
-	// split sends bypass-class names there too (FR-014).
+	// Lookup is used for bypass names only.
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// TTL is how long an answer is trusted. shortcut: one fixed TTL because the system resolver
 	// hides record TTLs; read real TTLs if a DNS client library is ever added.
 	TTL time.Duration
 	Now func() time.Time
 
-	mu      sync.Mutex
-	entries map[string]resEntry
+	refreshMu sync.Mutex
+	scope     string
+	mu        sync.Mutex
+	entries   map[string]resEntry
 }
 
 type resEntry struct {
@@ -39,6 +40,17 @@ const lookupWorkers = 16
 // and reports whether the snapshot changed. A failed lookup keeps the last answer and is retried
 // on the next call.
 func (r *Resolver) Refresh(ctx context.Context, list []rules.Rule) bool {
+	return r.refresh(ctx, list, "", r.Lookup)
+}
+
+// RefreshTunnel never falls back to Lookup, even if the exit cannot resolve a name.
+func (r *Resolver) RefreshTunnel(ctx context.Context, list []rules.Rule, exit string, lookup func(context.Context, string) ([]netip.Addr, error)) bool {
+	return r.refresh(ctx, list, "vpn:"+exit, lookup)
+}
+
+func (r *Resolver) refresh(ctx context.Context, list []rules.Rule, scope string, lookup func(context.Context, string) ([]netip.Addr, error)) bool {
+	r.refreshMu.Lock()
+	defer r.refreshMu.Unlock()
 	now, ttl := time.Now(), r.TTL
 	if r.Now != nil {
 		now = r.Now()
@@ -47,7 +59,9 @@ func (r *Resolver) Refresh(ctx context.Context, list []rules.Rule) bool {
 		ttl = 5 * time.Minute
 	}
 	r.mu.Lock()
-	if r.entries == nil {
+	changed := r.scope != scope && len(r.entries) > 0
+	if r.entries == nil || r.scope != scope {
+		r.scope = scope
 		r.entries = map[string]resEntry{}
 	}
 	listed := map[string]bool{}
@@ -61,7 +75,6 @@ func (r *Resolver) Refresh(ctx context.Context, list []rules.Rule) bool {
 			due = append(due, rule.Value)
 		}
 	}
-	changed := false
 	for d := range r.entries {
 		if !listed[d] {
 			delete(r.entries, d)
@@ -79,7 +92,11 @@ func (r *Resolver) Refresh(ctx context.Context, list []rules.Rule) bool {
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			answers[i], errs[i] = r.Lookup(ctx, d)
+			if lookup == nil {
+				errs[i] = errors.New("no DNS transport")
+				return
+			}
+			answers[i], errs[i] = lookup(ctx, d)
 		}()
 	}
 	wg.Wait()
@@ -107,6 +124,10 @@ func (r *Resolver) Refresh(ctx context.Context, list []rules.Rule) bool {
 func (r *Resolver) Snapshot() rules.Resolutions {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.snapshot()
+}
+
+func (r *Resolver) snapshot() rules.Resolutions {
 	out := make(rules.Resolutions, len(r.entries))
 	for d, e := range r.entries {
 		if len(e.addrs) > 0 {
@@ -123,4 +144,18 @@ func normalizeAddrs(as []netip.Addr) []netip.Addr {
 	}
 	slices.SortFunc(out, netip.Addr.Compare)
 	return slices.Compact(out)
+}
+
+// SnapshotFor prevents answers crossing a policy or exit boundary.
+func (r *Resolver) SnapshotFor(tunnel bool, exit string) rules.Resolutions {
+	scope := ""
+	if tunnel {
+		scope = "vpn:" + exit
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if scope != r.scope {
+		return nil
+	}
+	return r.snapshot()
 }

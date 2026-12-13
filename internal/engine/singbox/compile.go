@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go4.org/netipx"
-
 	"splitway/internal/engine"
 	"splitway/internal/policy"
 	"splitway/internal/rules"
@@ -26,6 +24,9 @@ const (
 
 // TunPrefix is the TUN's IPv4 subnet; a socket whose source falls in it goes through the TUN.
 var TunPrefix = netip.MustParsePrefix(tunIPv4).Masked()
+
+// TunPrefix6 identifies the IPv6 side of the same TUN.
+var TunPrefix6 = netip.MustParsePrefix(tunIPv6).Masked()
 
 // Input is everything the compiler needs for one connection.
 type Input struct {
@@ -140,30 +141,15 @@ func Compile(in Input) ([]byte, error) {
 		ip = ip.Unmap()
 		exclude = append(exclude, netip.PrefixFrom(ip, ip.BitLen()).String())
 	}
-	// The local network always bypasses the TUN (004 FR-006), except what must stay in the
-	// tunnel: the exit resolver and the tunnel's own subnets, which often live in a private range
-	// (Amnezia: 172.29.172.254, OpenVPN: 10.8.0.1 in 10.8.0.0/24; FR-007), and in whitelist mode
-	// the private ranges the list names (FR-008).
-	var local netipx.IPSetBuilder
-	for _, p := range policy.LocalRanges {
-		local.AddPrefix(p)
-	}
-	for _, d := range x.DNS {
-		local.Remove(d.Unmap())
-	}
-	for _, s := range x.Subnets {
-		local.RemovePrefix(s.Masked())
-	}
-	if in.Plan.Mode == rules.Whitelist {
-		for _, p := range in.Plan.Prefixes {
-			local.RemovePrefix(p)
-		}
-	}
-	set, err := local.IPSet()
+	must, err := in.Plan.Mandatory(x.DNS, x.Subnets)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range set.Prefixes() {
+	local, err := policy.LocalBypass(must)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range local {
 		exclude = append(exclude, p.String())
 	}
 
@@ -194,6 +180,14 @@ func Compile(in Input) ([]byte, error) {
 		Outbounds: []any{vpn, outbound{Type: "direct", Tag: "bypass"}},
 		Route:     routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
 	}
+	// Route exit networks before list-based bypass and before whitelist fallback.
+	// Keep the IPv6 rejection ahead of any rule that could otherwise tunnel it.
+	if in.Plan.Mode != rules.Off {
+		protectRoutes(&c.Route, must)
+	}
+	if in.Plan.Mode == rules.Whitelist || len(x.Outbound) > 0 {
+		routeResolvers(&c.Route, x.DNS, x.HasIPv6)
+	}
 	switch in.Plan.Mode {
 	case rules.Blacklist:
 		listRoute(&c.Route, in.RuleDir, "bypass")
@@ -202,7 +196,8 @@ func Compile(in Input) ([]byte, error) {
 		}
 		splitDNS(&c, in.LocalDNS, in.RuleDir, false)
 	case rules.Whitelist:
-		whitelistRoute(&c.Route, in.RuleDir, x.DNS[0])
+		listRoute(&c.Route, in.RuleDir, "vpn")
+		c.Route.Final = "bypass"
 		splitDNS(&c, in.LocalDNS, in.RuleDir, true)
 	}
 	b, err := json.MarshalIndent(c, "", "  ")

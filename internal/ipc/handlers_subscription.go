@@ -21,6 +21,15 @@ func (p *SubscriptionAddParams) Validate() error {
 	return err
 }
 
+// SubscriptionRefreshParams optionally confirms the last reviewed TLS change.
+type SubscriptionRefreshParams struct {
+	ID          string `json:"id"`
+	TLSRevision string `json:"tlsRevision,omitempty"`
+}
+
+// Validate requires the subscription ID.
+func (p *SubscriptionRefreshParams) Validate() error { return requireID(p.ID) }
+
 // SubscriptionDeleteParams are the params of subscription.delete.
 type SubscriptionDeleteParams struct {
 	ID             string `json:"id"`
@@ -58,10 +67,10 @@ func RegisterSubscription(r *Router, svc *subscription.Service, publish func(eve
 		}
 		return subs, err
 	})
-	Register(r, "subscription.refresh", func(ctx context.Context, p IDParams) (SubscriptionResult, error) {
-		s, err := svc.Refresh(ctx, p.ID)
+	Register(r, "subscription.refresh", func(ctx context.Context, p SubscriptionRefreshParams) (SubscriptionResult, error) {
+		s, err := svc.RefreshConfirmed(ctx, p.ID, p.TLSRevision)
 		if !errors.Is(err, subscription.ErrNotFound) {
-			publish("subscription.updated", SubscriptionEvent(p)) // a failure changes lastError
+			publish("subscription.updated", SubscriptionEvent{ID: p.ID}) // a failure changes lastError
 		}
 		return SubscriptionResult{s}, subscriptionErr(err)
 	})

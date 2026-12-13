@@ -30,6 +30,9 @@ func Fetch(ctx context.Context, client *http.Client, rawURL, version string) ([]
 		c = *client
 	}
 	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		// net/http populates Referer before calling this hook, including the
+		// previous URL's path and query, either of which may contain a token.
+		r.Header.Del("Referer")
 		if r.URL.Scheme != "https" || len(via) >= 5 {
 			return errors.New("only https:// subscription URLs are supported")
 		}

@@ -308,7 +308,9 @@ for programs bypassed by an application rule (see Rule kinds).
 - **Language**: English or Russian; by default the Windows display language. The window, the tray
   menu and notifications switch at once. Names, codes and paths stay as they are; a service error
   with a code the app does not know is shown in English.
-- **Backup**: **Save…** writes profiles with their keys, policies, rule lists and settings to one
+- **Backup**. The profiles and keys belong to this computer. The service only allows export
+  from an elevated Windows administrator session. A standard account or an administrator
+  running without elevation receives an access error and no file. **Save…** writes profiles with their keys, policies, rule lists and settings to one
   `.splitway-backup` file encrypted with a password of at least 10 characters; keep the password, it
   cannot be recovered. **Restore** reads such a file: **Merge** adds it next to what you have
   (clashing names get " (2)"), **Replace** disconnects and removes everything first. Subscriptions

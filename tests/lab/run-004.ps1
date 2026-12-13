@@ -15,15 +15,23 @@
 # Writes <lab>\results\004-<time>.txt. The profile's policy and kill switch are restored and the
 # lab policies deleted at the end. Configs are read from the lab folder only.
 param(
+    [switch]$IPv4Only,
     [string]$LabRoot = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
     [string]$ProfileName,
-    [switch]$SkipInstall
+    [switch]$SkipInstall,
+    [switch]$Audit,
+    [string]$ResultsDirectory
 )
 $ErrorActionPreference = 'Stop'
+if ($Audit -and (-not $SkipInstall -or (Get-CimInstance Win32_ComputerSystem).Model -ne 'Virtual Machine')) {
+    throw 'Audit requires -SkipInstall in a disposable Hyper-V guest'
+}
+$script:incomplete = $false
 $started = Get-Date
 $bundle = $PSScriptRoot
 $lab = (Resolve-Path -LiteralPath $LabRoot).ProviderPath
-$res = Join-Path $lab ("results\004-{0:yyyyMMdd-HHmmss}.txt" -f $started)
+if (-not $ResultsDirectory) { $ResultsDirectory = Join-Path $lab 'results' }
+$res = Join-Path $ResultsDirectory ("004-{0:yyyyMMdd-HHmmss}.txt" -f $started)
 New-Item -ItemType Directory -Force (Split-Path $res) | Out-Null
 $work = Join-Path $env:TEMP ('splitway-004-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -71,13 +79,18 @@ function Rpc([string]$method, $params) {
         if (-not $task.Wait(60000)) { throw "no answer from the service to $method within 60 s" }
         if ($null -eq $task.Result) { throw "the service closed the pipe during $method" }
         $m = $task.Result | ConvertFrom-Json
+        if ($m.event -eq 'policy.applied') { $script:applied = $m.data }
         if ($m.event) { continue }
         if ($m.id -eq "r$script:rid") { return $m }
     }
 }
 function Ok([string]$method, $params) {
     $r = Rpc $method $params
-    if ($r.error) { throw "${method}: $($r.error.code) $($r.error.message)" }
+    if ($r.error) {
+        $code = if ($r.error.code -match '^[A-Z_]{1,64}$') { $r.error.code } else { 'UNKNOWN' }
+        Log "IPC $method $code"
+        throw "IPC $method $code"
+    }
     $r.result
 }
 function WaitSession([string[]]$states, [int]$seconds) {
@@ -92,7 +105,11 @@ function WaitSession([string[]]$states, [int]$seconds) {
 function Connect([string]$id) {
     $null = Ok 'session.connect' @{ profileId = $id }
     $s = WaitSession @('Connected', 'Disconnected', 'Failed') 45
-    if ($s.state -ne 'Connected' -or $s.profileId -ne $id) { throw "connect: $($s.state), $($s.lastError.code) $($s.lastError.message)" }
+    if ($s.state -ne 'Connected' -or $s.profileId -ne $id) {
+        $code = if ($s.lastError.code -match '^[A-Z_]{1,64}$') { $s.lastError.code } else { 'UNKNOWN' }
+        Log "session.connect did not reach Connected ($code)"
+        throw 'session.connect failed'
+    }
 }
 function Disconnect {
     $null = Ok 'session.disconnect'
@@ -215,26 +232,37 @@ function Destinations([string]$pcap, [string[]]$sources) {
     }
     @{ Destinations = $out; Packets = $packets; IPPackets = $ipPackets }
 }
-function Capture([string]$name, [string[]]$sources, [string[]]$components, [scriptblock]$action) {
+# Capture NICs and select the physical source IPs in Destinations. A component
+# selected by MAC alone can be silent on a Hyper-V guest.
+$script:captureMode = 'circular'
+function Capture([string]$name, [string[]]$sources, [scriptblock]$action) {
     $etl = Join-Path $work "$name.etl"; $pcap = Join-Path $work "$name.pcapng"
-    $start = pktmon start --capture --comp @components --pkt-size 128 --file-size 16 -f $etl
-    if ($LASTEXITCODE) { throw "pktmon start failed: $start" }
-    try { & $action } finally {
-        $stop = pktmon stop
-        if ($LASTEXITCODE) { throw "pktmon stop failed: $stop" }
+    foreach ($attempt in 1,2) {
+        $start = pktmon start --capture --comp nics --log-mode $script:captureMode --pkt-size 128 --file-size 32 -f $etl
+        if ($LASTEXITCODE) { throw "pktmon start failed: $start" }
+        try {
+            Start-Sleep -Milliseconds 1200
+            $null = & $action
+            Start-Sleep -Milliseconds 600
+        } finally {
+            $stop = pktmon stop
+            if ($LASTEXITCODE) { throw "pktmon stop failed: $stop" }
+        }
+        $out = pktmon etl2pcap $etl -o $pcap
+        if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $pcap)) { throw "pktmon conversion failed: $out" }
+        $capture = Destinations $pcap $sources
+        Log "Q3 $name mode=$script:captureMode packets=$($capture.Packets) IP=$($capture.IPPackets) physicalDestinations=$($capture.Destinations.Count)"
+        Remove-Item -LiteralPath $etl, $pcap
+        if ($capture.Destinations.Count -gt 0) { return $capture }
+        # Only repeat disconnected probes. Live edits and engine shutdown are one-shot.
+        if ($attempt -eq 1 -and $name -in 'before','baseline') {
+            $script:captureMode = if ($script:captureMode -eq 'circular') { 'memory' } else { 'circular' }
+            Log "Retrying empty $name baseline with $script:captureMode logging"
+            continue
+        }
+        Incomplete "$name recorded no packets from a physical source"
+        return $capture
     }
-    $out = pktmon etl2pcap $etl -o $pcap
-    if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $pcap)) { throw "pktmon conversion failed: $out" }
-    $capture = Destinations $pcap $sources
-    if ($capture.Packets -eq 0) {
-        Log "pktmon recorded no packets for '${name}' (ETL $((Get-Item -LiteralPath $etl).Length) bytes, pcapng $((Get-Item -LiteralPath $pcap).Length) bytes)"
-        Log "pktmon start: $($start -join ' ')"
-        Log "pktmon stop: $($stop -join ' ')"
-        Log "pktmon conversion: $($out -join ' ')"
-        Log "pktmon filters: $((pktmon filter list) -join ' ')"
-    }
-    Remove-Item -LiteralPath $etl, $pcap
-    $capture
 }
 function Browse([string[]]$targets) {
     foreach ($target in $targets) { $null = Ip $target }
@@ -246,7 +274,126 @@ function Browse([string[]]$targets) {
     }
 }
 
-Log "004 run on $env:COMPUTERNAME, Windows $([Environment]::OSVersion.Version)"
+function Incomplete([string]$reason) {
+    $script:incomplete = $true
+    Log "INCOMPLETE $reason"
+}
+function Save-Rules($policy, [object[]]$entries) {
+    $snapshot = Ok 'rules.list.get' @{ id = $policy.listId }
+    Ok 'rules.list.save' @{ id = $snapshot.id; version = [string]$snapshot.version; rules = @($entries) }
+}
+function Test-Editor($policy) {
+    $one = @{ kind = 'domain'; value = 'sub.example.com'; comment = 'example.com' }
+    $two = @{ kind = 'domain'; value = 'other.example' }
+    $three = @{ kind = 'domain'; value = 'EXAMPLE.COM.' }
+    $start = Save-Rules $policy @($one, $two, $three)
+    Check '009 adding a substring/comment match' ($start.rules.Count -eq 3 -and $start.rules[2].value -ceq 'example.com') ''
+    $duplicate = Rpc 'rules.list.save' @{ id = $start.id; version = $start.version; rules = @($start.rules) + @($three) }
+    Check '009 exact duplicate rejected' ($duplicate.error.code -eq 'RULE_INVALID') ''
+    # Keep both clients open while the first one edits the list.
+    $peer = $null
+    $primary = @($script:pipe, $script:pipeIn, $script:pipeOut)
+    $script:pipe = $null
+    try {
+        $null = Open-Pipe
+        $stale = Ok 'rules.list.get' @{ id = $start.id }
+        $peer = @($script:pipe, $script:pipeIn, $script:pipeOut)
+        $script:pipe, $script:pipeIn, $script:pipeOut = $primary
+        $first = Ok 'rules.list.save' @{ id = $start.id; version = $start.version; rules = @($two, $three) }
+        $second = Ok 'rules.list.save' @{ id = $first.id; version = $first.version; rules = @($three) }
+        $script:pipe, $script:pipeIn, $script:pipeOut = $peer
+        $conflict = Rpc 'rules.list.save' @{ id = $stale.id; version = $stale.version; rules = $stale.rules }
+        Check '009 stale second client' ($conflict.error.code -eq 'RULE_LIST_CHANGED') ''
+        $saved = Ok 'rules.list.get' @{ id = $start.id }
+        Check '009 two deletions persisted' ($saved.version -eq $second.version -and $saved.rules.Count -eq 1 -and $saved.rules[0].value -ceq 'example.com') ''
+    } finally {
+        if ($peer) { $peer[0].Dispose() } elseif ($script:pipe) { $script:pipe.Dispose() }
+        $script:pipe, $script:pipeIn, $script:pipeOut = $primary
+    }
+}
+function Set-LiveRules($policy, [object[]]$entries, [bool]$protected) {
+    $script:applied = $null
+    $null = Save-Rules $policy $entries
+    $deadline = (Get-Date).AddSeconds(65)
+    do {
+        $s = Ok 'session.status'
+        if ($script:applied -and $script:applied.profileId -eq $awg.id -and
+            $script:applied.ruleCount -eq $entries.Count -and $s.state -eq 'Connected' -and $s.profileId -eq $awg.id) {
+            $nic = RouteAlias $probe
+            $right = if ($protected) { $nic -in $ours } else { $nic -eq $phys }
+            Check "009 live edit applied protected=$protected" $right "rules=$($entries.Count)"
+            return
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    throw 'policy.applied or ready session missing after a live change'
+}
+function Send-Probe([string]$target) {
+    $client = [Net.Sockets.UdpClient]::new()
+    try {
+        $client.Connect([Net.IPAddress]::Parse($target), 9)
+        $null = $client.Send([byte[]](9, 0, 9), 3)
+    } catch [Net.Sockets.SocketException] {
+        # The kill switch may reject the datagram locally.
+    } finally { $client.Dispose() }
+}
+# A zero protected count is conclusive only if the direct probe was visible
+# before protection and after removal, and the same capture saw LAN traffic.
+function Check-Overlap([string]$phase, [int]$privateCount, [int]$lanCount, [bool]$directControls) {
+    if ($privateCount -gt 0) {
+        Check "009 $phase protected overlap" $false "observed=$privateCount"
+    } elseif ($lanCount -gt 0 -and $directControls) {
+        Check "009 $phase protected overlap" $true ''
+    } else {
+        Incomplete "$phase cannot establish protection without direct and LAN controls"
+    }
+}
+function Test-PrivateProbe([string]$phase, [bool]$protected, [bool]$loss = $false, [object[]]$apply) {
+    if ($loss) {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='splitway-svc'"
+        $binary = Join-Path $env:ProgramFiles 'Splitway\engines\sing-box\sing-box.exe'
+        $child = @(Get-CimInstance Win32_Process -Filter "Name='sing-box.exe'" | Where-Object {
+            $_.ParentProcessId -eq $svc.ProcessId -and $_.ExecutablePath -eq $binary
+        })
+        if ($child.Count -ne 1) { throw 'expected a unique Splitway engine child' }
+    }
+    $cap = Capture $phase $sources {
+        if ($apply) {
+            Send-Probe $gw
+            Set-LiveRules $wl $apply $protected
+        }
+        if ($loss) {
+            $engine = Get-Process -Id ($child[0].ProcessId)
+            if ($engine.Path -ne $binary) { throw 'unexpected engine image' }
+            Send-Probe $probe
+            Send-Probe $gw
+            $engine.Kill()
+        }
+        $seconds = if ($loss) { 8 } else { 2 }
+        $until = (Get-Date).AddSeconds($seconds)
+        do {
+            Send-Probe $probe
+            Send-Probe $gw
+            Start-Sleep -Milliseconds 100
+        } while ((Get-Date) -lt $until)
+        if ($loss -and -not $engine.HasExited) { throw 'engine did not exit' }
+    }
+    $privateCount = [int]$cap.Destinations[$probe]
+    $lanCount = [int]$cap.Destinations[$gw]
+    Log "009 $phase physical IPv4 ifIndex=$($route.InterfaceIndex) private=$privateCount LAN=$lanCount"
+    if (-not $lanCount) { Incomplete "$phase has no positive LAN traffic" }
+    if (-not $protected -and -not $privateCount) { Incomplete "$phase private probe not visible when direct" }
+    $probeResults[$phase] = @{ Private = $privateCount; LAN = $lanCount }
+    if ($protected -and $privateCount -gt 0) {
+        Check-Overlap $phase $privateCount $lanCount $false
+    }
+    if ($loss) {
+        $s = WaitSession @('Connected', 'Disconnected', 'Failed') 75
+        Check '009 session recovered after engine exit' ($s.state -eq 'Connected' -and $s.profileId -eq $awg.id) ''
+    }
+}
+
+Log "004 run on Windows $([Environment]::OSVersion.Version)"
 $awg = $null; $imported = ''; $changedProfile = $false; $made = @()
 try {
     $setup = Join-Path $bundle 'SplitwaySetup.exe'
@@ -309,7 +456,9 @@ try {
     $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.InterfaceAlias -notin $ours } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
     if (-not $route -or $route.NextHop -eq '0.0.0.0') { throw 'no IPv4 LAN gateway found' }
     $phys = $route.InterfaceAlias; $gw = $route.NextHop
-    $route6 = Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notin $ours } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    $route6 = if (-not $IPv4Only) {
+        Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notin $ours } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+    }
     $indices = @($route.InterfaceIndex; if ($route6) { $route6.InterfaceIndex }) | Sort-Object -Unique
     $sources = @(Get-NetIPAddress -InterfaceIndex $indices | ForEach-Object { [Net.IPAddress]::Parse($_.IPAddress).ToString() -replace '%\d+$', '' })
     $profiles = @((Ok 'profile.list') | Where-Object { $_.protocol -eq 'amneziawg' })
@@ -341,7 +490,7 @@ try {
     $ip = Ip
     Check 'Q1 public IPv4 changes when connected' ([bool]$ip -and $ip -ne $own) ''
     $gatewayAlias = RouteAlias $gw
-    Check 'Q1 LAN gateway answers directly' ((Reach $gw) -and $gatewayAlias -eq $phys) "route $gatewayAlias"
+    Check 'Q1 LAN gateway answers directly' ((Reach $gw) -and $gatewayAlias -eq $phys) ''
     $lanHost = Join-Path $lab 'lan-host.txt'
     if (Test-Path -LiteralPath $lanHost) {
         $lanTarget = (Get-Content -LiteralPath $lanHost -TotalCount 1).Trim()
@@ -350,92 +499,147 @@ try {
     foreach ($dns in $dnsServers) {
         $answered = try { $null = Resolve-DnsName 'example.com' -Server $dns -Type A -DnsOnly -QuickTimeout -ErrorAction Stop; $true } catch { $false }
         $alias = RouteAlias $dns
-        Check 'Q1 exit DNS answers through the tunnel (FR-007)' ($answered -and $alias -in $ours) "answered $answered, route $alias"
+        Check 'Q1 exit DNS answers through the tunnel (FR-007)' ($answered -and $alias -in $ours) "answered=$answered"
     }
 
     # --- Q2 whitelist naming a private range
     Log '=== Q2 whitelist naming a private range'
     $rangeFile = Join-Path $lab 'vpn-private-range.txt'
-    $range = if (Test-Path -LiteralPath $rangeFile) { (Get-Content -LiteralPath $rangeFile -TotalCount 1).Trim() } else { '10.250.0.0/16' }
+    $range = if (Test-Path -LiteralPath $rangeFile) { (Get-Content -LiteralPath $rangeFile -TotalCount 1).Trim() } elseif ($Audit) { '10.250.0.41/32' } else { '10.250.0.0/16' }
     $probe = $range.Split('/')[0]
-    $originalRoute = RouteAlias $probe
+    if ($Audit) {
+        $blocked = @($serverIPs) + $dnsServers + $sources + @($gw)
+        if ($range -notmatch '^(?:[0-9]{1,3}\.){3}[0-9]{1,3}/32$' -or $probe -in $blocked -or
+            -not (@('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16') | Where-Object { InPrefix $probe $_ })) {
+            throw 'The audit probe needs a lab-only RFC1918 /32 outside the reserved addresses'
+        }
+    }
     Disconnect
     $wl = Ok 'policy.save' @{ name = '004 lab whitelist'; mode = 'whitelist' }; $made += $wl.id
-    $null = Ok 'rules.list.save' @{ id = $wl.listId; name = $wl.name; rules = @(@{ kind = 'cidr'; value = $range; comment = '004 Q2' }) }
+    if ($Audit) { Test-Editor $wl }
+    $null = Save-Rules $wl @(@{ kind = 'cidr'; value = $range; comment = '004 Q2' })
     SetPolicy $awg.id $wl.id
     Connect $awg.id
     $alias = RouteAlias $probe
-    Check "Q2 whitelisted $range uses a VPN interface (FR-008)" ($alias -in $ours) "before: $originalRoute, after: $alias"
+    Check 'Q2 whitelisted range uses a VPN interface (FR-008)' ($alias -in $ours) ''
     $gatewayAlias = RouteAlias $gw
-    Check 'Q2 LAN gateway still direct' ((Reach $gw) -and $gatewayAlias -eq $phys) "route $gatewayAlias"
+    Check 'Q2 LAN gateway still direct' ((Reach $gw) -and $gatewayAlias -eq $phys) ''
 
     # --- Q3 leak test
     Disconnect
     Log '=== Q3 direct capture baseline'
-    $adapterMacs = @(Get-NetAdapter | Where-Object { $_.ifIndex -in $indices -and $_.MacAddress } | ForEach-Object { $_.MacAddress -replace '[:-]', '' })
-    $components = @(pktmon list | ForEach-Object {
-        if ($_ -match '^\s*(\d+)\s+((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2})\s+' -and ($Matches[2] -replace '[:-]', '') -in $adapterMacs) { $Matches[1] }
-    } | Sort-Object -Unique)
-    if (-not $components.Count) { $components = @('nics') }
-    Log "Q3 pktmon components: $($components -join ', ')"
+    if ($Audit) {
+        pktmon filter remove | Out-Null
+        if ($LASTEXITCODE) { throw 'cannot clear guest pktmon filters' }
+    }
+    Log "Q3 pktmon components: nics, physical addresses selected by interface index"
     # The VPN server and exit resolver already have explicit routes regardless of the policy.
     $reserved = @($serverIPs) + $dnsServers
+    if ($Audit) {
+        if ((RouteAlias $probe) -ne $phys) {
+            Incomplete 'private test destination has no physical control route'
+        } else {
+            $probeResults = @{}
+            Test-PrivateProbe 'before' $false
+            $base = @(@{ kind = 'ip'; value = '192.0.2.9' })
+            $withPrivate = $base + @(@{ kind = 'cidr'; value = $range })
+            $null = Save-Rules $wl $base
+            Connect $awg.id
+            Test-PrivateProbe 'added' $true -apply $withPrivate
+            Test-PrivateProbe 'removed' $false -apply $base
+            $directControls = $probeResults.before.Private -gt 0 -and $probeResults.before.LAN -gt 0 -and
+                              $probeResults.removed.Private -gt 0 -and $probeResults.removed.LAN -gt 0
+            if ($probeResults.added.Private -eq 0) {
+                Check-Overlap 'added' 0 $probeResults.added.LAN $directControls
+            }
+            Set-LiveRules $wl $withPrivate $true
+            Test-PrivateProbe 'engine-loss' $true $true
+            if ($probeResults['engine-loss'].Private -eq 0) {
+                Check-Overlap 'engine-loss' 0 $probeResults['engine-loss'].LAN $directControls
+            }
+            Disconnect
+        }
+    }
     $candidates = @(@{ Family = 'IPv4'; Addresses = @('1.0.0.1', '1.1.1.1', '1.0.0.2', '1.1.1.2', '1.0.0.3', '1.1.1.3') })
-    if ($route6 -and (Ip '2606:4700:4700::1111')) {
+    if ($IPv4Only) {
+        Skip 'Q3 physical IPv6' 'IPv4-only run'
+    } elseif ($route6 -and (Ip '2606:4700:4700::1111')) {
         $candidates += @{ Family = 'IPv6'; Addresses = @('2606:4700:4700::1001', '2606:4700:4700::1111', '2606:4700:4700::1002', '2606:4700:4700::1112') }
-    } else { Skip 'Q3 IPv6 probes' 'the VM could not reach the public IPv6 baseline' }
+    } else { Incomplete 'Q3 IPv6 route or direct probe missing' }
     $baselineTargets = @($candidates | ForEach-Object { $_.Addresses } | Where-Object { $_ -notin $reserved })
-    $baselineCapture = Capture 'baseline' $sources $components { Browse $baselineTargets }
+    $baselineCapture = Capture 'baseline' $sources { Browse $baselineTargets }
     $direct = $baselineCapture.Destinations
-    Log "Q3 capture counted $($baselineCapture.Packets) packet records, $($baselineCapture.IPPackets) IPv4/IPv6 frames and $($direct.Count) distinct destinations from ($($sources -join ', '))"
+    Log "Q3 physical IPv4 ifIndex=$($route.InterfaceIndex), IPv6 ifIndex=$($route6.InterfaceIndex), frames=$($baselineCapture.IPPackets)"
     $probeGroups = @()
     foreach ($group in $candidates) {
-        $visible = @($group.Addresses | Where-Object { $_ -notin $reserved -and $direct.ContainsKey($_) })
-        $available = @($group.Addresses | Where-Object { $_ -notin $reserved })
-        Check "Q3 $($group.Family) direct capture baseline" ($visible.Count -ge 2) "sent to: $($available -join ', '); seen: $($visible -join ', ')"
-        if ($visible.Count -ge 2) { $probeGroups += @{ Family = $group.Family; Listed = $visible[0]; Control = $visible[1] } }
+        $visible = @($group.Addresses | Where-Object { $_ -notin $reserved -and $direct.ContainsKey($_) -and (Ip $_) })
+        Log "Q3 $($group.Family) physical baseline answering probes=$($visible.Count)"
+        if ($visible.Count -lt 2) { Incomplete "Q3 $($group.Family) lacks two direct controls"; continue }
+        $probeGroups += @{ Family = $group.Family; Listed = $visible[0]; Control = $visible[1]; OwnListed = (Ip $visible[0]); OwnControl = (Ip $visible[1]) }
     }
-    if (-not $probeGroups.Count) { throw 'Q3 could not establish a direct capture baseline' }
-    $probeTargets = @($probeGroups | ForEach-Object { $_.Listed; $_.Control })
-    $probeRules = @($probeGroups | ForEach-Object { @{ kind = 'ip'; value = $_.Listed; comment = '004 Q3' } })
-    $bl = Ok 'policy.save' @{ name = '004 lab blacklist'; mode = 'blacklist' }; $made += $bl.id
-    $null = Ok 'rules.list.save' @{ id = $bl.listId; name = $bl.name; rules = $probeRules }
-    $null = Ok 'rules.list.save' @{ id = $wl.listId; name = $wl.name; rules = $probeRules }
-    foreach ($case in @(@{ name = 'no policy'; id = '' }, @{ name = 'blacklist'; id = $bl.id }, @{ name = 'whitelist'; id = $wl.id })) {
-        Log "=== Q3 leak test: $($case.name)"
-        SetPolicy $awg.id $case.id
-        Connect $awg.id
-        $dst = (Capture ($case.name -replace ' ', '-') $sources $components { Browse $probeTargets }).Destinations
-        Check "Q3 $($case.name) capture saw VPN endpoint traffic" (@($serverIPs | Where-Object { $dst.ContainsKey($_) }).Count -gt 0) ''
-        foreach ($group in $probeGroups) {
-            $listed = $dst.ContainsKey($group.Listed)
-            $control = $dst.ContainsKey($group.Control)
-            Check "Q3 $($case.name) $($group.Family) probe routing" ($listed -eq ($case.name -eq 'blacklist') -and $control -eq ($case.name -eq 'whitelist')) "listed direct=$listed, unlisted direct=$control"
+    if (-not $probeGroups.Count) { Incomplete 'Q3 could not establish a direct capture baseline' }
+    if ($probeGroups.Count) {
+        $probeTargets = @($probeGroups | ForEach-Object { $_.Listed; $_.Control })
+        $probeRules = @($probeGroups | ForEach-Object { @{ kind = 'ip'; value = $_.Listed; comment = '004 Q3' } })
+        $bl = Ok 'policy.save' @{ name = '004 lab blacklist'; mode = 'blacklist' }; $made += $bl.id
+        $null = Save-Rules $bl $probeRules
+        $null = Save-Rules $wl $probeRules
+        foreach ($case in @(@{ name = 'no policy'; id = '' }, @{ name = 'blacklist'; id = $bl.id }, @{ name = 'whitelist'; id = $wl.id })) {
+            Log "=== Q3 leak test: $($case.name)"
+            SetPolicy $awg.id $case.id
+            Connect $awg.id
+            $tun = Get-NetAdapter -Name 'Splitway-Rules' -ErrorAction Stop
+            Log "Q3 $($case.name) tunnel ifIndex=$($tun.ifIndex)"
+            $dst = (Capture ($case.name -replace ' ', '-') $sources { Browse $probeTargets }).Destinations
+            $sawEndpoint = @($serverIPs | Where-Object { $dst.ContainsKey($_) }).Count -gt 0
+            if (-not $sawEndpoint) { Incomplete "Q3 $($case.name) missing VPN endpoint control" }
+            else { Check "Q3 $($case.name) capture saw VPN endpoint traffic" $true '' }
+            foreach ($group in $probeGroups) {
+                $listed = $dst.ContainsKey($group.Listed)
+                $control = $dst.ContainsKey($group.Control)
+                $tunnelTarget = if ($case.name -eq 'blacklist') { $group.Control } else { $group.Listed }
+                $answer = Ip $tunnelTarget
+                $directAnswer = if ($case.name -eq 'blacklist') { $group.OwnControl } else { $group.OwnListed }
+                if (-not $answer -or -not $directAnswer) { Incomplete "Q3 $($group.Family) lacks a positive tunnel response" }
+                else { Check "Q3 $($case.name) $($group.Family) tunnel egress" ($answer -ne $directAnswer) 'compared with direct baseline' }
+                $exposed = ($listed -and $case.name -ne 'blacklist') -or ($control -and $case.name -ne 'whitelist')
+                if ($exposed) {
+                    Check "Q3 $($case.name) $($group.Family) probe routing" $false "listed direct=$listed, unlisted direct=$control"
+                } elseif (-not $sawEndpoint -or ($case.name -eq 'blacklist' -and -not $listed) -or ($case.name -eq 'whitelist' -and -not $control)) {
+                    Incomplete "Q3 $($case.name) $($group.Family) missing physical control"
+                } else {
+                    Check "Q3 $($case.name) $($group.Family) probe routing" $true "listed direct=$listed, unlisted direct=$control"
+                }
+            }
+            if ($case.name -ne 'whitelist') {
+                $allowed = @($serverIPs) + @(if ($case.name -eq 'blacklist') { $probeRules | ForEach-Object { $_.value } })
+                $leaks = @($dst.Keys | Where-Object { $d = $_; $d -notin $allowed -and -not ($local | Where-Object { InPrefix $d $_ }) })
+                if ($leaks.Count -or $sawEndpoint) {
+                    Check "Q3 $($case.name) only allowed direct destinations" ($leaks.Count -eq 0) "count=$($leaks.Count)"
+                }
+            }
+            Disconnect
         }
-        if ($case.name -ne 'whitelist') {
-            $allowed = @($serverIPs) + @(if ($case.name -eq 'blacklist') { $probeRules | ForEach-Object { $_.value } })
-            $leaks = @($dst.Keys | Where-Object { $d = $_; $d -notin $allowed -and -not ($local | Where-Object { InPrefix $d $_ }) })
-            Check "Q3 $($case.name) only allowed direct destinations" ($leaks.Count -eq 0) ($leaks -join ', ')
-        }
-        Disconnect
     }
 } catch {
     $script:fails++
-    Log "ABORTED: $_ (script line $($_.InvocationInfo.ScriptLineNumber))"
+    Log "ABORTED at line $($_.InvocationInfo.ScriptLineNumber) ($($_.Exception.GetType().Name))"
 } finally {
     if ($script:pipe -and ($changedProfile -or $imported -or $made.Count)) {
-        try { Disconnect } catch { Check 'cleanup disconnect' $false "$_" }
+        try { Disconnect } catch { Check 'cleanup disconnect' $false 'request failed' }
         if ($imported) {
-            try { $null = Ok 'profile.delete' @{ id = $imported } } catch { Check 'cleanup temporary profile' $false "$_" }
+            try { $null = Ok 'profile.delete' @{ id = $imported } } catch { Check 'cleanup temporary profile' $false 'request failed' }
         } elseif ($changedProfile) {
-            try { $null = Ok 'profile.update' @{ id = $awg.id; policyId = $origPolicy; killSwitch = $origKs } } catch { Check 'cleanup restore profile' $false "$_" }
+            try { $null = Ok 'profile.update' @{ id = $awg.id; policyId = $origPolicy; killSwitch = $origKs } } catch { Check 'cleanup restore profile' $false 'request failed' }
         }
         foreach ($id in $made) {
-            try { $null = Ok 'policy.delete' @{ id = $id } } catch { Check 'cleanup temporary policy' $false "$_" }
+            try { $null = Ok 'policy.delete' @{ id = $id } } catch { Check 'cleanup temporary policy' $false 'request failed' }
         }
     }
     Close-Pipe
-    Log "004 done: PASS=$script:passed FAIL=$script:fails SKIP=$script:skipped. Results: $res"
+    try { Remove-Item -LiteralPath $work -Recurse -Force } catch { Check 'cleanup guest captures' $false '' }
+    Log "004 done: INCOMPLETE=$script:incomplete PASS=$script:passed FAIL=$script:fails SKIP=$script:skipped. Results: $res"
 }
 if ($script:fails) { exit 1 }
+if ($script:incomplete) { exit 2 }
 exit 0

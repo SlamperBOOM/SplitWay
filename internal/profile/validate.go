@@ -9,6 +9,12 @@ import (
 // Parse (a backup, 003 US9): a supported protocol, a valid name, settings readable for the
 // protocol, a server, and the secrets the protocol cannot work without.
 func Validate(p Profile, secrets map[string]string) error {
+	return Normalize(&p, secrets)
+}
+
+// Normalize validates a profile from a backup and rebuilds derived OpenVPN
+// metadata from the same configuration the engine will use.
+func Normalize(p *Profile, secrets map[string]string) error {
 	if err := ValidateName(p.Name); err != nil {
 		return invalid("%s: %s", p.Name, err.Error())
 	}
@@ -27,6 +33,16 @@ func Validate(p Profile, secrets map[string]string) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(target); err != nil {
 		return invalid("%s: settings cannot be read: %v", p.Name, err)
+	}
+	if s, ok := target.(*OpenVPNSettings); ok {
+		canonical, _, err := CanonicalOpenVPN(*s, secrets)
+		if err != nil {
+			return err
+		}
+		p.Settings, err = json.Marshal(canonical)
+		if err != nil {
+			return err
+		}
 	}
 	if p.Host() == "" {
 		return invalid("%s: no server address", p.Name)

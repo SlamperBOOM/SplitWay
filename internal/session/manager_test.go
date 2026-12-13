@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"splitway/internal/platform/windows/fake"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
+	"splitway/internal/rules"
 )
 
 var fakeBin string
@@ -337,4 +339,21 @@ func TestKillSwitchOffChecksExitBeforeDataPlane(t *testing.T) {
 		t.Fatal("data plane started on an unverified exit")
 	}
 	e.clean(t)
+}
+
+func TestColdWhitelistDoesNotUseSystemDNS(t *testing.T) {
+	pe := newPolicyEnv(t)
+	pe.pol.Mode = rules.Whitelist
+	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "private.example"}}
+	pe.m.d.Resolver = &policy.Resolver{Lookup: func(context.Context, string) ([]netip.Addr, error) {
+		t.Error("protected name reached the system resolver")
+		return nil, errors.New("offline")
+	}}
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	if !strings.Contains(pe.routeSet(t), "private.example") {
+		t.Fatal("name missing from initial plan")
+	}
 }

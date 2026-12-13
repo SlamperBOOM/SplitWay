@@ -109,7 +109,8 @@
       {
         "action": "route",
         "ip_cidr": [
-          "1.1.1.1/32"
+          "1.1.1.1/32",
+          "1.0.0.1/32"
         ],
         "outbound": "vpn"
       },
@@ -120,6 +121,16 @@
       {
         "action": "reject",
         "ip_version": 6
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "1.0.0.1/32",
+          "1.1.1.1/32",
+          "10.20.0.0/16",
+          "192.168.5.7/32"
+        ],
+        "outbound": "vpn"
       },
       {
         "action": "route",

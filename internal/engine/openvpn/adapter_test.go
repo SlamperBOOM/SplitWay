@@ -86,6 +86,8 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 	t.Helper()
 	a := New("openvpn.exe", "tapctl.exe", t.TempDir(), engine.Lock{})
 	a.Verify = func(string) error { return nil }
+	// The test server lives in this test process instead of the fake engine.
+	a.managementOwner = func(net.Conn) (int, error) { return a.proc.PID(), nil }
 	a.EnsureAdapter = func(context.Context) error { return nil }
 	a.adapterExists = func() (bool, error) { return false, nil }
 	a.renameProfile = nil
@@ -439,5 +441,75 @@ func TestEnsureAdapterDriverMissing(t *testing.T) {
 	f.present = true
 	if err := a.ensureAdapter(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUnverifiedManagementConnectionGetsNoPassword(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		owner func(net.Conn) (int, error)
+	}{
+		{"mismatch", func(net.Conn) (int, error) { return os.Getpid(), nil }},
+		{"unknown", func(net.Conn) (int, error) { return 0, os.ErrPermission }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := make(chan int, 1)
+			port := mgmtServer(t, func(m *fakeMgmt) {
+				m.w("ENTER PASSWORD:")
+				n, _ := m.c.Read(make([]byte, 1))
+				got <- n
+			})
+			a, p, secrets := newTestAdapter(t, port, true)
+			a.managementOwner = tc.owner
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if _, err := a.Prepare(ctx, p, secrets); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Start(ctx); engine.CodeOf(err) != engine.EngineStartFailed {
+				t.Fatalf("unverified management endpoint: %v", err)
+			}
+			select {
+			case n := <-got:
+				if n != 0 {
+					t.Fatal("data sent before identifying the child")
+				}
+			case <-ctx.Done():
+				t.Fatal("unverified connection not closed")
+			}
+		})
+	}
+}
+
+func TestManagementOwnerUsesServerEndOfConnection(t *testing.T) {
+	ready := make(chan struct{})
+	defer close(ready)
+	port := mgmtServer(t, func(*fakeMgmt) { <-ready })
+	d := net.Dialer{Timeout: 3 * time.Second}
+	c, err := d.DialContext(t.Context(), "tcp4", (&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if pid, err := managementOwnerPID(c); err != nil || pid != os.Getpid() {
+		t.Fatalf("owner %d, want test process: %v", pid, err)
+	}
+}
+
+func TestPrepareResolvesCanonicalOpenVPNRemotes(t *testing.T) {
+	a, p, secrets := newTestAdapter(t, 0, false)
+	s := settings()
+	s.Remotes[0].Host = "stale.example"
+	p.Settings, _ = json.Marshal(s)
+	var resolved string
+	a.Resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+		resolved = host
+		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
+	}
+	if _, err := a.Prepare(t.Context(), p, secrets); err != nil {
+		t.Fatal(err)
+	}
+	if resolved != "vpn.example.com" {
+		t.Fatal("adapter resolved stale remote metadata instead of the canonical configuration")
 	}
 }

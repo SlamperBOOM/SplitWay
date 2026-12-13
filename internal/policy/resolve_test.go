@@ -114,3 +114,15 @@ func addrList(s ...string) []netip.Addr {
 	}
 	return out
 }
+
+func TestTunnelRefreshIsolated(t *testing.T) {
+	r := &Resolver{Lookup: func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+	}}
+	list := []rules.Rule{{Kind: rules.Domain, Value: "private.example"}}
+	r.Refresh(context.Background(), list)
+	r.RefreshTunnel(context.Background(), list, "exit", func(context.Context, string) ([]netip.Addr, error) { return nil, errors.New("timeout") })
+	if len(r.Snapshot()) != 0 {
+		t.Fatal("physical DNS response reused for protected name")
+	}
+}

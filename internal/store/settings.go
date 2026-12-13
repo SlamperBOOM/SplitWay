@@ -89,3 +89,24 @@ func (r *SettingsRepo) Update(change func(*Settings) error) (Settings, error) {
 	}
 	return s, r.Store.Save(settingsDoc, settingsVersion, s)
 }
+
+// LockForBackup serialises a settings snapshot with settings updates.
+func (r *SettingsRepo) LockForBackup() func() {
+	r.mu.Lock()
+	return r.mu.Unlock
+}
+
+// RestoredSettings projects only portable preferences onto this installation.
+// Old archives may omit the language or remember a profile deleted before export.
+func (s Settings) RestoredSettings(in Settings, profiles map[string]bool) Settings {
+	s.ConnectOnStart = in.ConnectOnStart
+	s.MuteNotifications = in.MuteNotifications
+	if in.Language != "" {
+		s.Language = in.Language
+	}
+	s.LastProfileID = in.LastProfileID
+	if !profiles[s.LastProfileID] {
+		s.LastProfileID = ""
+	}
+	return s
+}

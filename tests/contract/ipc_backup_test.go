@@ -2,6 +2,8 @@ package contract
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +21,11 @@ import (
 // session.disconnect calls a replace makes.
 func backupClient(t *testing.T) (*ipc.Client, *int) {
 	t.Helper()
+	return backupClientAs(t, ipc.Identity{SID: "S-1-5-21-1-1-1-1001", Administrator: true}, nil)
+}
+
+func backupClientAs(t *testing.T, who ipc.Identity, failure error) (*ipc.Client, *int) {
+	t.Helper()
 	dir := t.TempDir()
 	st := store.New(dir)
 	pol := &policy.Repo{Store: st}
@@ -31,7 +38,20 @@ func backupClient(t *testing.T) (*ipc.Client, *int) {
 	r := ipc.NewRouter()
 	ipc.RegisterProfile(r, repos.Profiles, func() {})
 	ipc.RegisterBackup(r, repos, "0.3.0-test", func() error { disconnects++; return nil })
-	return serve(t, r), &disconnects
+	srv := ipc.NewServer(r)
+	srv.Identify = func(net.Conn) (ipc.Identity, error) { return who, failure }
+	name := fmt.Sprintf(`\\.\pipe\Splitway-backup-%d`, time.Now().UnixNano())
+	l, err := ipc.Listen(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(t.Context(), l) //nolint:errcheck
+	c, err := ipc.Dial(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c, &disconnects
 }
 
 func TestIPCBackupRoundTrip(t *testing.T) {
@@ -99,5 +119,32 @@ func TestIPCBackupOlderFormat(t *testing.T) {
 	wantCode(t, err, ipc.CodeBadRequest)
 	if err == nil || !strings.Contains(err.Error(), "This backup is from an older version of Splitway and cannot be restored.") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestIPCBackupRequiresVerifiedAdministrator(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		who     ipc.Identity
+		failure error
+	}{
+		{"user A", ipc.Identity{SID: "S-1-5-21-1-1-1-1002"}, nil},
+		{"user B", ipc.Identity{SID: "S-1-5-21-1-1-1-1003"}, nil},
+		{"anonymous", ipc.Identity{Administrator: true}, nil},
+		{"identity failure", ipc.Identity{SID: "S-1-5-21-1-1-1-1001", Administrator: true}, os.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := backupClientAs(t, tc.who, tc.failure)
+			var exp ipc.BackupExportResult
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err := c.Call(ctx, "backup.export", ipc.BackupExportParams{Password: "correct horse battery"}, &exp)
+			wantCode(t, err, ipc.CodeInsufficientRights)
+			if exp.Content != "" {
+				t.Fatal("denied export returned an archive")
+			}
+			err = c.Call(ctx, "backup.export", map[string]any{"password": "correct horse battery", "administrator": true}, &exp)
+			wantCode(t, err, ipc.CodeBadRequest)
+		})
 	}
 }

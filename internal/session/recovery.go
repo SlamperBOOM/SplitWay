@@ -4,10 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 
 	"splitway/internal/platform/windows"
 	"splitway/internal/store"
 )
+
+// The service owns this directory. Leave unrelated diagnostic files alone.
+var temporaryConfig = regexp.MustCompile(`^(sing-box|latency-[0-9]+)\.json$`)
 
 const snapshotDoc = "netsnapshot"
 const snapshotVersion = 1
@@ -34,6 +40,7 @@ func ClearSnapshot(st *store.Store) error { return st.Delete(snapshotDoc) }
 // Recovery repairs state left by a crash: stale filters, leftover adapters, changed DNS.
 // It runs at service start and from `vpnsvc --repair`.
 type Recovery struct {
+	WorkDir  string
 	Filters  windows.FilterManager
 	Adapters windows.AdapterManager
 	DNS      windows.DNSManager
@@ -48,6 +55,20 @@ func (r Recovery) Run() error {
 		log = slog.Default()
 	}
 	var errs []error
+	if r.WorkDir != "" {
+		entries, err := os.ReadDir(r.WorkDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !temporaryConfig.MatchString(entry.Name()) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(r.WorkDir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("remove stale data plane configuration: %w", err))
+			}
+		}
+	}
 	if err := r.Filters.RemoveAll(); err != nil {
 		errs = append(errs, fmt.Errorf("remove filters: %w", err))
 	}

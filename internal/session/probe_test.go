@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +74,39 @@ func TestProbe(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestMandatoryRouteCheck(t *testing.T) {
+	tun := netip.MustParseAddr("198.18.0.1")
+	x := exitFor("10.0.0.1", "10.3.0.2")
+	x.DNS = append(x.DNS, netip.MustParseAddr("10.0.0.2"))
+	x.Subnets = []netip.Prefix{netip.MustParsePrefix("10.1.0.4/24")}
+	plan := policy.Plan{Mode: rules.Whitelist, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.3.0.0/16")}}
+	p := Probe{TunPrefix: netip.MustParsePrefix("198.18.0.0/30")}
+	var visited []netip.Addr
+	route := func(a netip.Addr) (netip.Addr, error) {
+		visited = append(visited, a)
+		if a == x.ServerIPs[0] {
+			t.Fatal("server incorrectly required to use TUN")
+		}
+		return tun, nil
+	}
+	if err := p.checkRoutes(context.Background(), x, plan, route); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"10.0.0.2/32", "10.1.0.0/24", "10.3.0.0/16"} {
+		ok := false
+		for _, a := range visited {
+			if netip.MustParsePrefix(target).Contains(a) {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("not checked: %s", target)
+		}
+	}
+	if err := p.checkRoutes(context.Background(), x, plan, func(netip.Addr) (netip.Addr, error) { return netip.MustParseAddr("192.168.1.2"), nil }); err == nil {
+		t.Fatal("physical route accepted")
 	}
 }

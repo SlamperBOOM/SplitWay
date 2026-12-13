@@ -103,12 +103,26 @@
         "action": "sniff"
       },
       {
+        "action": "route",
+        "ip_cidr": [
+          "1.1.1.1/32"
+        ],
+        "outbound": "vpn"
+      },
+      {
         "action": "hijack-dns",
         "protocol": "dns"
       },
       {
         "action": "reject",
         "ip_version": 6
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "1.1.1.1/32"
+        ],
+        "outbound": "vpn"
       },
       {
         "action": "route",

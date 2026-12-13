@@ -80,7 +80,9 @@ function WaitSession([string[]]$states, [int]$seconds) {
     return $s
 }
 function SaveList($list, $rules) {
-    $r = Rpc 'rules.list.save' @{ id = $list.id; name = $list.name; rules = @($rules) }
+    $snapshot = Rpc 'rules.list.get' @{ id = $list.id }
+    if ($snapshot.error) { throw "rules.list.get: $($snapshot.error.code)" }
+    $r = Rpc 'rules.list.save' @{ id = $list.id; version = [string]$snapshot.result.version; name = $list.name; rules = @($rules) }
     if ($r.error) { throw "rules.list.save: $($r.error.code) $($r.error.message)" }
     $r.result
 }

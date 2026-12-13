@@ -61,7 +61,11 @@ type BackupExportResult struct {
 // RegisterBackup adds backup.export and backup.import (003 US9). disconnect ends the session
 // before a replace import.
 func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconnect func() error) {
-	Register(r, "backup.export", func(_ context.Context, p BackupExportParams) (BackupExportResult, error) {
+	Register(r, "backup.export", func(ctx context.Context, p BackupExportParams) (BackupExportResult, error) {
+		who := caller(ctx)
+		if who.SID == "" || !who.Administrator {
+			return BackupExportResult{}, Errorf(CodeInsufficientRights, "Only a Windows administrator with an elevated token can export machine keys.")
+		}
 		payload, err := repos.Collect(clientVersion)
 		if err != nil {
 			return BackupExportResult{}, err
@@ -70,7 +74,7 @@ func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconn
 		if err != nil {
 			return BackupExportResult{}, err
 		}
-		file, err := backup.Seal(plain, p.Password)
+		file, err := backup.SealContext(ctx, plain, p.Password)
 		clear(plain)
 		if err != nil {
 			return BackupExportResult{}, err
@@ -80,12 +84,14 @@ func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconn
 		}
 		return BackupExportResult{Content: string(file)}, nil
 	})
-	Register(r, "backup.import", func(_ context.Context, p BackupImportParams) (backup.Counts, error) {
+	Register(r, "backup.import", func(ctx context.Context, p BackupImportParams) (backup.Counts, error) {
 		if len(p.Content) > MaxBackupSize {
 			return backup.Counts{}, Errorf(CodeBackupTooLarge, "the file is larger than 6 MiB: not a backup")
 		}
-		plain, err := backup.Open([]byte(p.Content), p.Password)
+		plain, err := backup.OpenContext(ctx, []byte(p.Content), p.Password)
 		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			return backup.Counts{}, err
 		case errors.Is(err, backup.ErrPassword):
 			return backup.Counts{}, Errorf(CodeBackupPassword, "%s", err.Error())
 		case errors.Is(err, backup.ErrNewer):

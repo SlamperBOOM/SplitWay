@@ -120,8 +120,8 @@ func TestParseRefuses(t *testing.T) {
 	} {
 		c, err := Parse([]byte(body), http.Header{})
 		if name == "only invalid" {
-			// A subscription of unsupported links still lists them.
-			if err != nil || len(c.Rejected) != 1 {
+			// Keep the diagnostics but never interpret them as an empty replacement.
+			if err == nil || len(c.Rejected) != 1 {
 				t.Errorf("%s: %v %+v", name, err, c)
 			}
 			continue

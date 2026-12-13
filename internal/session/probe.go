@@ -3,14 +3,20 @@ package session
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/singbox"
 	"splitway/internal/platform/windows"
+	"splitway/internal/policy"
 )
 
 // Probe verifies a connection before it is reported Connected (FR-017). It contacts only the
@@ -48,6 +54,9 @@ func (p Probe) Check(ctx context.Context, x engine.Exit) error {
 		if src, err := source(s); err == nil && p.TunPrefix.Contains(src) {
 			return fmt.Errorf("probe: route to the VPN server %s goes through the TUN (loop)", s)
 		}
+	}
+	if len(x.Outbound) != 0 {
+		return p.CheckProxy(ctx, x)
 	}
 	return p.query(ctx, &net.Dialer{}, dns)
 }
@@ -126,4 +135,114 @@ func (p Probe) query(ctx context.Context, d *net.Dialer, dns netip.Addr) error {
 			}
 		}
 	}
+}
+
+// TunnelLookup fixes both the outgoing adapter and the numeric DNS destination.
+// Even if the TUN disappears, a retry cannot switch to a physical resolver.
+func (p Probe) TunnelLookup(ctx context.Context, x engine.Exit, host string) ([]netip.Addr, error) {
+	if len(x.DNS) == 0 {
+		return nil, fmt.Errorf("missing tunnel DNS")
+	}
+	bind, err := windows.BindControl(singbox.TunName)
+	if err != nil {
+		return nil, err
+	}
+	d := net.Dialer{Control: bind}
+	addr := net.JoinHostPort(x.DNS[0].String(), strconv.Itoa(p.DNSPort))
+	res := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		if len(x.Outbound) > 0 {
+			network = "tcp"
+		}
+		return d.DialContext(ctx, network, addr)
+	}}
+	return res.LookupNetIP(ctx, "ip", strings.TrimSuffix(host, ".")+".")
+}
+
+// CheckProxy sends a fresh DNS transaction over the active outbound. A local
+// TUN handshake or a cached answer is insufficient to show that the relay works.
+func (p Probe) CheckProxy(ctx context.Context, x engine.Exit) error {
+	if len(x.DNS) == 0 {
+		return fmt.Errorf("missing proxy DNS")
+	}
+	bind, err := windows.BindControl(singbox.TunName)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.timeout())
+	defer cancel()
+	d := net.Dialer{Control: bind}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(x.DNS[0].String(), strconv.Itoa(p.DNSPort)))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	q := []byte{0, 17, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1}
+	_, _ = rand.Read(q[2:4])
+	if _, err = c.Write(q); err != nil {
+		return err
+	}
+	var size [2]byte
+	if _, err = io.ReadFull(c, size[:]); err != nil {
+		return err
+	}
+	resp := make([]byte, binary.BigEndian.Uint16(size[:]))
+	if _, err = io.ReadFull(c, resp); err != nil {
+		return err
+	}
+	if len(resp) < 12 || resp[0] != q[2] || resp[1] != q[3] || resp[2]&0x80 == 0 {
+		return fmt.Errorf("invalid proxy DNS response")
+	}
+	return nil
+}
+
+// CheckRoutes samples Windows route selection without sending a packet.
+// Check each VPN resolver independently, even when the planner merged its
+// address into a larger network. WFP covers the entire network.
+func (p Probe) CheckRoutes(ctx context.Context, x engine.Exit, plan policy.Plan) error {
+	return p.checkRoutes(ctx, x, plan, source)
+}
+
+func (p Probe) checkRoutes(ctx context.Context, x engine.Exit, plan policy.Plan, route func(netip.Addr) (netip.Addr, error)) error {
+	check := func(addr netip.Addr) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		addr = addr.Unmap()
+		// Without IPv6 the policy rejects IPv6 instead of routing it.
+		if addr.Is6() && !x.HasIPv6 {
+			return nil
+		}
+		if slices.ContainsFunc(x.ServerIPs, func(server netip.Addr) bool { return server.Unmap() == addr }) {
+			return nil
+		}
+		src, err := route(addr)
+		if err != nil || !p.TunPrefix.Contains(src) && !singbox.TunPrefix6.Contains(src) {
+			return fmt.Errorf("probe: protected destination outside the TUN")
+		}
+		return nil
+	}
+	for _, dns := range x.DNS {
+		if err := check(dns); err != nil {
+			return err
+		}
+	}
+	must, err := plan.Mandatory(nil, x.Subnets)
+	if err != nil {
+		return err
+	}
+	for _, network := range must {
+		a := network.Masked().Addr()
+		if !policy.IsLocal(a) {
+			continue
+		}
+		if network.Contains(a.Next()) {
+			a = a.Next()
+		}
+		if err := check(a); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -46,12 +46,13 @@ type Adapter struct {
 	Prefixes        func(alias string) ([]netip.Prefix, error) // the adapter's subnets once connected
 	Log             *slog.Logger                               // management lines during start (they carry no secrets)
 
-	adapterExists func() (bool, error)
-	resetAdapter  func() error
-	renameProfile func(alias, name string) error
-	runTapctl     func(ctx context.Context, bin string, args ...string) error
-	adapterWait   time.Duration // bound for the adapter to appear after tapctl
-	adapterPoll   time.Duration
+	managementOwner func(net.Conn) (int, error)
+	adapterExists   func() (bool, error)
+	resetAdapter    func() error
+	renameProfile   func(alias, name string) error
+	runTapctl       func(ctx context.Context, bin string, args ...string) error
+	adapterWait     time.Duration // bound for the adapter to appear after tapctl
+	adapterPoll     time.Duration
 
 	mu       sync.Mutex
 	settings profile.OpenVPNSettings
@@ -71,16 +72,17 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		StartProc:     engine.StartProcess,
-		PickPort:      freePort,
-		Prefixes:      windows.AdapterPrefixes,
-		Log:           slog.Default(),
-		events:        make(chan engine.Event, 256),
-		resetAdapter:  ResetDCOAdapter,
-		renameProfile: windows.RenameNetworkProfile,
-		runTapctl:     runHidden,
-		adapterWait:   15 * time.Second,
-		adapterPoll:   200 * time.Millisecond,
+		StartProc:       engine.StartProcess,
+		PickPort:        freePort,
+		managementOwner: managementOwnerPID,
+		Prefixes:        windows.AdapterPrefixes,
+		Log:             slog.Default(),
+		events:          make(chan engine.Event, 256),
+		resetAdapter:    ResetDCOAdapter,
+		renameProfile:   windows.RenameNetworkProfile,
+		runTapctl:       runHidden,
+		adapterWait:     15 * time.Second,
+		adapterPoll:     200 * time.Millisecond,
 	}
 	// tapctl lists only present adapters; an alias lookup can still resolve a removed one.
 	a.adapterExists = func() (bool, error) {
@@ -168,7 +170,8 @@ func (a *Adapter) Prepare(ctx context.Context, p profile.Profile, secrets engine
 	if err := json.Unmarshal(p.Settings, &s); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "openvpn: bad stored settings")
 	}
-	if _, err := BuildConfig(s, secrets); err != nil {
+	s, _, err := profile.CanonicalOpenVPN(s, secrets)
+	if err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
 	if err := a.Verify(a.Bin); err != nil {
@@ -238,7 +241,7 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 	if err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
-	if a.conn, err = dialMgmt(ctx, port, a.proc); err != nil {
+	if a.conn, err = a.dialMgmt(ctx, port, a.proc); err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "management interface: "+err.Error())
 	}
 	// The management port opens after the config is parsed, and openvpn.exe never re-reads it (no
@@ -247,7 +250,8 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 	lines := readLines(a.conn)
 	connected := func() (engine.Exit, error) {
 		x := a.exit
-		if b, err := os.ReadFile(logPath); err == nil { // #nosec G304 -- service-owned path
+		b, err := os.ReadFile(logPath) // #nosec G304 -- service-owned path
+		if err == nil {
 			x.DNS, x.HasIPv6 = parsePushReply(string(b))
 		}
 		if len(x.DNS) == 0 {
@@ -282,7 +286,8 @@ func (a *Adapter) start(ctx context.Context) (engine.Exit, error) {
 		case <-ctx.Done():
 			return engine.Exit{}, engine.Errorf(engine.ServerUnreachable, "no connection before deadline")
 		case <-poll.C:
-			if b, err := os.ReadFile(logPath); err == nil && strings.Contains(string(b), "Initialization Sequence Completed") { // #nosec G304
+			b, err := os.ReadFile(logPath) // #nosec G304 -- service-owned log
+			if err == nil && strings.Contains(string(b), "Initialization Sequence Completed") {
 				return connected()
 			}
 		case line, ok := <-lines:
@@ -434,13 +439,24 @@ func (a *Adapter) send(cmd string) {
 	}
 }
 
-func dialMgmt(ctx context.Context, port int, p *engine.Process) (net.Conn, error) {
+func (a *Adapter) dialMgmt(ctx context.Context, port int, p *engine.Process) (net.Conn, error) {
 	deadline := time.Now().Add(engine.StopTimeout)
 	for {
 		var d net.Dialer
 		c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
-			return c, nil
+			pid, lookupErr := a.managementOwner(c)
+			if lookupErr != nil || pid == 0 || pid != p.PID() {
+				_ = c.Close()
+				return nil, fmt.Errorf("cannot verify OpenVPN management endpoint")
+			}
+			select {
+			case <-p.Done():
+				_ = c.Close()
+				return nil, fmt.Errorf("openvpn exited")
+			default:
+				return c, nil
+			}
 		}
 		select {
 		case <-p.Done():

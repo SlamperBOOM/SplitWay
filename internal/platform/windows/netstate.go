@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	win "golang.org/x/sys/windows"
+	"golang.zx2c4.com/wireguard/windows/tunnel/winipcfg"
 )
 
 // ExitRouteMetric keeps the exit's default route below every normal default route.
@@ -17,8 +19,9 @@ const ExitRouteMetric = 9000
 // ExitRoutes is the RouteManager backed by netsh. Routes go to the active store only, so a
 // reboot clears anything a crash left behind; recovery removes them earlier (T046, S-4 lesson).
 type ExitRoutes struct {
-	Run   func(args ...string) error // netsh with these arguments
-	Index func(alias string) (int, error)
+	HasDefault func(int) (bool, error)
+	Run        func(args ...string) error // netsh with these arguments
+	Index      func(alias string) (int, error)
 	// Wait bounds how long AddExitRoute waits for the adapter to reach the IP stack: an exit can
 	// report its adapter (by LUID) before Index finds it (lab 2026-11-29, AWG after an upgrade).
 	Wait time.Duration
@@ -26,7 +29,7 @@ type ExitRoutes struct {
 
 // NewExitRoutes returns the real implementation.
 func NewExitRoutes() ExitRoutes {
-	return ExitRoutes{Run: netsh, Index: func(alias string) (int, error) {
+	return ExitRoutes{Run: netsh, HasDefault: hasExitDefault, Index: func(alias string) (int, error) {
 		i, err := net.InterfaceByName(alias)
 		if err != nil {
 			return 0, err
@@ -52,7 +55,19 @@ func (r ExitRoutes) AddExitRoute(alias string, ipv6 bool) error {
 	}
 	if ipv6 {
 		if err := r.Run(routeArgs("ipv6", "add", "::/0", idx)...); err != nil {
-			return fmt.Errorf("exit route ipv6: %w", err)
+			cause := fmt.Errorf("exit route ipv6: %w", err)
+			if rollback := r.Run(routeArgs("ipv4", "delete", "0.0.0.0/0", idx)...); rollback != nil {
+				var check error
+				if r.HasDefault != nil {
+					var present bool
+					present, check = r.HasDefault(idx)
+					if !present && check == nil {
+						return cause
+					}
+				}
+				return errors.Join(cause, ErrRouteRollback, rollback, check)
+			}
+			return cause
 		}
 	}
 	return nil
@@ -65,8 +80,14 @@ func (r ExitRoutes) RemoveExitRoute(alias string) error {
 	if err != nil {
 		return nil
 	}
-	_ = r.Run(routeArgs("ipv4", "delete", "0.0.0.0/0", idx)...)
+	del := r.Run(routeArgs("ipv4", "delete", "0.0.0.0/0", idx)...)
 	_ = r.Run(routeArgs("ipv6", "delete", "::/0", idx)...)
+	if del != nil && r.HasDefault != nil {
+		present, check := r.HasDefault(idx)
+		if present || check != nil {
+			return errors.Join(ErrRouteRollback, del, check)
+		}
+	}
 	return nil
 }
 
@@ -85,4 +106,20 @@ func netsh(args ...string) error {
 		return fmt.Errorf("netsh %v: %w: %s", args, err, out)
 	}
 	return nil
+}
+
+// ErrRouteRollback means that teardown must retry cleanup under protection.
+var ErrRouteRollback = errors.New("IPv4 exit route rollback unconfirmed")
+
+func hasExitDefault(idx int) (bool, error) {
+	rows, err := winipcfg.GetIPForwardTable2(win.AF_INET)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if int(row.InterfaceIndex) == idx && row.DestinationPrefix.PrefixLength == 0 && row.Metric == ExitRouteMetric {
+			return true, nil
+		}
+	}
+	return false, nil
 }

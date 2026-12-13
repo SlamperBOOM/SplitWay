@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { PresetCatalog, PresetTools, RuleFileTools, presetName, usePresetCatalog } from "./Rules";
+import { hasRule, ruleKey, RuleEdits } from "../ruleEdits";
 import { ModePlan } from "./ModePlan";
 import { Window } from "./Window";
-import { api, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { api, listConflict, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
 import { errorText, t, type Key } from "../i18n";
 
 interface Props {
@@ -14,7 +15,6 @@ interface Props {
 }
 
 const kindLabel = (k: RuleKind) => t(`kind.${k}`);
-const ruleKey = (r: Rule) => `${r.kind}:${r.value}`;
 const ROW_CAP = 300; // rows rendered before "Show all"
 const typeKeys: PolicyMode[] = ["blacklist", "whitelist"];
 
@@ -25,7 +25,7 @@ function detect(text: string): Detected {
   let v = text.trim();
   if (v.includes("://")) {
     try {
-      v = new URL(v).hostname; // a pasted link adds its host
+      v = new URL(v).hostname.replace(/^\[|\]$/g, ""); // a pasted link adds its host
     } catch {
       return { error: "find.invalid" };
     }
@@ -41,10 +41,8 @@ function detect(text: string): Detected {
   }
   if (v4.test(v)) return octets(v) ? { kind: "ip", value: v } : { error: "find.invalid" };
   if (v.includes(":") && /^[0-9a-f:.]+$/.test(v) && (v.match(/:/g)?.length ?? 0) >= 2) return { kind: "ip", value: v };
-  const host = /^([\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}\p{N}][\p{L}\p{N}-]{0,61}[\p{L}\p{N}]$/u;
-  if (v.startsWith("*.") && host.test(v.slice(2))) return { kind: "domainWildcard", value: v };
-  if (host.test(v)) return { kind: "domain", value: v };
-  return { error: "find.invalid" };
+  if (v.startsWith("*.")) return { kind: "domainWildcard", value: v };
+  return { kind: "domain", value: v };
 }
 
 export function Policy({ profiles, status, backupRevision, visible, onOpenProfile }: Props) {
@@ -174,8 +172,27 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   const [showAll, setShowAll] = useState(false);
   useEffect(() => setShowAll(false), [list?.id, q]);
   const rows = showAll ? shown : shown.slice(0, ROW_CAP);
-  // With no match the typed text is offered as a new rule.
-  const offer = q && shown.length === 0 ? detect(q) : undefined;
+  // Search matches comments and substrings. Only an exact normalized key
+  // (including the kind) prevents insertion. Ignore late replies while typing.
+  const [preview, setPreview] = useState<{ query: string; candidate: Detected }>();
+  useEffect(() => {
+    if (!q) return;
+    const input = detect(q);
+    if ("error" in input) {
+      setPreview({ query: q, candidate: input });
+      return;
+    }
+    let current = true;
+    void api.normalizeRule(input).then(
+      (rule) => { if (current) setPreview({ query: q, candidate: rule ?? { error: "find.invalid" } }); },
+      (err) => { if (current) setError(message(err)); },
+    );
+    return () => { current = false; };
+  }, [q]);
+  const candidate = q && preview?.query === q ? preview.candidate : undefined;
+  const offer = candidate && ("error" in candidate
+    ? (shown.length === 0 ? candidate : undefined)
+    : (list && hasRule(list.rules, candidate) ? undefined : candidate));
 
   const savePolicy = async (p: PolicyT) => {
     setError(undefined);
@@ -195,15 +212,19 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
     if (await savePolicy({ ...policy, mode })) setNote(connectedUser ? t("policy.reconnectApply") : undefined);
   };
 
-  const saveRules = async (rules: Rule[]) => {
+  const [saves] = useState(() => new RuleEdits());
+  const saveRules = async (edit: (current: Rule[]) => Rule[]) => {
     if (!list) return false;
     setError(undefined);
     setNote(undefined);
     try {
-      setList(await api.saveRuleList({ ...list, rules }));
+      const saved = await saves.enqueue(list, edit, api.saveRuleList);
+      if (!saved) return false;
+      setList(saved);
       setWarning(undefined);
       return true;
     } catch (e) {
+      if (listConflict(e)) await load();
       setError(message(e));
       return false;
     }
@@ -211,7 +232,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
 
   const addRule = async (rule: Rule) => {
     if (!list) return;
-    if (await saveRules([...list.rules, rule])) {
+    if (await saveRules((current) => [...current, rule])) {
       setQuery("");
       setComment("");
     }
@@ -688,7 +709,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                 >
                   {t("find.app")}
                 </button>
-                <PresetTools key={list.id} list={list} which={policy.mode} presets={presets} onApplied={setList} onError={setError} />
+                <PresetTools key={list.id} list={list} which={policy.mode} presets={presets} onApplied={setList} onReload={() => void load()} onError={setError} />
                 <RuleFileTools key={`file-${list.id}`} list={list} onImported={() => void load()} onError={setError} />
               </div>
               {/* Shown while the field has focus and holds a domain; the field reads it as its description. */}
@@ -729,7 +750,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                       </button>
                       <button
                         className="link quiet"
-                        onClick={() => void saveRules(list.rules.filter((r) => r.source !== g.id)).then((ok) => {
+                        onClick={() => void saveRules((current) => current.filter((r) => r.source !== g.id)).then((ok) => {
                           if (ok) {
                             expandPreset(g.id, false);
                             setNote(t("presets.removed", { name }));
@@ -779,7 +800,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                         <button
                           className="link quiet"
                           aria-label={t("policy.removeName", { value: r.value })}
-                          onClick={() => void saveRules(list.rules.filter((x) => ruleKey(x) !== ruleKey(r)))}
+                          onClick={() => void saveRules((current) => current.filter((x) => ruleKey(x) !== ruleKey(r)))}
                         >
                           {t("policy.remove")}
                         </button>

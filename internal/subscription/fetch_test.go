@@ -77,3 +77,32 @@ func TestFetchTimeout(t *testing.T) {
 		t.Fatalf("slow server: %v after %s", err, time.Since(start))
 	}
 }
+
+func TestFetchRedirectPrivacy(t *testing.T) {
+	dst := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, present := r.Header["Referer"]; present {
+			t.Error("redirect forwarded Referer")
+		}
+		if r.URL.Path == "/first" {
+			http.Redirect(w, r, "/second", http.StatusTemporaryRedirect)
+			return
+		}
+		_, _ = w.Write([]byte(plain))
+	}))
+	defer dst.Close()
+	src := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/loop" {
+			http.Redirect(w, r, "/loop", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, dst.URL+"/first", http.StatusFound)
+	}))
+	defer src.Close()
+	body, _, err := Fetch(t.Context(), src.Client(), src.URL+"/private?token=fake", "test")
+	if err != nil || string(body) != plain {
+		t.Fatalf("HTTPS redirects failed: %v", err)
+	}
+	if _, _, err := Fetch(t.Context(), src.Client(), src.URL+"/loop", "test"); err == nil {
+		t.Fatal("redirect loop accepted")
+	}
+}

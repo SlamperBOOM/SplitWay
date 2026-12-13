@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
 $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot "out" }
 $bin = Join-Path $out "bin"
 $engines = Join-Path $root "engines"
@@ -33,23 +34,31 @@ foreach ($e in $lock.engines) {
     foreach ($b in $e.binaries.PSObject.Properties) { Assert-Hash (Join-Path $dir (Split-Path $b.Name -Leaf)) $b.Value }
 }
 
-# --- build the service and the GUI
-if ($OutputDirectory) {
-    # A separate build must not overwrite an existing installer or directory.
-    New-Item -ItemType Directory -Path $out | Out-Null
-} else {
-    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
-}
-New-Item -ItemType Directory -Force $bin | Out-Null
-Push-Location (Join-Path $root "frontend")
-try { npm.cmd run build; if ($LASTEXITCODE) { throw "frontend build failed" } } finally { Pop-Location }
+# Verify the release toolchain before changing any existing output.
 Push-Location $root
+$previousToolchain = $env:GOTOOLCHAIN
 try {
+    $env:GOTOOLCHAIN = 'local'
+    Assert-ReleaseGo
+    if ($OutputDirectory) {
+        # A separate build must not overwrite an existing installer or directory.
+        New-Item -ItemType Directory -Path $out | Out-Null
+    } else {
+        Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    npm.cmd --prefix frontend run build
+    if ($LASTEXITCODE) { throw "frontend build failed" }
     go build -trimpath "-ldflags=-X main.version=$Version" -o (Join-Path $bin "splitway-svc.exe") ./cmd/vpnsvc
     if ($LASTEXITCODE) { throw "go build splitway-svc failed" }
     go build -trimpath "-ldflags=-H=windowsgui -X main.clientVersion=$Version" -o (Join-Path $bin "splitway-ui.exe") ./cmd/vpnui
     if ($LASTEXITCODE) { throw "go build splitway-ui failed" }
-} finally { Pop-Location }
+    Assert-ReleaseBinary (Join-Path $bin 'splitway-svc.exe')
+    Assert-ReleaseBinary (Join-Path $bin 'splitway-ui.exe')
+} finally {
+    $env:GOTOOLCHAIN = $previousToolchain
+    Pop-Location
+}
 
 # --- MSI, then the bundle around it
 # The 5.0.x Bal package names its dll differently from the package, so `-ext <name>` misses it.

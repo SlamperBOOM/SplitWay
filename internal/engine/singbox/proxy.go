@@ -17,8 +17,7 @@ var ProxyDNS = netip.MustParseAddr("1.1.1.1")
 
 // Proxy is the adapter for VLESS, VMess, Trojan, Shadowsocks and Hysteria2 profiles (003 US10): the
 // protocol runs as an outbound of the data-plane sing-box, so there is no process of its own.
-// Start returns at once; a server that stops answering shows up as failing traffic only.
-// shortcut: no traffic counters and no drop events; read them from sing-box's API if users need them.
+// The session checks the active outbound via its configured DNS target.
 type Proxy struct {
 	// Resolve looks up the server name; nil uses the system resolver.
 	Resolve func(ctx context.Context, host string) ([]netip.Addr, error)

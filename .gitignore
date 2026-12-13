@@ -47,3 +47,6 @@ installer/out/
 
 # Local specifications
 /specs/
+
+# Unattended local verification reports
+/tests/lab/runs/

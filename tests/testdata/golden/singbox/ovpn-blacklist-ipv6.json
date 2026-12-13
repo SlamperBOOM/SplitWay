@@ -127,6 +127,13 @@
       },
       {
         "action": "route",
+        "ip_cidr": [
+          "10.8.0.1/32"
+        ],
+        "outbound": "vpn"
+      },
+      {
+        "action": "route",
         "rule_set": [
           "cvpn-route"
         ],

@@ -34,26 +34,34 @@ func (s *Secrets) path(ref string) (string, error) {
 
 // Put encrypts values and returns a new ref.
 func (s *Secrets) Put(values map[string]string) (string, error) {
+	ref := NewID()
+	return ref, s.put(ref, values)
+}
+
+// put writes a blob whose fresh ref can be journalled before its first disk write.
+func (s *Secrets) put(ref string, values map[string]string) error {
+	p, err := s.path(ref)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return "", err
+		return err
 	}
 	if s.Secure != nil {
 		if err := s.Secure(s.Dir); err != nil {
-			return "", fmt.Errorf("store: securing secrets dir: %w", err)
+			return fmt.Errorf("store: securing secrets dir: %w", err)
 		}
 	}
 	plain, err := json.Marshal(values)
 	if err != nil {
-		return "", err
+		return err
 	}
 	enc, err := s.P.Protect(plain)
 	clear(plain)
 	if err != nil {
-		return "", err
+		return err
 	}
-	ref := NewID()
-	p, _ := s.path(ref)
-	return ref, writeAtomic(p, enc, false)
+	return writeAtomic(p, enc, false)
 }
 
 // Get decrypts the values behind ref.

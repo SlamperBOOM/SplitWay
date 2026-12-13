@@ -257,6 +257,9 @@ func (r *Repo) saveList(l rules.List, expected *rules.List) (rules.List, error) 
 	if i < 0 {
 		return rules.List{}, ErrNotFound
 	}
+	if l.Version != ls[i].Version {
+		return rules.List{}, ErrListChanged
+	}
 	if expected != nil && (ls[i].ID != expected.ID || ls[i].Name != expected.Name || !slices.Equal(ls[i].Rules, expected.Rules)) {
 		return rules.List{}, ErrListChanged
 	}
@@ -264,6 +267,7 @@ func (r *Repo) saveList(l rules.List, expected *rules.List) (rules.List, error) 
 	if err := l.Validate(); err != nil { // count and duplicates
 		return rules.List{}, &InvalidError{Msg: err.Error(), Rule: true}
 	}
+	l.Version = store.NewID()
 	ls[i] = l
 	return l, r.Store.Save(rulelistsDoc, docVersion, ls)
 }
@@ -317,9 +321,20 @@ func (r *Repo) EditLists(edit func([]rules.List) (bool, error)) error {
 	if err != nil {
 		return err
 	}
+	// Keep the previous slices for comparison. Give the callback its own
+	// copies so even an in-place edit invalidates that list's revision.
+	before := slices.Clone(lists)
+	for i := range lists {
+		lists[i].Rules = slices.Clone(lists[i].Rules)
+	}
 	changed, err := edit(lists)
 	if err != nil || !changed {
 		return err
+	}
+	for i := range lists {
+		if !slices.Equal(before[i].Rules, lists[i].Rules) {
+			lists[i].Version = store.NewID()
+		}
 	}
 	return r.Store.Save(rulelistsDoc, docVersion, lists)
 }

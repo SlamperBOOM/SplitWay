@@ -38,6 +38,7 @@ export interface Subscription {
   lastFetch: string;
   lastAttempt: string;
   lastError?: string;
+  tlsChange?: { revision: string; profileIds: string[] };
   usage: { upload: number; download: number; total: number; expire?: number };
   rejected?: { name: string; reason: string }[];
   profileIds?: string[];
@@ -102,6 +103,7 @@ export interface PresetApplied {
 }
 
 export interface RuleList {
+  version?: string;
   id: string;
   name: string;
   rules: Rule[];
@@ -205,6 +207,7 @@ export const api = {
     const l = await call<RuleList>("GetRuleList", id);
     return { ...l, rules: l.rules ?? [] };
   },
+  normalizeRule: (candidate: Rule) => call<Rule | null>("NormalizeRule", candidate),
   saveRuleList: (l: RuleList) => call<RuleList>("SaveRuleList", l),
   pickExecutable: () => call<string>("PickExecutable"),
   listPolicies: async () => (await call<Policy[] | null>("ListPolicies")) ?? [],
@@ -215,7 +218,7 @@ export const api = {
   deletePolicy: (id: string) => call<void>("DeletePolicy", id), // refused while a profile uses it
   setProfilePolicy: (profileId: string, policyId: string) => // "" clears it
     call<Profile>("SetProfilePolicy", profileId, policyId),
-  importRules: (listId: string, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", listId, content, mode),
+  importRules: (list: RuleList, content: string, mode: "append" | "replace") => call<ImportResult>("ImportRules", list.id, content, mode, list.version ?? ""),
   exportRules: (listId: string) => call<string>("ExportRules", listId),
   checkPresetUpdates: () => call<PresetUpdates>("CheckPresetUpdates"),
   checkPresetUpdatesNow: () => call<PresetUpdates>("CheckPresetUpdatesNow"),
@@ -248,6 +251,7 @@ export const api = {
   subscriptions: async () => (await call<Subscription[] | null>("Subscriptions")) ?? [],
   addSubscription: (url: string) => call<Subscription>("AddSubscription", url),
   refreshSubscription: (id: string) => call<Subscription>("RefreshSubscription", id),
+  confirmSubscriptionTLS: (id: string, revision: string) => call<Subscription>("ConfirmSubscriptionTLS", id, revision),
   deleteSubscription: (id: string, deleteProfiles: boolean) => call<void>("DeleteSubscription", id, deleteProfiles),
   missingPaths: async (paths: string[]) => (await call<string[] | null>("MissingPaths", paths)) ?? [],
 };
@@ -255,6 +259,11 @@ export const api = {
 /** Subscribes to a service event; returns the unsubscribe function. */
 export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
+}
+
+export function listConflict(err: unknown): boolean {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.startsWith("RULE_LIST_CHANGED:") || text.startsWith("PRESET_STALE:");
 }
 
 /** The display text of a bridge error "CODE: message": translated by its code where known. */

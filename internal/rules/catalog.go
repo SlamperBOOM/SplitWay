@@ -71,7 +71,8 @@ func (c *Catalog) Get(id string) (Preset, error) {
 		return Preset{}, err
 	}
 	if c.Dir != "" {
-		if b, err := os.ReadFile(filepath.Join(c.Dir, id+".txt")); err == nil { // #nosec G304 -- id matched presetID
+		b, err := os.ReadFile(filepath.Join(c.Dir, id+".txt")) // #nosec G304 -- id matched presetID
+		if err == nil {
 			if u, err := ParsePreset(string(b)); err == nil && u.ID == id &&
 				(p.ID == "" || ComparePresetVersions(u.Version, p.Version) > 0) {
 				p = u

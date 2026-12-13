@@ -59,3 +59,25 @@ func BuildPlan(p Policy, list []rules.Rule, res rules.Resolutions) Plan {
 	}
 	return plan
 }
+
+// Mandatory returns the union of the exit's networks, all its DNS addresses and
+// listed destinations in whitelist mode. Server endpoints are handled by the adapter.
+func (p Plan) Mandatory(dns []netip.Addr, subnets []netip.Prefix) ([]netip.Prefix, error) {
+	var b netipx.IPSetBuilder
+	for _, a := range dns {
+		b.Add(a.Unmap())
+	}
+	for _, pr := range subnets {
+		b.AddPrefix(pr.Masked())
+	}
+	if p.Mode == rules.Whitelist {
+		for _, pr := range p.Prefixes {
+			b.AddPrefix(pr.Masked())
+		}
+	}
+	set, err := b.IPSet()
+	if err != nil {
+		return nil, err
+	}
+	return set.Prefixes(), nil
+}

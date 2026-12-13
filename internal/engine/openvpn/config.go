@@ -43,23 +43,18 @@ var secretBlocks = []string{profile.SecretKey, profile.SecretTLSAuth, profile.Se
 // forbidden directive into openvpn.exe running as SYSTEM. Username and password are never
 // written; they go over the management interface.
 func BuildConfig(s profile.OpenVPNSettings, secrets map[string]string) (string, error) {
-	var b strings.Builder
-	b.WriteString(strings.TrimRight(s.Config, "\n"))
-	b.WriteByte('\n')
-	for _, name := range secretBlocks {
-		if v := secrets[name]; v != "" {
-			fmt.Fprintf(&b, "<%s>\n%s\n</%s>\n", name, strings.TrimSpace(v), name)
-		}
-	}
-	cfg := b.String()
-	check := cfg
-	if s.UserPass {
-		check += "<auth-user-pass>\nuser\npass\n</auth-user-pass>\n" // placeholder for validation only
-	}
-	if _, err := profile.Parse(check, "stored.ovpn"); err != nil {
+	canonical, keys, err := profile.CanonicalOpenVPN(s, secrets)
+	if err != nil {
 		return "", fmt.Errorf("openvpn: stored profile failed validation: %w", err)
 	}
-	return cfg, nil
+	var b strings.Builder
+	b.WriteString(canonical.Config)
+	for _, name := range secretBlocks {
+		if v := keys[name]; v != "" {
+			fmt.Fprintf(&b, "<%s>\n%s\n</%s>\n", name, v, name)
+		}
+	}
+	return b.String(), nil
 }
 
 // mgmtKind classifies a management-interface line.

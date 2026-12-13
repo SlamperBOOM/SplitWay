@@ -9,6 +9,9 @@ import (
 	"splitway/internal/rules"
 )
 
+// CodeRuleListChanged signals a stale list snapshot. Reload before editing again.
+const CodeRuleListChanged = "RULE_LIST_CHANGED"
+
 // PolicyService is what the policy.* and rules.list.* handlers need (policy.Repo in production).
 type PolicyService interface {
 	ListPolicies() ([]policy.Policy, error)
@@ -102,6 +105,8 @@ func policyErr(err error) error {
 		return Errorf(CodeRuleInvalid, "%s", inv.Msg)
 	case errors.As(err, &inv):
 		return Errorf(CodeBadRequest, "%s", inv.Msg)
+	case errors.Is(err, policy.ErrListChanged):
+		return Errorf(CodeRuleListChanged, "The rules changed in another window. Review the latest list and try again.")
 	case errors.Is(err, policy.ErrNotFound):
 		return Errorf(CodeNotFound, "%s", "policy or rule list not found")
 	}

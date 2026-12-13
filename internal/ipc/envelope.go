@@ -33,6 +33,25 @@ const (
 	CodeInternal           = "INTERNAL"
 )
 
+// Identity is derived only from the token of the request's named pipe.
+// An empty SID or an unavailable identity never authorizes machine key export.
+type Identity struct {
+	SID           string
+	Administrator bool
+}
+
+type callerKey struct{}
+
+// caller resolves the current request while the pipe reader is paused in Dispatch.
+// Most methods never need to open a token.
+func caller(ctx context.Context) Identity {
+	resolve, ok := ctx.Value(callerKey{}).(func() Identity)
+	if !ok {
+		return Identity{}
+	}
+	return resolve()
+}
+
 // Request is a client-to-service message.
 type Request struct {
 	V      int             `json:"v"`
@@ -154,7 +173,8 @@ func (r *Router) toIPCError(method string, err error) *Error {
 	if errors.As(err, &ee) {
 		return &Error{Code: string(ee.Code), Message: ee.Message}
 	}
-	r.Log.Error("handler failed", "method", method, "err", err)
+	// The raw error may contain a password or a subscription URL.
+	r.Log.Error("handler failed", "method", method, "errorType", fmt.Sprintf("%T", err))
 	return Errorf(CodeInternal, "internal error")
 }
 

@@ -50,3 +50,16 @@ func TestBuildPlanOffIgnoresList(t *testing.T) {
 		t.Fatalf("mode off must carry no rules: %+v", p)
 	}
 }
+
+func TestMandatoryRanges(t *testing.T) {
+	p := Plan{Mode: rules.Whitelist, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.44.0.0/16")}}
+	must, err := p.Mandatory([]netip.Addr{netip.MustParseAddr("fd00::2"), netip.MustParseAddr("10.5.0.1")}, []netip.Prefix{netip.MustParsePrefix("10.8.0.3/24")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"10.44.1.1", "fd00::2", "10.5.0.1", "10.8.0.2"} {
+		if !slices.ContainsFunc(must, func(p netip.Prefix) bool { return p.Contains(netip.MustParseAddr(target)) }) {
+			t.Error(target)
+		}
+	}
+}

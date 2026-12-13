@@ -97,3 +97,24 @@ func TestPolicyBridge(t *testing.T) {
 		t.Fatalf("policies after delete %+v, %v", ps, err)
 	}
 }
+
+func TestNormalizeRulePreview(t *testing.T) {
+	v := &VPN{}
+	for _, tc := range []struct {
+		kind        rules.Kind
+		input, want string
+	}{
+		{rules.Domain, "Example.ORG.", "example.org"},
+		{rules.DomainWildcard, "*.Example.Org", "*.example.org"},
+		{rules.CIDR, "192.0.2.27/24", "192.0.2.0/24"},
+		{rules.IP, "2001:0db8:0::1", "2001:db8::1"},
+	} {
+		got := v.NormalizeRule(rules.Rule{Kind: tc.kind, Value: tc.input})
+		if got == nil || got.Kind != tc.kind || got.Value != tc.want {
+			t.Errorf("%s preview: %v", tc.input, got)
+		}
+	}
+	if v.NormalizeRule(rules.Rule{Kind: rules.CIDR, Value: "0.0.0.0/0"}) != nil {
+		t.Fatal("offered an invalid CIDR")
+	}
+}

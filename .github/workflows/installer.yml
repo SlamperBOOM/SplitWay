@@ -12,7 +12,74 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    runs-on: windows-2025
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOOS: windows
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+
+      - name: Prepare Windows checks
+        shell: pwsh
+        run: |
+          . ./installer/toolchain.ps1
+          Assert-ReleaseGo
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.9.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix frontend ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go run ./tools/fetchengines
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test Go, typecheck and build the frontend, verify engine hashes
+        shell: pwsh
+        run: |
+          & ./tests/lab/run-009.ps1 -CI
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Report affected module versions separately
+        shell: pwsh
+        run: |
+          govulncheck -C cmd/vpnsvc -scan=module | Tee-Object "$env:RUNNER_TEMP/govulncheck-modules.txt"
+          # Exit 3 means module matches. Only reachable findings block packaging.
+          if ($LASTEXITCODE -notin 0, 3) { exit $LASTEXITCODE }
+          exit 0
+
+      - name: Block release on reachable vulnerabilities or scan errors
+        shell: pwsh
+        run: |
+          govulncheck ./cmd/vpnsvc ./cmd/vpnui | Tee-Object "$env:RUNNER_TEMP/govulncheck-symbols.txt"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: govulncheck-Windows
+          path: |
+            ${{ runner.temp }}/govulncheck-*.txt
+            tests/lab/runs/*/report.json
+          if-no-files-found: warn
+          retention-days: 7
+
   build:
+    if: github.event_name == 'workflow_dispatch'
+    needs: checks
     runs-on: windows-2025
 
     steps:
@@ -61,7 +128,7 @@ jobs:
           retention-days: 1
 
   release:
-    if: inputs.tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:

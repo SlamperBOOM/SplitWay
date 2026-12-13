@@ -44,7 +44,8 @@ func main() {
 		}
 		return
 	}
-	if err := os.WriteFile(out, []byte(strings.ReplaceAll(got, "\n", "\r\n")), 0o644); err != nil { // #nosec G306 -- repository file
+	err = os.WriteFile(out, []byte(strings.ReplaceAll(got, "\n", "\r\n")), 0o644) // #nosec G306 -- repository file
+	if err != nil {
 		fail(err)
 	}
 }
@@ -90,16 +91,21 @@ func goModules() ([]entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w", err)
 	}
-	root, err := exec.Command("go", "env", "GOROOT", "GOVERSION").Output()
+	root, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
 		return nil, err
 	}
-	env := strings.Split(strings.TrimSpace(normalize(string(root))), "\n") // GOROOT may hold spaces
-	std, err := licenseText(env[0])
+	std, err := licenseText(strings.TrimSpace(string(root)))
 	if err != nil {
 		return nil, err
 	}
-	list := []entry{{"Go standard library", env[1], std}}
+	// The notices belong to the installer, which checks both binaries against
+	// go.mod. A developer running -check may have a newer Go installation.
+	release, err := exec.Command("go", "list", "-m", "-f", "{{.GoVersion}}", "splitway").Output()
+	if err != nil {
+		return nil, fmt.Errorf("release Go version: %w", err)
+	}
+	list := []entry{{"Go standard library", "go" + strings.TrimSpace(string(release)), std}}
 	seen := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		f := strings.Split(strings.TrimSpace(line), "\t")

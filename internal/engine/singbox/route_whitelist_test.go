@@ -2,6 +2,7 @@ package singbox
 
 import (
 	"encoding/json"
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestWhitelistRouteRules(t *testing.T) {
 	// before DNS hijacking.
 	probe, hijack := -1, -1
 	for i, r := range c.Route.Rules {
-		if r["outbound"] == "vpn" && slices.Equal(anyStrings(r["ip_cidr"]), []string{"1.1.1.1/32"}) {
+		if r["outbound"] == "vpn" && probe < 0 && slices.Contains(anyStrings(r["ip_cidr"]), "1.1.1.1/32") && slices.Contains(anyStrings(r["ip_cidr"]), "1.0.0.1/32") {
 			probe = i
 		}
 		if r["action"] == "hijack-dns" {
@@ -82,5 +83,31 @@ func TestWhitelistWithoutLocalResolver(t *testing.T) {
 	v := compileDNSView(t, cases["awg-whitelist-empty-noresolver"])
 	if v.DNS.Final != "vpn-dns" || len(v.DNS.Rules) != 0 {
 		t.Errorf("dns %+v", v.DNS)
+	}
+}
+
+func TestMandatoryRoutes(t *testing.T) {
+	for _, mode := range []rules.Mode{rules.Whitelist, rules.Blacklist} {
+		x := awgExit
+		x.HasIPv6 = true
+		x.DNS = addrs("10.4.4.4", "fd00::2")
+		x.Subnets = []netip.Prefix{netip.MustParsePrefix("10.55.0.1/24")}
+		c, _ := compile(t, Input{Exit: x, Plan: policy.Plan{Mode: mode}, RuleDir: goldenRuleDir})
+		for _, addr := range addrs("10.4.4.4", "fd00::2", "10.55.0.3") {
+			found := false
+			for _, r := range c.Route.Rules {
+				if r["outbound"] == "bypass" {
+					break
+				}
+				for _, prefix := range anyStrings(r["ip_cidr"]) {
+					if netip.MustParsePrefix(prefix).Contains(addr) && r["outbound"] == "vpn" {
+						found = true
+					}
+				}
+			}
+			if !found || excluded(t, c.Inbounds[0].RouteExcludeAddress).Contains(addr) {
+				t.Errorf("%v not protected in %v", addr, mode)
+			}
+		}
 	}
 }

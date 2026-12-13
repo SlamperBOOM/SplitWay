@@ -180,3 +180,18 @@ func TestPlanProbeTargets(t *testing.T) {
 		t.Error("no probe targets, but the plan changed")
 	}
 }
+
+func TestLANExcludesMandatory(t *testing.T) {
+	in := input()
+	in.Mandatory = []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16"), netip.MustParsePrefix("fd00::2/128")}
+	fs, err := Plan(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"10.8.1.2": false, "fd00::2": false, "10.9.0.1": true, "fd00::3": true} {
+		a := netip.MustParseAddr(ip)
+		if permitted(fs, a.Is6(), func(f windows.Filter) bool { return f.Remote.Contains(a) }) != want {
+			t.Error(ip)
+		}
+	}
+}

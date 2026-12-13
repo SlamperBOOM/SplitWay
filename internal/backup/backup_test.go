@@ -2,12 +2,14 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden file")
@@ -121,5 +123,59 @@ func TestGolden(t *testing.T) {
 	}
 	if plain, err := Open(want, pw); err != nil || string(plain) != `{"createdAt":"2026-12-06T00:00:00Z"}` {
 		t.Fatalf("golden opens to %q, %v", plain, err)
+	}
+}
+
+func TestKDFBudgetSharedByExportAndImport(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join("testdata", "golden.splitway-backup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kdfSlot <- struct{}{}
+	func() {
+		defer func() { <-kdfSlot }()
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 2)
+		go func() { _, err := SealContext(ctx, []byte("{}"), pw); done <- err }()
+		go func() { _, err := OpenContext(ctx, file, pw); done <- err }()
+		for range 2 {
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("expected blocked derivation, got %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancellation did not unblock derivation")
+			}
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := OpenContext(ctx, file, "wrong password"); !errors.Is(err, ErrPassword) {
+		t.Fatalf("bad password %v", err)
+	}
+	if _, err := OpenContext(ctx, file, pw); err != nil {
+		t.Fatalf("budget not returned %v", err)
+	}
+}
+
+func TestKDFRejectsExcessiveCost(t *testing.T) {
+	file, err := os.ReadFile(filepath.Join("testdata", "golden.splitway-backup"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e envelope
+	if err := json.Unmarshal(file, &e); err != nil {
+		t.Fatal(err)
+	}
+	e.KDF.MKiB = 64*1024 + 1
+	e.SHA256 = e.digest()
+	file, err = json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(file, pw); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("excessive cost accepted: %v", err)
 	}
 }

@@ -54,6 +54,9 @@ func TestSupervisorStartStop(t *testing.T) {
 	if got := strings.Join(*args, " "); !strings.HasPrefix(got, "run -c "+s.configPath()) {
 		t.Fatalf("args %q", got)
 	}
+	if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("secret config left while running")
+	}
 	begin := time.Now()
 	s.Stop()
 	s.Stop()
@@ -105,4 +108,15 @@ func TestSupervisorFailures(t *testing.T) {
 		}
 		s.Stop()
 	})
+}
+
+func TestConfigCleanedOnLaunchFailure(t *testing.T) {
+	s, _ := supervisor(t, "start-ok", func() bool { return true })
+	s.StartProc = func(string, ...string) (*engine.Process, error) { return nil, errors.New("launch failed") }
+	if _, err := s.Start(context.Background(), []byte("{}")); err == nil {
+		t.Fatal("expected failure")
+	}
+	if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("secret config left after launch failure")
+	}
 }

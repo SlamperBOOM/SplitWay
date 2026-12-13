@@ -16,9 +16,11 @@ import (
 
 // Input describes the connected state the filters must protect.
 type Input struct {
-	SidecarApps  []string // absolute paths of engine executables allowed to use the physical network
-	TunInterface string   // data-plane TUN adapter alias; user traffic may leave only through it
-	ExitHasIPv6  bool     // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
+	Transition   bool           // the previous TUN must not accept user flows during replacement
+	Mandatory    []netip.Prefix // excluded from physical LAN permits
+	SidecarApps  []string       // absolute paths of engine executables allowed to use the physical network
+	TunInterface string         // data-plane TUN adapter alias; user traffic may leave only through it
+	ExitHasIPv6  bool           // FR-015: without IPv6 at the exit, IPv6 never enters the TUN
 	// ProbeTargets are the profiles' server addresses: ICMP echo requests may go to them for the
 	// latency check (FR-017), and nothing else. Not bound to splitway-svc.exe: echo requests sent with
 	// IcmpSendEcho2 did not match an application condition (003 lab run, T084).
@@ -43,7 +45,7 @@ const (
 )
 
 // Plan returns the filters: permit sidecars, loopback, DHCP, the TUN interface, and the local
-// network (always, 004 FR-006); block everything else. Since every user flow enters the TUN,
+// network outside protected destinations; block everything else. Since every user flow enters the TUN,
 // this makes a direct leak impossible whichever way the policy routes it (FR-016).
 func Plan(in Input) ([]windows.Filter, error) {
 	if len(in.SidecarApps) == 0 {
@@ -74,7 +76,7 @@ func Plan(in Input) ([]windows.Filter, error) {
 			permit(fmt.Sprintf("permit sidecar %d %s", i, fam), v6, windows.Filter{AppPath: app})
 		}
 		permit("permit loopback "+fam, v6, windows.Filter{Loopback: true})
-		if !v6 || in.ExitHasIPv6 {
+		if !in.Transition && (!v6 || in.ExitHasIPv6) {
 			permit("permit tun "+fam, v6, windows.Filter{Interface: in.TunInterface})
 		}
 	}
@@ -88,7 +90,11 @@ func Plan(in Input) ([]windows.Filter, error) {
 			permit(fmt.Sprintf("permit probe %d", i), true, windows.Filter{Remote: netip.PrefixFrom(a, 128), Protocol: 58, ICMPType: 128})
 		}
 	}
-	for _, p := range policy.LocalRanges {
+	local, err := policy.LocalBypass(in.Mandatory)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range local {
 		permit("permit local "+p.String(), p.Addr().Is6(), windows.Filter{Remote: p})
 	}
 	fs = append(fs,

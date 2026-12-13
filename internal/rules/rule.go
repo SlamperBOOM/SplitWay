@@ -57,9 +57,11 @@ const MaxListRules = 20000
 
 // List is a named rule list.
 type List struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Rules []Rule `json:"rules"`
+	// Version is the revision read by the caller. Old documents start at "".
+	Version string `json:"version,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Rules   []Rule `json:"rules"`
 }
 
 // Validate checks list constraints: name 1-64 chars, at most MaxRules own rules and

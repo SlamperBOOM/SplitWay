@@ -21,15 +21,29 @@ func listRoute(r *routeCfg, dir, outbound string) {
 	r.FindProcess = true
 }
 
-// whitelistRoute tunnels only the rule-set's targets; everything else goes direct. The exit
-// resolver is routed raw to the exit before DNS hijacking, so the verification probe crosses the
-// tunnel instead of being answered by the local resolver (FR-017). Applications query the
-// system's resolver, never this address, so nothing else changes.
-func whitelistRoute(r *routeCfg, dir string, exitDNS netip.Addr) {
-	listRoute(r, dir, "vpn")
-	r.Final = "bypass"
-	probe := routeRule{Action: "route", IPCIDR: []string{netip.PrefixFrom(exitDNS.Unmap(), exitDNS.Unmap().BitLen()).String()}, Outbound: "vpn"}
-	r.Rules = slices.Insert(r.Rules, 1, probe) // after sniff, before hijack-dns
+func protectRoutes(r *routeCfg, must []netip.Prefix) {
+	var cidrs []string
+	for _, p := range must {
+		cidrs = append(cidrs, p.String())
+	}
+	if len(cidrs) > 0 {
+		r.Rules = append(r.Rules, routeRule{Action: "route", IPCIDR: cidrs, Outbound: "vpn"})
+	}
+}
+
+// Direct queries to an exit resolver must traverse the VPN even while local
+// rule files reload. System DNS continues to use the split DNS rules.
+func routeResolvers(r *routeCfg, dns []netip.Addr, ipv6 bool) {
+	var cidrs []string
+	for _, a := range dns {
+		a = a.Unmap()
+		if ipv6 || a.Is4() {
+			cidrs = append(cidrs, netip.PrefixFrom(a, a.BitLen()).String())
+		}
+	}
+	if len(cidrs) > 0 {
+		r.Rules = slices.Insert(r.Rules, 1, routeRule{Action: "route", IPCIDR: cidrs, Outbound: "vpn"})
+	}
 }
 
 func localSet(dir, tag string) ruleSetRef {

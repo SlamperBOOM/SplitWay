@@ -28,17 +28,18 @@ const subsDoc, subsVersion = "subscriptions", 1
 // Subscription is a stored subscription. The URL is a secret behind URLRef, which callers never
 // get back; ProfileIDs is filled in for callers.
 type Subscription struct {
-	ID             string     `json:"id"`
-	Title          string     `json:"title"`
-	URLRef         string     `json:"urlRef,omitempty"`
-	IntervalHours  int        `json:"intervalHours"`
-	LastFetch      time.Time  `json:"lastFetch"`           // last successful refresh
-	LastAttempt    time.Time  `json:"lastAttempt"`         // last refresh, failed or not
-	LastError      string     `json:"lastError,omitempty"` // of the last attempt
-	Usage          Usage      `json:"usage"`
-	Rejected       []Rejected `json:"rejected,omitempty"`
-	PendingRemoval []string   `json:"pendingRemoval,omitempty"` // gone from the list while connected
-	ProfileIDs     []string   `json:"profileIds,omitempty"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	URLRef         string             `json:"urlRef,omitempty"`
+	IntervalHours  int                `json:"intervalHours"`
+	LastFetch      time.Time          `json:"lastFetch"`           // last successful refresh
+	LastAttempt    time.Time          `json:"lastAttempt"`         // last refresh, failed or not
+	LastError      string             `json:"lastError,omitempty"` // of the last attempt
+	TLSChange      *profile.TLSChange `json:"tlsChange,omitempty"`
+	Usage          Usage              `json:"usage"`
+	Rejected       []Rejected         `json:"rejected,omitempty"`
+	PendingRemoval []string           `json:"pendingRemoval,omitempty"` // gone from the list while connected
+	ProfileIDs     []string           `json:"profileIds,omitempty"`
 }
 
 // Service keeps subscriptions and their profiles.
@@ -133,6 +134,12 @@ func (s *Service) Add(ctx context.Context, rawURL string) (Subscription, error) 
 // profiles; profiles of links that are gone are removed, the connected one after disconnect.
 // A failed fetch changes no profile.
 func (s *Service) Refresh(ctx context.Context, id string) (Subscription, error) {
+	return s.RefreshConfirmed(ctx, id, "")
+}
+
+// RefreshConfirmed permits a single, previously reported TLS change. A changed
+// response or a different pending revision needs a fresh review.
+func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Subscription, error) {
 	s.mu.Lock()
 	sub, _, err := s.find(id)
 	s.mu.Unlock()
@@ -160,13 +167,22 @@ func (s *Service) Refresh(ctx context.Context, id string) (Subscription, error) 
 	}
 	cur := &subs[i]
 	cur.LastAttempt = s.now()
+	if cur.TLSChange == nil || cur.TLSChange.Revision != approved {
+		approved = ""
+	}
+	cur.TLSChange = nil
 	if err != nil {
 		cur.LastError = err.Error()
 		return Subscription{}, errors.Join(err, s.save(subs))
 	}
-	pending, err := s.apply(id, c.Profiles)
+	pending, err := s.apply(id, c.Profiles, approved)
 	if err != nil {
 		cur.LastError = "the profiles could not be stored"
+		var change *profile.TLSChange
+		if errors.As(err, &change) {
+			cur.TLSChange, cur.LastError = change, change.Error()
+			err = &FetchError{Msg: cur.LastError}
+		}
 		return Subscription{}, errors.Join(err, s.save(subs))
 	}
 	if c.Title != "" {
@@ -183,7 +199,7 @@ func (s *Service) Refresh(ctx context.Context, id string) (Subscription, error) 
 
 // apply matches the subscription's stored profiles with incoming and stores the difference. It
 // returns the profiles kept only because they are connected. Called with s.mu held.
-func (s *Service) apply(id string, incoming []profile.Parsed) (pending []string, err error) {
+func (s *Service) apply(id string, incoming []profile.Parsed, approved string) (pending []string, err error) {
 	ps, err := s.Profiles.List()
 	if err != nil {
 		return nil, err
@@ -230,7 +246,7 @@ func (s *Service) apply(id string, incoming []profile.Parsed) (pending []string,
 			}
 		}
 	}
-	return pending, s.Profiles.ApplySubscription(id, update, add, remove)
+	return pending, s.Profiles.ApplyConfirmedSubscription(id, update, add, remove, approved)
 }
 
 // key identifies a subscription profile across refreshes: protocol, server and port, and a hash

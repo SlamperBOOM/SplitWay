@@ -12,9 +12,11 @@ import (
 
 // RulesImportParams are the params of rules.import (contracts/rules-text-format.md).
 type RulesImportParams struct {
-	ListID  string `json:"listId"`
-	Content string `json:"content"`
-	Mode    string `json:"mode"` // "append" or "replace"
+	// Older callers import directly against the service snapshot.
+	Version *string `json:"version,omitempty"`
+	ListID  string  `json:"listId"`
+	Content string  `json:"content"`
+	Mode    string  `json:"mode"` // "append" or "replace"
 }
 
 // Validate requires listId and a known mode.
@@ -46,6 +48,9 @@ func registerRules(r *Router, svc PolicyService, changed func()) {
 		l, err := svc.GetList(p.ListID)
 		if err != nil {
 			return rules.ImportResult{}, policyErr(err)
+		}
+		if p.Version != nil && *p.Version != l.Version {
+			return rules.ImportResult{}, policyErr(policy.ErrListChanged)
 		}
 		var res rules.ImportResult
 		l.Rules, res = rules.ImportText(l.Rules, p.Content, p.Mode == "replace")

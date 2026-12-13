@@ -2,10 +2,12 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"splitway/internal/engine"
 	"strings"
 	"sync"
 	"testing"
@@ -288,5 +290,93 @@ func TestProfilePolicySwitchReconnects(t *testing.T) {
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
 	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
 		t.Errorf("reconnected config is not the whitelist policy's: %s", pe.dp.cfg())
+	}
+}
+
+func TestPrivateEditRebuildsRoutesBeforeApplied(t *testing.T) {
+	pe := newPolicyEnv(t)
+	pe.pol.Mode = rules.Whitelist
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	for i, add := range []bool{true, false} {
+		pe.mu.Lock()
+		pe.list.Rules = nil
+		if add {
+			pe.list.Rules = []rules.Rule{{Kind: rules.CIDR, Value: "10.44.0.0/16"}}
+		}
+		pe.mu.Unlock()
+		pe.m.PolicyChanged()
+		select {
+		case <-pe.applied:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no verified edit")
+		}
+		if pe.dp.startCount() != i+2 || pe.m.Status().State != Connected {
+			t.Fatal("reported before TUN restart")
+		}
+		permit := false
+		for _, f := range pe.filters.List() {
+			if f.Protocol == 0 && f.Remote.Contains(netip.MustParseAddr("10.44.1.2")) {
+				permit = true
+			}
+		}
+		if permit == add {
+			t.Fatal("LAN protection does not match applied list")
+		}
+	}
+}
+
+func TestWhitelistResolutionAfterVerification(t *testing.T) {
+	pe := newPolicyEnv(t)
+	pe.pol.Mode = rules.Whitelist
+	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "inside.example"}}
+	pe.m.d.Resolver = &policy.Resolver{}
+	verified := false
+	pe.m.d.Verify = func(context.Context, engine.Exit) error { verified = true; return nil }
+	pe.m.d.TunnelLookup = func(_ context.Context, x engine.Exit, host string) ([]netip.Addr, error) {
+		if !verified || !pe.dp.isRunning() || len(x.DNS) == 0 || host != "inside.example" {
+			t.Error("early or misdirected DNS")
+		}
+		return []netip.Addr{netip.MustParseAddr("10.55.3.2")}, nil
+	}
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	if !strings.Contains(pe.routeSet(t), "10.55.3.2/32") || !strings.Contains(pe.dp.cfg(), "10.55.3.2/32") {
+		t.Fatal("resolved address not protected")
+	}
+}
+
+func TestUnverifiedPrivateEditStaysProtected(t *testing.T) {
+	pe := newPolicyEnv(t)
+	pe.pol.Mode = rules.Whitelist
+	if err := pe.m.Connect("p1"); err != nil {
+		t.Fatal(err)
+	}
+	pe.waitState(t, Connected)
+	pe.env.mu.Lock()
+	pe.verify = errors.New("route verification failed")
+	pe.env.mu.Unlock()
+	pe.mu.Lock()
+	pe.list.Rules = []rules.Rule{{Kind: rules.CIDR, Value: "10.44.0.0/16"}}
+	pe.mu.Unlock()
+	pe.m.PolicyChanged()
+	pe.waitAttempt(t, 2)
+	select {
+	case <-pe.applied:
+		t.Fatal("unverified edit reported")
+	default:
+	}
+	fs := pe.filters.List()
+	if len(fs) == 0 {
+		t.Fatal("guard removed during retry")
+	}
+	for _, f := range fs {
+		if f.Protocol == 0 && f.Remote.Contains(netip.MustParseAddr("10.44.0.1")) {
+			t.Fatal("LAN exception opened during retry")
+		}
 	}
 }

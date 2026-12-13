@@ -37,6 +37,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [subs, setSubs] = useState<Subscription[]>([]);
   const [subBusy, setSubBusy] = useState<string>();
+  const [reviewTLS, setReviewTLS] = useState<string>();
   const [subDeleting, setSubDeleting] = useState<string>();
   const [withProfiles, setWithProfiles] = useState(true);
   const [latency, setLatency] = useState<Record<string, Latency>>({});
@@ -370,7 +371,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
         <b id={`sub-${sub.id}`}>{sub.title}</b>
         {sub.lastError ? (
           <span className="meta">
-            <span className="warn-text">{t("subs.failed", { error: sub.lastError })}</span>
+            <span className="warn-text">{sub.tlsChange ? t("subs.tlsBlocked") : t("subs.failed", { error: sub.lastError })}</span>
           </span>
         ) : (
           <span className="meta" title={when(sub.lastFetch) ? t("subs.updated", { time: when(sub.lastFetch) }) : t("subs.never")}>
@@ -402,6 +403,29 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
           ]}
         />
       </div>
+      {sub.tlsChange && (
+        <div className="row-confirm" role="alert">
+          <span>{t("subs.tlsWarning", {
+            names: profiles.filter((p) => sub.tlsChange?.profileIds.includes(p.id)).map((p) => p.name).join(", ") || sub.title,
+          })}</span>
+          {reviewTLS === sub.tlsChange.revision ? (
+            <>
+              <button type="button" className="link" disabled={!!subBusy} onClick={() => setReviewTLS(undefined)}>
+                {t("common.cancel")}
+              </button>
+              <button type="button" disabled={!!subBusy} onClick={() => {
+                const revision = sub.tlsChange?.revision;
+                setReviewTLS(undefined);
+                if (revision) void subRun(sub.id, async () => (await api.confirmSubscriptionTLS(sub.id, revision), undefined));
+              }}>{t("subs.tlsConfirm")}</button>
+            </>
+          ) : (
+            <button type="button" className="link" disabled={!!subBusy} onClick={() => setReviewTLS(sub.tlsChange?.revision)}>
+              {t("subs.tlsReview")}
+            </button>
+          )}
+        </div>
+      )}
       {!!sub.rejected?.length && (
         <details className="sub-rejected">
           <summary>{t("subs.rejected", { n: sub.rejected.length })}</summary>

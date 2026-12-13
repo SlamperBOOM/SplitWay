@@ -253,3 +253,45 @@ func isBlockName(d string) bool {
 	_, ok := ovpnBlocks[d]
 	return ok
 }
+
+// CanonicalOpenVPN reuses the importer on the public config and its detached keys.
+// Only the parsed configuration and keys may reach the engine. Passwords stay on
+// the management channel and are never inserted into the configuration.
+func CanonicalOpenVPN(s OpenVPNSettings, secrets map[string]string) (OpenVPNSettings, map[string]string, error) {
+	var b strings.Builder
+	b.WriteString(s.Config)
+	b.WriteByte('\n')
+	keys := []string{SecretKey, SecretTLSAuth, SecretTLSCrypt, SecretTLSCryptV2}
+	for _, name := range keys {
+		if v := strings.TrimSpace(secrets[name]); v != "" {
+			if strings.Contains(v, "</"+name+">") || strings.ContainsRune(v, '\x00') {
+				return OpenVPNSettings{}, nil, invalid("openvpn: malformed secret block")
+			}
+			b.WriteString("<" + name + ">\n" + v + "\n</" + name + ">\n")
+		}
+	}
+	if s.UserPass {
+		for _, k := range []string{SecretUsername, SecretPassword} {
+			if strings.TrimSpace(secrets[k]) == "" || strings.ContainsAny(secrets[k], "\r\n\x00") {
+				return OpenVPNSettings{}, nil, invalid("openvpn: missing or invalid credentials")
+			}
+		}
+		b.WriteString("<auth-user-pass>\nuser\npass\n</auth-user-pass>\n")
+	}
+	imported, err := Parse(b.String(), "stored.ovpn")
+	if err != nil {
+		return OpenVPNSettings{}, nil, err
+	}
+	parsed, ok := imported.Settings.(OpenVPNSettings)
+	if !ok || parsed.UserPass != s.UserPass {
+		return OpenVPNSettings{}, nil, invalid("openvpn: inconsistent settings")
+	}
+	for _, name := range keys {
+		if imported.Secrets[name] != strings.TrimSpace(strings.ReplaceAll(secrets[name], "\r\n", "\n")) {
+			return OpenVPNSettings{}, nil, invalid("openvpn: inconsistent secret block")
+		}
+	}
+	delete(imported.Secrets, SecretUsername)
+	delete(imported.Secrets, SecretPassword)
+	return parsed, imported.Secrets, nil
+}

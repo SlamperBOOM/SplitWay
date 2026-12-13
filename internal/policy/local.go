@@ -3,11 +3,11 @@ package policy
 import (
 	"net/netip"
 	"slices"
+
+	"go4.org/netipx"
 )
 
-// LocalRanges always bypass the tunnel and the kill switch always permits them (004 FR-006).
-// The sing-box compiler cuts the exit's DNS, the tunnel's subnets and whitelisted prefixes out
-// of them (FR-007, FR-008). Loopback is handled apart and never routed.
+// LocalRanges are bypass candidates. LocalBypass subtracts all mandatory VPN addresses.
 var LocalRanges = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("172.16.0.0/12"),
@@ -24,4 +24,20 @@ var LocalRanges = []netip.Prefix{
 func IsLocal(a netip.Addr) bool {
 	a = a.Unmap()
 	return slices.ContainsFunc(LocalRanges, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// LocalBypass supplies the exact same LAN exceptions to TUN and WFP.
+func LocalBypass(mandatory []netip.Prefix) ([]netip.Prefix, error) {
+	var b netipx.IPSetBuilder
+	for _, pr := range LocalRanges {
+		b.AddPrefix(pr)
+	}
+	for _, pr := range mandatory {
+		b.RemovePrefix(pr)
+	}
+	set, err := b.IPSet()
+	if err != nil {
+		return nil, err
+	}
+	return set.Prefixes(), nil
 }

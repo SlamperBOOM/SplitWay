@@ -35,6 +35,8 @@ function SaveBackup({ onClose, onDone }: { onClose: () => void; onDone: (note: s
     try {
       if (await api.exportBackup(pw)) onDone(t("settings.backupSaved"));
     } catch (e) {
+      setPw("");
+      setPw2("");
       setError(message(e));
     } finally {
       setBusy(false);

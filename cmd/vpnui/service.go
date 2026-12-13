@@ -143,9 +143,13 @@ func (v *VPN) loop(ctx context.Context) {
 }
 
 func (v *VPN) dial(ctx context.Context) (*ipc.Client, error) {
+	return v.dialService(ctx, windows.ServicePID)
+}
+
+func (v *VPN) dialService(ctx context.Context, servicePID func() (uint32, error)) (*ipc.Client, error) {
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	c, err := ipc.Dial(dctx, v.pipe)
+	c, err := ipc.DialService(dctx, v.pipe, servicePID)
 	if err != nil {
 		return nil, err
 	}
@@ -277,6 +281,16 @@ func (v *VPN) GetRuleList(id string) (rules.List, error) {
 	return l, v.call("rules.list.get", ipc.IDParams{ID: id}, &l)
 }
 
+// NormalizeRule previews a candidate with the same parser as the service.
+// Invalid input is expected while typing and produces no suggestion.
+func (v *VPN) NormalizeRule(candidate rules.Rule) *rules.Rule {
+	rule, err := rules.Normalize(candidate)
+	if err != nil {
+		return nil
+	}
+	return &rule
+}
+
 // SaveRuleList stores a rule list; the service normalizes it and applies it live (FR-011).
 func (v *VPN) SaveRuleList(l rules.List) (rules.List, error) {
 	var out rules.List
@@ -384,9 +398,9 @@ func (v *VPN) ApplyPreset(listID, presetID string) (ipc.PresetApplyResult, error
 }
 
 // ImportRules adds (mode "append") or replaces (mode "replace") a list's rules from text.
-func (v *VPN) ImportRules(listID, content, mode string) (rules.ImportResult, error) {
+func (v *VPN) ImportRules(listID, content, mode, version string) (rules.ImportResult, error) {
 	var r rules.ImportResult
-	return r, v.call("rules.import", ipc.RulesImportParams{ListID: listID, Content: content, Mode: mode}, &r)
+	return r, v.call("rules.import", ipc.RulesImportParams{ListID: listID, Content: content, Mode: mode, Version: &version}, &r)
 }
 
 // ExportRules returns a list as text.
@@ -497,6 +511,10 @@ func policyFilename(name string) string {
 func (v *VPN) ExportBackup(password string) (bool, error) {
 	var r ipc.BackupExportResult
 	if err := v.call("backup.export", ipc.BackupExportParams{Password: password}, &r); err != nil {
+		var denied *ipc.Error
+		if errors.As(err, &denied) && denied.Code == ipc.CodeInsufficientRights {
+			return false, fmt.Errorf("BACKUP_ADMIN_REQUIRED: %s", denied.Message)
+		}
 		return false, err
 	}
 	l := v.lang()
@@ -563,6 +581,12 @@ func (v *VPN) AddSubscription(url string) (subscription.Subscription, error) {
 func (v *VPN) RefreshSubscription(id string) (subscription.Subscription, error) {
 	var r ipc.SubscriptionResult
 	return r.Subscription, v.call("subscription.refresh", ipc.IDParams{ID: id}, &r)
+}
+
+// ConfirmSubscriptionTLS retries only the TLS change the user just reviewed.
+func (v *VPN) ConfirmSubscriptionTLS(id, revision string) (subscription.Subscription, error) {
+	var r ipc.SubscriptionResult
+	return r.Subscription, v.call("subscription.refresh", ipc.SubscriptionRefreshParams{ID: id, TLSRevision: revision}, &r)
 }
 
 // DeleteSubscription removes a subscription; deleteProfiles also deletes its profiles (except

@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -54,8 +53,26 @@ type Repos struct {
 	Settings *store.SettingsRepo
 }
 
+// snapshot holds the repositories in a fixed order through the final read or
+// pointer switch. Their public operations acquire their own mutexes, so the
+// private views below share the Store, never the outer locks.
+func (r Repos) snapshot() (Repos, func()) {
+	profiles := r.Profiles.LockForBackup()
+	policies := r.Policies.LockForBackup()
+	settings := r.Settings.LockForBackup()
+	view := Repos{
+		Profiles: &profile.Repo{Store: r.Profiles.Store, Secrets: r.Secrets},
+		Policies: &policy.Repo{Store: r.Policies.Store, Log: r.Policies.Log},
+		Settings: &store.SettingsRepo{Store: r.Settings.Store},
+		Secrets:  r.Secrets,
+	}
+	return view, func() { settings(); policies(); profiles() }
+}
+
 // Collect reads everything a backup holds, secrets included.
 func (r Repos) Collect(clientVersion string) (Payload, error) {
+	r, release := r.snapshot()
+	defer release()
 	ps, err := r.Profiles.List()
 	if err != nil {
 		return Payload{}, err
@@ -94,13 +111,31 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 	if mode != Merge && mode != Replace {
 		return Counts{}, fmt.Errorf("unknown import mode %q", mode)
 	}
+	r, release := r.snapshot()
+	defer release()
+	old, err := r.Profiles.List()
+	if err != nil {
+		return Counts{}, err
+	}
+	settings, err := r.Settings.Get()
+	if err != nil {
+		return Counts{}, err
+	}
 	var curPs []profile.Profile
 	var curPols []policy.Policy
 	var curLs []rules.List
 	if mode == Merge {
-		var err error
-		if curPs, err = r.Profiles.List(); err != nil {
-			return Counts{}, err
+		curPs = old
+		for i := range curPs {
+			var values map[string]string
+			if ref := curPs[i].SecretRef; ref != "" {
+				if values, err = r.Secrets.Get(ref); err != nil {
+					return Counts{}, err
+				}
+			}
+			if err := profile.Normalize(&curPs[i], values); err != nil {
+				return Counts{}, err
+			}
 		}
 		if curPols, err = r.Policies.ListPolicies(); err != nil {
 			return Counts{}, err
@@ -126,8 +161,16 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 		if err := l.Validate(); err != nil {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("rule list %q: %v", l.Name, err), Rule: true}
 		}
+		if l.ID == "" {
+			return Counts{}, &policy.InvalidError{Msg: "missing list id", Rule: true}
+		}
+		l.Rules, err = rules.NormalizeAll(l.Rules)
+		if err != nil {
+			return Counts{}, &policy.InvalidError{Msg: err.Error(), Rule: true}
+		}
 		inLists[l.ID] = true
 		l.ID = id(l.ID)
+		l.Version = store.NewID() // an editor opened before replace must reload
 		ls = append(ls, l)
 	}
 	pols := curPols
@@ -138,6 +181,9 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 		}
 		if !inLists[p.ListID] {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("policy %q names a rule list the backup does not hold", p.Name)}
+		}
+		if p.ID == "" {
+			return Counts{}, &policy.InvalidError{Msg: "missing policy id"}
 		}
 		inPols[p.ID] = true
 		p.ID, p.ListID = id(p.ID), id(p.ListID)
@@ -156,13 +202,16 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 	}
 	inProfiles := map[string]bool{}
 	for _, e := range in.Profiles {
+		if e.Profile.ID == "" {
+			return Counts{}, &profile.InvalidError{Msg: "missing profile id"}
+		}
 		inProfiles[e.Profile.ID] = true
 	}
 	ps := curPs
-	var secrets []map[string]string // per new profile, in order
+	added := make(map[string]map[string]string)
 	for _, e := range in.Profiles {
 		p := e.Profile
-		if err := profile.Validate(p, e.Secrets); err != nil {
+		if err := profile.Normalize(&p, e.Secrets); err != nil {
 			return Counts{}, err
 		}
 		if p.PolicyID != "" && !inPols[p.PolicyID] {
@@ -174,11 +223,10 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			p.PolicyID = id(p.PolicyID)
 		}
 		if p.FailoverProfileID != "" {
-			if inProfiles[p.FailoverProfileID] {
-				p.FailoverProfileID = id(p.FailoverProfileID)
-			} else {
-				p.FailoverProfileID = ""
+			if !inProfiles[p.FailoverProfileID] {
+				return Counts{}, &profile.InvalidError{Msg: "backup profile is missing"}
 			}
+			p.FailoverProfileID = id(p.FailoverProfileID)
 		}
 		p.Name = unique(p.Name, func(n string) bool {
 			for _, q := range ps {
@@ -188,72 +236,88 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			}
 			return false
 		})
+		if len(e.Secrets) > 0 {
+			p.SecretRef = store.NewID()
+			added[p.SecretRef] = e.Secrets
+		}
 		ps = append(ps, p)
-		secrets = append(secrets, e.Secrets)
 	}
 
-	// Valid: store. Secrets first, so no saved profile points at a missing blob.
-	var oldRefs []string
 	if mode == Replace {
-		old, err := r.Profiles.List()
-		if err != nil {
-			return Counts{}, err
-		}
-		for _, p := range old {
-			if p.SecretRef != "" {
-				oldRefs = append(oldRefs, p.SecretRef)
-			}
-		}
+		settings = settings.RestoredSettings(in.Settings, inProfiles)
 	}
-	var newRefs []string
-	undo := func() {
-		for _, ref := range newRefs {
-			_ = r.Secrets.Delete(ref)
-		}
+	if err := settings.Validate(); err != nil {
+		return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("invalid backup settings: %v", err)}
 	}
-	first := len(curPs)
-	for i, s := range secrets {
-		if len(s) == 0 {
-			continue
-		}
-		ref, err := r.Secrets.Put(s)
-		if err != nil {
-			undo()
-			return Counts{}, err
-		}
-		newRefs = append(newRefs, ref)
-		ps[first+i].SecretRef = ref
-	}
-	if err := r.Policies.ReplaceAll(pols, ls); err != nil {
-		undo()
+	if err := validateLinks(ps, pols, ls); err != nil {
 		return Counts{}, err
 	}
-	if err := r.Profiles.ReplaceAll(ps); err != nil {
-		undo()
-		return Counts{}, err
+
+	// Ignore SecretRef in the archive. Retire only old profile blobs that the
+	// final snapshot no longer needs, never a subscription URL or a merged key.
+	keep := make(map[string]bool)
+	for _, p := range ps {
+		keep[p.SecretRef] = true
 	}
-	var errs []error
-	for _, ref := range oldRefs {
-		errs = append(errs, r.Secrets.Delete(ref))
+	var retired []string
+	for _, p := range old {
+		if p.SecretRef != "" && !keep[p.SecretRef] {
+			retired = append(retired, p.SecretRef)
+		}
 	}
-	if mode == Replace {
-		// Settings that belong to this computer stay: start with Windows (a registry entry),
-		// keep running (the service start type) and local update preferences.
-		_, err := r.Settings.Update(func(s *store.Settings) error {
-			b := in.Settings
-			b.StartWithWindows, b.KeepRunning = s.StartWithWindows, s.KeepRunning
-			b.UpdateCheck, b.PresetUpdates = s.UpdateCheck, s.PresetUpdates
-			b.LastUpdateCheck, b.SkippedVersion = s.LastUpdateCheck, s.SkippedVersion
-			b.LastProfileID = id(b.LastProfileID)
-			if b.Language == "" {
-				b.Language = s.Language
-			}
-			*s = b
+	err = r.Profiles.Store.PublishRestore(r.Secrets, added, retired, func(stage *store.Store) error {
+		if err := (&policy.Repo{Store: stage}).ReplaceAll(pols, ls); err != nil {
+			return err
+		}
+		if err := (&profile.Repo{Store: stage}).ReplaceAll(ps); err != nil {
+			return err
+		}
+		_, err := (&store.SettingsRepo{Store: stage}).Update(func(s *store.Settings) error {
+			*s = settings
 			return nil
 		})
-		errs = append(errs, err)
+		return err
+	})
+	if err != nil {
+		return Counts{}, err
 	}
-	return Counts{Profiles: len(in.Profiles), Policies: len(in.Policies), Lists: len(in.Lists)}, errors.Join(errs...)
+	return Counts{Profiles: len(in.Profiles), Policies: len(in.Policies), Lists: len(in.Lists)}, nil
+}
+
+// validateLinks checks the merged graph, including local IDs retained by merge.
+// Every policy owns one distinct list. A failover must name a different profile.
+func validateLinks(ps []profile.Profile, pols []policy.Policy, ls []rules.List) error {
+	lists := make(map[string]bool)
+	for _, l := range ls {
+		if l.ID == "" || lists[l.ID] {
+			return &policy.InvalidError{Msg: "missing or duplicate list id", Rule: true}
+		}
+		lists[l.ID] = true
+	}
+	policies := make(map[string]bool)
+	for _, p := range pols {
+		if p.ID == "" || policies[p.ID] || !lists[p.ListID] {
+			return &policy.InvalidError{Msg: "duplicate policy or invalid list reference"}
+		}
+		policies[p.ID] = true
+		delete(lists, p.ListID)
+	}
+	if len(lists) != 0 {
+		return &policy.InvalidError{Msg: "rule list has no policy"}
+	}
+	profiles := make(map[string]bool)
+	for _, p := range ps {
+		if p.ID == "" || profiles[p.ID] || p.PolicyID != "" && !policies[p.PolicyID] {
+			return &profile.InvalidError{Msg: "duplicate profile or invalid policy reference"}
+		}
+		profiles[p.ID] = true
+	}
+	for _, p := range ps {
+		if id := p.FailoverProfileID; id != "" && (id == p.ID || !profiles[id]) {
+			return &profile.InvalidError{Msg: "invalid backup profile reference"}
+		}
+	}
+	return nil
 }
 
 // unique appends " (2)", " (3)", ... to name until taken reports false, within 64 characters.

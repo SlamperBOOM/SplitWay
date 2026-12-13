@@ -43,8 +43,8 @@ func RenameNetworkProfile(alias, name string) error {
 		if bstr == nil {
 			return errors.New("allocate network profile name")
 		}
-		defer ole.SysFreeString(bstr)
-		return nlmCall(network, nlmSetName, unsafe.Pointer(bstr))
+		defer func() { _ = ole.SysFreeString(bstr) }()
+		return nlmCall(network, nlmSetName, unsafe.Pointer(bstr)) //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 	})
 }
 
@@ -64,8 +64,8 @@ func withNetworkProfile(adapter win.GUID, use func(*ole.IUnknown) error) error {
 	}
 	defer manager.Release()
 	var networks *ole.IUnknown
-	const connectedNetworks = 1 // NLM_ENUM_NETWORK_CONNECTED
-	hr, _, _ := syscall.SyscallN(nlmMethod(manager, nlmGetNetworks), uintptr(unsafe.Pointer(manager)), connectedNetworks, uintptr(unsafe.Pointer(&networks)))
+	const connectedNetworks = 1                                                                                                                               // NLM_ENUM_NETWORK_CONNECTED
+	hr, _, _ := syscall.SyscallN(nlmMethod(manager, nlmGetNetworks), uintptr(unsafe.Pointer(manager)), connectedNetworks, uintptr(unsafe.Pointer(&networks))) //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 	if hr != 0 {
 		return ole.NewError(hr)
 	}
@@ -92,7 +92,7 @@ func withNetworkProfile(adapter win.GUID, use func(*ole.IUnknown) error) error {
 
 func networkUsesOnlyAdapter(network *ole.IUnknown, adapter win.GUID) (bool, error) {
 	var connections *ole.IUnknown
-	if err := nlmCall(network, nlmGetNetworkConnections, unsafe.Pointer(&connections)); err != nil {
+	if err := nlmCall(network, nlmGetNetworkConnections, unsafe.Pointer(&connections)); err != nil { //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 		return false, err
 	}
 	defer connections.Release()
@@ -103,7 +103,7 @@ func networkUsesOnlyAdapter(network *ole.IUnknown, adapter win.GUID) (bool, erro
 			return matched, err
 		}
 		var id win.GUID
-		err = nlmCall(connection, nlmGetAdapterID, unsafe.Pointer(&id))
+		err = nlmCall(connection, nlmGetAdapterID, unsafe.Pointer(&id)) //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 		connection.Release()
 		if err != nil || id != adapter {
 			return false, err
@@ -114,17 +114,17 @@ func networkUsesOnlyAdapter(network *ole.IUnknown, adapter win.GUID) (bool, erro
 
 func networkProfileName(network *ole.IUnknown) (string, error) {
 	var name *int16
-	if err := nlmCall(network, nlmGetName, unsafe.Pointer(&name)); err != nil {
+	if err := nlmCall(network, nlmGetName, unsafe.Pointer(&name)); err != nil { //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 		return "", err
 	}
-	defer ole.SysFreeString(name)
-	return ole.BstrToString((*uint16)(unsafe.Pointer(name))), nil
+	defer func() { _ = ole.SysFreeString(name) }()
+	return ole.BstrToString((*uint16)(unsafe.Pointer(name))), nil //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 }
 
 func nextNLM(enum *ole.IUnknown) (*ole.IUnknown, error) {
 	var item *ole.IUnknown
-	hr, _, _ := syscall.SyscallN(nlmMethod(enum, nlmNext), uintptr(unsafe.Pointer(enum)), 1, uintptr(unsafe.Pointer(&item)), 0)
-	if hr != 0 && hr != 1 { // S_FALSE: end of enumeration
+	hr, _, _ := syscall.SyscallN(nlmMethod(enum, nlmNext), uintptr(unsafe.Pointer(enum)), 1, uintptr(unsafe.Pointer(&item)), 0) //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
+	if hr != 0 && hr != 1 {                                                                                                     // S_FALSE: end of enumeration
 		return nil, ole.NewError(hr)
 	}
 	return item, nil
@@ -135,9 +135,9 @@ func nlmMethod(obj *ole.IUnknown, slot int) uintptr {
 }
 
 func nlmCall(obj *ole.IUnknown, slot int, arg unsafe.Pointer) error {
-	hr, _, _ := syscall.SyscallN(nlmMethod(obj, slot), uintptr(unsafe.Pointer(obj)), uintptr(arg))
+	hr, _, _ := syscall.SyscallN(nlmMethod(obj, slot), uintptr(unsafe.Pointer(obj)), uintptr(arg)) //nolint:gosec // Windows NLM COM ABI, synchronous call with live storage
 	if hr != 0 {
-		return fmt.Errorf("Network List Manager: %w", ole.NewError(hr))
+		return fmt.Errorf("network list manager: %w", ole.NewError(hr))
 	}
 	return nil
 }

@@ -251,3 +251,20 @@ func userService(access uint32, f func(win.Handle) error) error {
 	defer win.CloseServiceHandle(h) //nolint:errcheck
 	return f(h)
 }
+
+// ServicePID returns the running service's PID without requesting administrative SCM access.
+func ServicePID() (uint32, error) {
+	var pid uint32
+	err := userService(win.SERVICE_QUERY_STATUS, func(h win.Handle) error {
+		status, err := (&mgr.Service{Handle: h}).Query()
+		if err != nil {
+			return err
+		}
+		if status.State != svc.Running || status.ProcessId == 0 {
+			return win.ERROR_SERVICE_NOT_ACTIVE
+		}
+		pid = status.ProcessId
+		return nil
+	})
+	return pid, err
+}

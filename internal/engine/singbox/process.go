@@ -48,6 +48,13 @@ func (s *Supervisor) Start(ctx context.Context, config []byte) (exited <-chan st
 	if s.proc != nil {
 		return nil, errors.New("singbox: already running")
 	}
+	defer func() {
+		if e := os.Remove(s.configPath()); e != nil && !errors.Is(e, os.ErrNotExist) {
+			s.stopLocked()
+			exited = nil
+			err = errors.Join(err, fmt.Errorf("remove temporary data plane config: %w", e))
+		}
+	}()
 	if err := os.WriteFile(s.configPath(), config, 0o600); err != nil {
 		return nil, err
 	}
@@ -81,10 +88,14 @@ func (s *Supervisor) Start(ctx context.Context, config []byte) (exited <-chan st
 	}
 }
 
-// collect keeps the last log lines for error messages (sing-box logs no secrets: the config
-// holds none).
+// collect keeps only known, non-sensitive failure labels. The configuration may contain keys.
 func (s *Supervisor) collect(p *engine.Process) {
 	for line := range p.Lines() {
+		if strings.Contains(line, "AUTH_FAILED") {
+			line = "AUTH_FAILED"
+		} else {
+			continue
+		}
 		s.tmu.Lock()
 		if s.tail = append(s.tail, line); len(s.tail) > 5 {
 			s.tail = s.tail[1:]

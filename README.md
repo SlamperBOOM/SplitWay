@@ -125,7 +125,29 @@ After changing `go.mod` or the frontend dependencies, regenerate the licence not
 go run ./tools/notices
 ```
 
+## Check a pull request
+
+Opening or updating a PR does not start GitHub Actions. After reviewing the proposed
+code, the repository owner can open **Actions → PR CI → Run workflow**, keep the
+default branch selected, enter the open PR number, and click **Run workflow**.
+Only the owner can start the test job or re-run it.
+
+[PR CI](.github/workflows/ci.yml) tests the PR head at the time of the run, including
+PRs from forks. The run summary links to the exact commit. Check the result in
+Actions. A later run resolves the PR again and may pick up newer commits.
+
+The Windows job runs the rule editor tests, builds the frontend, downloads the pinned
+sing-box for tests, runs the Go tests, and compiles the service and UI executables.
+The temporary binaries stay on the runner. This workflow has read-only repository
+access and no installer or release steps.
+
 ## Release
+
+The manual [installer workflow](.github/workflows/installer.yml) runs its own checks
+on the selected release revision. It records module matches separately from reachable
+vulnerabilities. A failed symbol scan, scanner error or failed check blocks packaging.
+The installer uses the exact Go patch version from [go.mod](go.mod) and checks the compiler
+metadata of both executables before WiX runs.
 
 Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions. Leave `tag`
 empty to get `SplitwaySetup.exe` as a workflow artifact, available for one day. Enter a tag such

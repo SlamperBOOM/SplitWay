@@ -88,6 +88,7 @@ func dispatch(cmd string) error {
 
 func recovery(st *store.Store, log *slog.Logger, filters windows.FilterManager, workDir string) session.Recovery {
 	return session.Recovery{
+		WorkDir:  workDir,
 		Filters:  filters,
 		Adapters: newStaleExits(windows.NewExitRoutes(), findEngines()),
 		DNS:      windows.NoopDNS{}, // system DNS is never changed (strict_route, research R1)
@@ -143,6 +144,9 @@ func run(ctx context.Context) error {
 	})
 	policies := &policy.Repo{Store: st, Log: log}
 	secrets := &store.Secrets{Dir: filepath.Join(dataDir, "secrets"), P: windows.DPAPI{}, Secure: windows.SecureDir}
+	if err := st.RecoverRestore(secrets); err != nil {
+		log.Warn("restore cleanup pending", "err", err)
+	}
 	profiles := &profile.Repo{Store: st, Secrets: secrets}
 	policies.InUse = func(id string) ([]string, error) {
 		ps, err := profiles.List()
@@ -194,6 +198,8 @@ func run(ctx context.Context) error {
 		Policies:     policies.ForProfile,
 		Lists:        policies.GetList,
 		Resolver:     resolver,
+		TunnelLookup: probe.TunnelLookup,
+		CheckProxy:   probe.CheckProxy,
 		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
 		RuleDir:      workDir,
 		Engine:       eng.forProfile(workDir, servers),
@@ -203,6 +209,7 @@ func run(ctx context.Context) error {
 		Filters:      filters,
 		Routes:       windows.NewExitRoutes(),
 		Verify:       probe.Check,
+		VerifyRoutes: probe.CheckRoutes,
 		VerifyExit:   probe.Exit,
 		Publish: func(event string, data any) {
 			server.Publish(event, data)

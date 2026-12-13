@@ -40,15 +40,21 @@ func (s *Store) path(name string) (string, error) {
 	if !validName.MatchString(name) {
 		return "", fmt.Errorf("store: invalid document name %q", name)
 	}
-	return filepath.Join(s.Dir, name+".json"), nil
+	dir := s.Dir
+	if snapshotDocument(name) {
+		active, err := s.currentSnapshot()
+		if err != nil {
+			return "", err
+		}
+		if active != "" {
+			dir = s.snapshotDir(active)
+		}
+	}
+	return filepath.Join(dir, name+".json"), nil
 }
 
 // Save writes v as version `version` of document name.
 func (s *Store) Save(name string, version int, v any) error {
-	p, err := s.path(name)
-	if err != nil {
-		return err
-	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -59,6 +65,10 @@ func (s *Store) Save(name string, version int, v any) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p, err := s.path(name)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
@@ -84,7 +94,8 @@ func writeAtomic(p string, b []byte, backup bool) error {
 		return err
 	}
 	if backup {
-		if cur, err := os.ReadFile(p); err == nil && json.Valid(cur) { // #nosec G304 -- validated name
+		cur, err := os.ReadFile(p) // #nosec G304 -- validated name
+		if err == nil && json.Valid(cur) {
 			_ = os.WriteFile(p+".bak", cur, 0o600) //nolint:gosec // p built from a validated name
 		}
 	}
@@ -106,14 +117,14 @@ func (s *Store) Load(name string, maxVersion int, v any) (found bool, err error)
 // LoadVersion is Load that also returns the schema version read, 0 when no file exists, so a
 // caller can convert an older document.
 func (s *Store) LoadVersion(name string, maxVersion int, v any) (version int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	p, err := s.path(name)
 	if err != nil {
 		return 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	version, err = loadFile(p, maxVersion, v)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && p == filepath.Join(s.Dir, name+".json") {
 		return 0, nil
 	}
 	if err == nil || errors.Is(err, ErrUnsupportedVersion) {
@@ -145,12 +156,12 @@ func loadFile(p string, maxVersion int, v any) (int, error) {
 
 // Delete removes document name and its backup; a missing document is not an error.
 func (s *Store) Delete(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	p, err := s.path(name)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, f := range []string{p, p + ".bak"} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

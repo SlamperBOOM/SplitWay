@@ -95,6 +95,14 @@
       },
       {
         "action": "route",
+        "ip_cidr": [
+          "1.0.0.1/32",
+          "1.1.1.1/32"
+        ],
+        "outbound": "vpn"
+      },
+      {
+        "action": "route",
         "rule_set": [
           "cvpn-route"
         ],

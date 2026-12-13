@@ -127,7 +127,8 @@ func run(ripePath, base string) error {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		files[name] = []byte(stampVersion(string(content), version))
-		if err := os.WriteFile(filepath.Join(outDir, name), files[name], 0o644); err != nil { // #nosec G306 -- repository file
+		err = os.WriteFile(filepath.Join(outDir, name), files[name], 0o644) // #nosec G306 -- repository file
+		if err != nil {
 			return err
 		}
 		log.Printf("%s: %d lines, version %s", name, strings.Count(string(files[name]), "\n"), version)

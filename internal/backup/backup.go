@@ -4,6 +4,7 @@ package backup
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -79,11 +80,31 @@ func (e envelope) aad() []byte {
 	return b
 }
 
-func keys(password string, salt []byte, k kdf) (enc, check []byte) {
+// Released archives use 64 MiB. A single service-wide slot covers both directions
+// and is held until Argon2id actually returns (it has no cancellation primitive).
+const maxKDFKiB = 64 * 1024
+
+var kdfSlot = make(chan struct{}, 1)
+
+func keys(ctx context.Context, password string, salt []byte, k kdf) (enc, check []byte, err error) {
+	select {
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case kdfSlot <- struct{}{}:
+	}
+	defer func() { <-kdfSlot }()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	key := argon2.IDKey([]byte(password), salt, k.T, k.MKiB, k.P, 64)
 	mac := hmac.New(sha256.New, key[32:])
 	mac.Write([]byte(checkMsg))
-	return key[:32], mac.Sum(nil)[:16]
+	clear(key[32:])
+	if err := ctx.Err(); err != nil {
+		clear(key)
+		return nil, nil, err
+	}
+	return key[:32], mac.Sum(nil)[:16], nil
 }
 
 func gcm(key []byte) cipher.AEAD {
@@ -94,6 +115,11 @@ func gcm(key []byte) cipher.AEAD {
 
 // Seal encrypts plain under password into a .splitway-backup file.
 func Seal(plain []byte, password string) ([]byte, error) {
+	return SealContext(context.Background(), plain, password)
+}
+
+// SealContext is Seal with a cancellable wait for the service's key derivation budget.
+func SealContext(ctx context.Context, plain []byte, password string) ([]byte, error) {
 	if utf8.RuneCountInString(password) < MinPassword {
 		return nil, ErrShortPassword
 	}
@@ -104,8 +130,12 @@ func Seal(plain []byte, password string) ([]byte, error) {
 	if _, err := io.ReadFull(random, nonce); err != nil {
 		return nil, err
 	}
-	k := kdf{Name: kdfName, T: 3, MKiB: 64 * 1024, P: 4, Salt: b64.EncodeToString(salt)}
-	enc, check := keys(password, salt, k)
+	k := kdf{Name: kdfName, T: 3, MKiB: maxKDFKiB, P: 4, Salt: b64.EncodeToString(salt)}
+	enc, check, err := keys(ctx, password, salt, k)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(enc)
 	e := envelope{Format: format, Version: version, KDF: k, Check: b64.EncodeToString(check), Nonce: b64.EncodeToString(nonce)}
 	e.Ciphertext = b64.EncodeToString(gcm(enc).Seal(nil, nonce, plain, e.aad()))
 	e.SHA256 = e.digest()
@@ -115,6 +145,11 @@ func Seal(plain []byte, password string) ([]byte, error) {
 // Open checks and decrypts a .splitway-backup file. A wrong password gives ErrPassword, any change
 // to the file ErrDamaged, a file from a newer format ErrNewer, from an older one ErrOlder.
 func Open(file []byte, password string) ([]byte, error) {
+	return OpenContext(context.Background(), file, password)
+}
+
+// OpenContext is Open with a cancellable wait for the service's key derivation budget.
+func OpenContext(ctx context.Context, file []byte, password string) ([]byte, error) {
 	var e envelope
 	dec := json.NewDecoder(bytes.NewReader(file))
 	dec.DisallowUnknownFields()
@@ -135,10 +170,14 @@ func Open(file []byte, password string) ([]byte, error) {
 	nonce, err3 := b64.DecodeString(e.Nonce)
 	ct, err4 := b64.DecodeString(e.Ciphertext)
 	if errors.Join(err1, err2, err3, err4) != nil || k.Name != kdfName || len(salt) < 16 || len(nonce) != 12 || len(check) != 16 ||
-		k.T < 1 || k.T > 10 || k.MKiB < 8*1024 || k.MKiB > 1024*1024 || k.P < 1 || k.P > 16 {
+		k.T < 1 || k.T > 10 || k.MKiB < 8*1024 || k.MKiB > maxKDFKiB || k.P < 1 || k.P > 16 {
 		return nil, ErrDamaged
 	}
-	enc, want := keys(password, salt, k)
+	enc, want, err := keys(ctx, password, salt, k)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(enc)
 	if !hmac.Equal(check, want) {
 		return nil, ErrPassword
 	}

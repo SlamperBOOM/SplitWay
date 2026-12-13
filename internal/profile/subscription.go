@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -13,10 +15,64 @@ import (
 // stay), add creates profiles of the subscription, remove deletes profiles. Secrets are stored
 // first and the replaced ones deleted after the save, so no saved profile points at a missing blob.
 func (r *Repo) ApplySubscription(subID string, update map[string]Parsed, add []Parsed, remove []string) error {
+	return r.ApplyConfirmedSubscription(subID, update, add, remove, "")
+}
+
+// TLSChange identifies the exact set of profiles and settings requiring consent.
+// The digest covers non-secret transport settings only.
+type TLSChange struct {
+	Revision   string   `json:"revision"`
+	ProfileIDs []string `json:"profileIds"`
+}
+
+func (*TLSChange) Error() string {
+	return "the provider requested weaker TLS verification; review this change before updating"
+}
+
+func checkTLSChanges(ps []Profile, subID string, update map[string]Parsed, approved string) error {
+	var change TLSChange
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	for _, p := range ps {
+		in, ok := update[p.ID]
+		if !ok || p.SubscriptionID != subID {
+			continue
+		}
+		var old ProxySettings
+		if err := json.Unmarshal(p.Settings, &old); err != nil {
+			return err
+		}
+		next, ok := in.Settings.(ProxySettings)
+		if !ok {
+			return invalid("expected proxy settings in subscription")
+		}
+		if old.Insecure || (!next.Insecure && (old.Security == "" || next.Security != "")) {
+			continue
+		}
+		change.ProfileIDs = append(change.ProfileIDs, p.ID)
+		if err := enc.Encode([]any{p.ID, old, next}); err != nil {
+			return err
+		}
+	}
+	if len(change.ProfileIDs) > 0 {
+		change.Revision = hex.EncodeToString(h.Sum(nil))
+		if approved != change.Revision {
+			return &change
+		}
+	}
+	return nil
+}
+
+// ApplyConfirmedSubscription checks any one-time TLS consent under the same lock
+// as replacement, before creating or deleting a single secret.
+func (r *Repo) ApplyConfirmedSubscription(subID string, update map[string]Parsed, add []Parsed, remove []string, approved string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ps, err := r.load()
 	if err != nil {
+		return err
+	}
+	if err := checkTLSChanges(ps, subID, update, approved); err != nil {
 		return err
 	}
 	var newRefs, oldRefs []string

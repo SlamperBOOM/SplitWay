@@ -74,6 +74,13 @@
       {
         "action": "hijack-dns",
         "protocol": "dns"
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "10.8.0.0/24"
+        ],
+        "outbound": "vpn"
       }
     ],
     "final": "vpn",

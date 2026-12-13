@@ -1,0 +1,86 @@
+name: PR CI
+run-name: 'PR #${{ inputs.pr }} — Windows tests and build'
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open pull request number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  test:
+    # Check both the original actor and anyone requesting a re-run before allocating a runner.
+    if: >-
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOOS: windows
+      GOARCH: amd64
+    steps:
+      - name: Resolve the open PR to one commit
+        id: pr
+        shell: pwsh
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:PR_NUMBER -cnotmatch '^[1-9][0-9]{0,9}\z') { throw 'Expected a positive PR number' }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/pulls/$env:PR_NUMBER"
+          $pr = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $sha = [string]$pr.head.sha
+          if ($pr.state -ne 'open' -or $sha -cnotmatch '^[0-9a-f]{40}\z') {
+            throw 'Expected an open PR with a valid head commit'
+          }
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          $repo = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          "Testing [PR #$env:PR_NUMBER]($repo/pull/$env:PR_NUMBER) at [$sha]($repo/commit/$sha)" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: npm.cmd --prefix frontend ci --no-audit --no-fund
+      - name: Test the rule editor
+        run: npm.cmd --prefix frontend run test:rules
+      - name: Typecheck and build the embedded UI
+        run: npm.cmd --prefix frontend run build
+
+      # The integration tests skip sing-box checks if the pinned binary is missing.
+      - name: Fetch only the test engine
+        shell: pwsh
+        run: |
+          $lock = Get-Content -Raw engines/engines.lock | ConvertFrom-Json
+          $lock.engines = @($lock.engines | Where-Object name -eq 'sing-box')
+          if ($lock.engines.Count -ne 1) { throw 'Expected one pinned sing-box version' }
+          $path = Join-Path $env:RUNNER_TEMP 'test-engines.lock'
+          $lock | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM $path
+          go run ./tools/fetchengines -lock $path
+
+      - name: Run Go tests
+        run: go test ./...
+      - name: Build Windows service
+        run: go build -trimpath -o "$env:RUNNER_TEMP/splitway-svc.exe" ./cmd/vpnsvc
+      - name: Build Windows UI
+        run: go build -trimpath -ldflags="-H=windowsgui" -o "$env:RUNNER_TEMP/splitway-ui.exe" ./cmd/vpnui

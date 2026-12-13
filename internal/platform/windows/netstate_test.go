@@ -71,3 +71,48 @@ func TestExitRoutesWaitForAdapter(t *testing.T) {
 		t.Fatalf("err %v after %d lookups", err, calls)
 	}
 }
+
+func TestExitRouteRollsBackPartialInstall(t *testing.T) {
+	for _, fail := range []bool{true, false} {
+		var deleted bool
+		r := ExitRoutes{Index: func(string) (int, error) { return 9, nil }, Run: func(args ...string) error {
+			if args[1] == "ipv6" {
+				return errors.New("IPv6 failed")
+			}
+			if args[2] == "delete" {
+				deleted = true
+				if fail {
+					return errors.New("delete denied")
+				}
+			}
+			return nil
+		}}
+		err := r.AddExitRoute("vpn", true)
+		if !deleted || err == nil || strings.Contains(err.Error(), "delete denied") != fail {
+			t.Fatalf("deleted=%t err=%v", deleted, err)
+		}
+	}
+}
+
+func TestRouteRollbackChecksResidual(t *testing.T) {
+	for _, present := range []bool{false, true} {
+		r := ExitRoutes{Index: func(string) (int, error) { return 9, nil }, Run: func(args ...string) error {
+			if args[1] == "ipv6" || args[2] == "delete" {
+				return errors.New("netsh error")
+			}
+			return nil
+		}, HasDefault: func(idx int) (bool, error) {
+			if idx != 9 {
+				t.Fatal(idx)
+			}
+			return present, nil
+		}}
+		err := r.AddExitRoute("vpn", true)
+		if errors.Is(err, ErrRouteRollback) != present {
+			t.Fatal(err)
+		}
+		if err := r.RemoveExitRoute("vpn"); errors.Is(err, ErrRouteRollback) != present {
+			t.Errorf("residual=%t, retry=%v", present, err)
+		}
+	}
+}

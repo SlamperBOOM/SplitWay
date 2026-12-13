@@ -2,6 +2,8 @@ package session
 
 import (
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"splitway/internal/platform/windows"
@@ -23,9 +25,24 @@ func TestStartupRecovery(t *testing.T) {
 	adapters := &fake.Adapters{Stale: []string{"CustomVPN TUN", "cvpn-ovpn"}}
 	dns := &fake.DNS{State: windows.DNSSnapshot{Interfaces: []windows.InterfaceDNS{{Name: "Ethernet", Servers: []netip.Addr{netip.MustParseAddr("172.19.0.2")}}}}}
 
-	r := Recovery{Filters: filters, Adapters: adapters, DNS: dns, Store: st}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sing-box.json")
+	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	latency := filepath.Join(dir, "latency-123.json")
+	if err := os.WriteFile(latency, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := Recovery{WorkDir: dir, Filters: filters, Adapters: adapters, DNS: dns, Store: st}
 	if err := r.Run(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("stale config left behind")
+	}
+	if _, err := os.Stat(latency); !os.IsNotExist(err) {
+		t.Fatal("stale latency config left behind")
 	}
 	if ok, _ := filters.Installed(); ok {
 		t.Fatal("stale filters remain")

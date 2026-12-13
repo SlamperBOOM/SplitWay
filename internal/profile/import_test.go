@@ -273,3 +273,25 @@ func TestUpdatePolicy(t *testing.T) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
+
+func TestValidateStoredOpenVPN(t *testing.T) {
+	content, _ := readSample(t, filepath.Join(testdata, "profiles/valid/ovpn-userpass.ovpn"))
+	p, err := Parse(content, "test.ovpn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Settings.(OpenVPNSettings)
+	stored := Profile{Protocol: OpenVPN, Name: "Test"}
+	stored.Settings, _ = json.Marshal(s)
+	if err := Validate(stored, p.Secrets); err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(stored, nil); err == nil {
+		t.Error("accepted a missing password")
+	}
+	s.Config += "script-security 2\n"
+	stored.Settings, _ = json.Marshal(s)
+	if err := Validate(stored, p.Secrets); err == nil {
+		t.Error("accepted a forbidden directive")
+	}
+}

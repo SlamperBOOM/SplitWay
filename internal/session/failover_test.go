@@ -1,6 +1,11 @@
 package session
 
 import (
+	"context"
+	"errors"
+	"splitway/internal/engine"
+	"splitway/internal/profile"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -143,5 +148,53 @@ func TestFailoverResetsAfterConnect(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no failover back: %+v history %s", e.m.Status(), e.history())
 		}
+	}
+}
+
+type proxyAdapter struct{ engine.Adapter }
+
+func (a proxyAdapter) Start(ctx context.Context) (engine.Exit, error) {
+	x, err := a.Adapter.Start(ctx)
+	x.Interface = ""
+	x.Outbound = []byte(`{"tag":"vpn","type":"direct"}`)
+	return x, err
+}
+
+func TestProxyHealthThresholdAndFailover(t *testing.T) {
+	e := newEnv(t, map[string]string{"p": "start-ok", "spare": "start-ok"}, true)
+	e.backups = map[string]string{"p": "spare"}
+	factory := e.m.d.Engine
+	e.m.d.Engine = func(p profile.Profile) (Engine, error) {
+		eng, err := factory(p)
+		if p.ID == "p" {
+			eng.Adapter = proxyAdapter{eng.Adapter}
+		}
+		return eng, err
+	}
+	var calls atomic.Int32
+	e.m.d.HealthEvery = 20 * time.Millisecond
+	e.m.d.CheckProxy = func(context.Context, engine.Exit) error {
+		n := calls.Add(1)
+		if n == 3 {
+			return nil
+		} // two failures then success reset the streak
+		return errors.New("unavailable")
+	}
+	e.m.d.Verify = func(_ context.Context, x engine.Exit) error {
+		if len(x.Outbound) != 0 && calls.Load() > 0 {
+			return errors.New("still down")
+		}
+		return nil
+	}
+	if err := e.m.Connect("p"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitHistory(t, "Connected,Reconnecting")
+	if calls.Load() != 6 {
+		t.Fatalf("drop after %d probes", calls.Load())
+	}
+	e.waitHistory(t, "Reconnecting,Connected")
+	if e.m.Status().ProfileID != "spare" || len(e.failovers()) != 1 {
+		t.Fatal("outage did not fail over")
 	}
 }

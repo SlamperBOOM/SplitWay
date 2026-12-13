@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"splitway/internal/policy"
 	"splitway/internal/profile"
@@ -260,5 +262,182 @@ func TestRestoreInvalidChangesNothing(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func reopen(t *testing.T, prev Repos) Repos {
+	t.Helper()
+	st := store.New(prev.Profiles.Store.Dir)
+	if err := st.RecoverRestore(prev.Secrets); err != nil {
+		t.Fatal(err)
+	}
+	return Repos{
+		Profiles: &profile.Repo{Store: st, Secrets: prev.Secrets},
+		Policies: &policy.Repo{Store: st},
+		Settings: &store.SettingsRepo{Store: st},
+		Secrets:  prev.Secrets,
+	}
+}
+
+func checkUnchanged(t *testing.T, dst Repos, before Payload) {
+	t.Helper()
+	got, err := reopen(t, dst).Collect(before.ClientVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.CreatedAt = before.CreatedAt
+	if !reflect.DeepEqual(got, before) || secretFiles(t, dst) != len(before.Profiles) {
+		t.Fatal("snapshot or its keys changed after failed restore")
+	}
+}
+
+func TestRestoreValidationBeforeWrites(t *testing.T) {
+	for name, damage := range map[string]func(*Payload){
+		"language":           func(p *Payload) { p.Settings.Language = "de" },
+		"duplicate profile":  func(p *Payload) { p.Profiles = append(p.Profiles, p.Profiles[0]) },
+		"duplicate list":     func(p *Payload) { p.Lists = append(p.Lists, p.Lists[0]) },
+		"duplicate policy":   func(p *Payload) { p.Policies = append(p.Policies, p.Policies[0]) },
+		"dangling failover":  func(p *Payload) { p.Profiles[0].Profile.FailoverProfileID = "missing" },
+		"self failover":      func(p *Payload) { p.Profiles[0].Profile.FailoverProfileID = p.Profiles[0].Profile.ID },
+		"missing profile ID": func(p *Payload) { p.Profiles[0].Profile.ID = "" },
+		"two policies sharing a list": func(p *Payload) {
+			second := p.Policies[0]
+			second.ID = "other"
+			p.Policies = append(p.Policies, second)
+		},
+	} {
+		for _, mode := range []Mode{Merge, Replace} {
+			if mode == Merge && name == "language" {
+				continue
+			} // archive settings ignored
+			t.Run(name+" "+string(mode), func(t *testing.T) {
+				dst, before := source(t)
+				_, incoming := source(t)
+				damage(&incoming)
+				dst.Secrets.Secure = func(string) error {
+					t.Fatal("secret write before validation")
+					return nil
+				}
+				if _, err := dst.Restore(incoming, mode); err == nil {
+					t.Fatal("bad snapshot accepted")
+				}
+				checkUnchanged(t, dst, before)
+			})
+		}
+	}
+}
+
+func TestRestoreInterruptedSecretWrite(t *testing.T) {
+	for _, mode := range []Mode{Merge, Replace} {
+		t.Run(string(mode), func(t *testing.T) {
+			dst, before := source(t)
+			_, incoming := source(t)
+			failure := errors.New("secret store unavailable")
+			count := 0
+			dst.Secrets.Secure = func(string) error {
+				count++
+				if count == 2 {
+					return failure
+				}
+				return nil
+			}
+			if _, err := dst.Restore(incoming, mode); !errors.Is(err, failure) {
+				t.Fatalf("restore error %v", err)
+			}
+			checkUnchanged(t, dst, before)
+		})
+	}
+}
+
+func TestRestoreRestartPreservesLocalPreferences(t *testing.T) {
+	dst, _ := source(t)
+	_, incoming := source(t)
+	local, err := dst.Settings.Update(func(s *store.Settings) error {
+		s.SkippedVersion, s.LastUpdateCheck = "1.2.3", "2026-12-10T00:00:00Z"
+		s.PresetUpdates, s.UpdateCheck, s.StartWithWindows = true, "on", true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	incoming.Settings.Language = "" // older archive without this field
+	incoming.Settings.KeepRunning = false
+	incoming.Settings.LastProfileID = "deleted" // an old UI hint can outlive a profile
+	incoming.Settings.MuteNotifications = true
+	if _, err := dst.Restore(incoming, Replace); err != nil {
+		t.Fatal(err)
+	}
+	after, err := reopen(t, dst).Collect("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.LastProfileID, local.MuteNotifications = "", true
+	if len(after.Lists) != 1 || after.Lists[0].Version == "" || after.Lists[0].Version == incoming.Lists[0].Version {
+		t.Fatal("restored list reused a stale editor revision")
+	}
+	incoming.Lists[0].Version = after.Lists[0].Version
+	if after.Settings != local || !reflect.DeepEqual(incoming.Profiles, after.Profiles) ||
+		!reflect.DeepEqual(incoming.Policies, after.Policies) || !reflect.DeepEqual(incoming.Lists, after.Lists) {
+		t.Fatal("snapshot or local settings changed on restart")
+	}
+}
+
+func TestRestoreSerializesWithRepositoryEdits(t *testing.T) {
+	dst, before := source(t)
+	_, incoming := source(t)
+	// Block a normal settings read-modify-write after its read. The restore must
+	// wait for the local edit, including the per-machine preference it changes.
+	ready, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 2)
+	go func() {
+		_, err := dst.Settings.Update(func(s *store.Settings) error {
+			close(ready)
+			<-release
+			s.UpdateCheck = "on"
+			return nil
+		})
+		done <- err
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("edit failed %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("edit hung")
+	}
+	go func() {
+		_, err := dst.Restore(incoming, Merge)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		close(release)
+		t.Fatalf("restore bypassed an in-flight edit: %v", err)
+	case <-time.After(50 * time.Millisecond):
+		close(release)
+	}
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("restore deadlocked")
+		}
+	}
+	restored, err := reopen(t, dst).Collect("test")
+	if err != nil || restored.Settings.UpdateCheck != "on" || len(restored.Profiles) != len(incoming.Profiles)+len(before.Profiles) {
+		t.Fatalf("merge lost edits or keys %v", err)
+	}
+	// A second generation can replace the first without leaving its blobs.
+	if _, err := dst.Restore(incoming, Replace); err != nil {
+		t.Fatal(err)
+	}
+	if n := secretFiles(t, dst); n != len(incoming.Profiles) {
+		t.Fatalf("after second switch: %d secrets", n)
+	}
+	if _, err := reopen(t, dst).Collect("test"); err != nil {
+		t.Fatal(err)
 	}
 }

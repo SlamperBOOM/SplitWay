@@ -287,6 +287,10 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     content.includes("bad")
       ? Promise.reject(new Error("PROFILE_INVALID: line 3: unknown key \"Endpointt\""))
       : (profiles.push({ ...profiles[0], id: `p${profiles.length + 1}`, name: "Imported — Warsaw", policyId: "", server: "198.51.100.77:51820" }), profiles.at(-1)),
+  NormalizeRule: (r: { kind: string; value: string }) => {
+    const value = r.value.toLowerCase().replace(/\.$/, "");
+    return !value || /\s/.test(value) ? null : { ...r, value };
+  },
   SaveRuleList: (l: (typeof lists)[string]) => {
     setTimeout(() => emit("policy.applied", { durationMs: 38, ruleCount: l.rules.length }), 50);
     return (lists[l.id] = l);

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 )
 
 // Event is a service-to-GUI event as received by the client.
@@ -43,19 +44,67 @@ type Client struct {
 	done    chan struct{}
 }
 
-// Dial connects to the service pipe.
+// Dial connects to a local test endpoint. The GUI uses DialService.
 func Dial(ctx context.Context, name string) (*Client, error) {
-	conn, err := winio.DialPipeContext(ctx, name)
+	return dial(ctx, name, nil)
+}
+
+// DialService checks the actual pipe endpoint against the running service
+// before starting the protocol, including the hello exchange.
+func DialService(ctx context.Context, name string, servicePID func() (uint32, error)) (*Client, error) {
+	if servicePID == nil {
+		return nil, windows.ERROR_ACCESS_DENIED
+	}
+	return dial(ctx, name, servicePID)
+}
+
+func dial(ctx context.Context, name string, servicePID func() (uint32, error)) (*Client, error) {
+	// Identification lets the service inspect this connection's token, without
+	// granting the service the ability to act on our behalf.
+	conn, err := winio.DialPipeAccessImpLevel(ctx, name, windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelIdentification)
 	if err != nil {
 		return nil, err
 	}
+	if servicePID != nil {
+		if err := verifyService(conn, servicePID, pipeServerPID); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	return newClient(conn), nil
+}
+
+func pipeServerPID(conn net.Conn) (uint32, error) {
+	h, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return 0, windows.ERROR_INVALID_HANDLE
+	}
+	var pid uint32
+	err := windows.GetNamedPipeServerProcessId(windows.Handle(h.Fd()), &pid)
+	return pid, err
+}
+
+func verifyService(conn net.Conn, servicePID func() (uint32, error), serverPID func(net.Conn) (uint32, error)) error {
+	expected, err := servicePID()
+	if err != nil || expected == 0 {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	actual, err := serverPID(conn)
+	if err != nil || actual != expected {
+		return windows.ERROR_ACCESS_DENIED
+	}
+	return nil
+}
+
+func newClient(conn net.Conn) *Client {
 	c := &Client{conn: conn, pending: map[string]chan wireMsg{}, events: make(chan Event, 128), done: make(chan struct{})}
 	go c.readLoop()
-	return c, nil
+	return c
 }
 
 func (c *Client) readLoop() {
 	defer func() {
+		_ = c.conn.Close()
 		close(c.done)
 		close(c.events)
 	}()
@@ -75,7 +124,12 @@ func (c *Client) readLoop() {
 		if m.Event != "" {
 			select {
 			case c.events <- Event{Name: m.Event, Data: m.Data}:
-			default: // GUI is behind; drop rather than stall replies
+			default:
+				// Counters can be sampled again. Losing a state change would
+				// leave the GUI stale, so force a reconnect and a fresh snapshot.
+				if m.Event != "session.traffic" {
+					return
+				}
 			}
 			continue
 		}

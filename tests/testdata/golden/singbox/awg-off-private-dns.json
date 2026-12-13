@@ -74,6 +74,13 @@
       {
         "action": "reject",
         "ip_version": 6
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "172.29.172.0/24"
+        ],
+        "outbound": "vpn"
       }
     ],
     "final": "vpn",

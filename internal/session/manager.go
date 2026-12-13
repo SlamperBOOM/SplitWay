@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -44,6 +45,9 @@ type DataPlane interface {
 
 // Deps are the manager's collaborators. Only Engine knows protocols (Constitution II).
 type Deps struct {
+	TunnelLookup   func(context.Context, engine.Exit, string) ([]netip.Addr, error)
+	CheckProxy     func(context.Context, engine.Exit) error
+	HealthEvery    time.Duration
 	Profiles       func(id string) (profile.Profile, error)
 	Secrets        func(ref string) (map[string]string, error)
 	Policies       func(id string) (policy.Policy, bool, error) // policy.Repo.ForProfile
@@ -59,6 +63,7 @@ type Deps struct {
 	Filters        windows.FilterManager
 	Routes         windows.RouteManager
 	Verify         func(ctx context.Context, x engine.Exit) error // Probe.Check
+	VerifyRoutes   func(context.Context, engine.Exit, policy.Plan) error
 	VerifyExit     func(ctx context.Context, x engine.Exit) error // Probe.Exit; nil: skipped
 	Publish        func(event string, data any)
 	ConnectTimeout time.Duration                   // default 30 s
@@ -124,17 +129,31 @@ type Manager struct {
 }
 
 type run struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	dirty  chan struct{} // buffered 1: a policy or rule list was saved
-	net    chan struct{} // buffered 1: the network changed or the PC woke up
+	retryRoute func() error // owned by the session goroutine, after an unconfirmed rollback
+	cancel     context.CancelFunc
+	done       chan struct{}
+	dirty      chan struct{} // buffered 1: a policy or rule list was saved
+	net        chan struct{} // buffered 1: the network changed or the PC woke up
+}
+
+func (r *run) cleanRoute() error {
+	if r.retryRoute == nil {
+		return nil
+	}
+	if err := r.retryRoute(); err != nil {
+		return err
+	}
+	r.retryRoute = nil
+	return nil
 }
 
 // live is what one connected session was built from.
 type live struct {
 	eng       Engine
 	exited    <-chan struct{}
-	stale     bool // domains were not resolved at connect (reconnect behind the kill switch)
+	x         engine.Exit
+	plan      policy.Plan
+	edit      time.Time
 	profileID string
 	key       policyKey
 	list      []rules.Rule
@@ -142,7 +161,7 @@ type live struct {
 }
 
 // policyKey holds the settings a running data plane cannot change in place; when one changes
-// the session reconnects. Rule edits never need that (FR-011).
+// the session reconnects. Whitelist edits can also change the TUN routes.
 type policyKey struct {
 	policyID   string
 	mode       rules.Mode
@@ -176,6 +195,9 @@ func NewManager(d Deps) *Manager {
 	}
 	if d.Log == nil {
 		d.Log = slog.Default()
+	}
+	if d.HealthEvery == 0 {
+		d.HealthEvery = 30 * time.Second
 	}
 	if d.RefreshEvery == 0 {
 		d.RefreshEvery = time.Minute
@@ -388,7 +410,9 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	end := func(t Trigger, e *ErrorInfo) {
 		teardown(false)
 		release()
-		if err := m.d.Filters.RemoveAll(); err != nil {
+		if err := r.cleanRoute(); err != nil {
+			e = errInfo(err, CodePolicyApplyFailed)
+		} else if err := m.d.Filters.RemoveAll(); err != nil {
 			m.d.Log.Error("removing kill switch filters failed", "err", err)
 		}
 		m.transition(t, e)
@@ -406,12 +430,14 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	// works and tunneled traffic fails at the missing exit (User Story 5, scenario 1). With it off,
 	// everything stops and direct routing is restored (data-model.md).
 	keep := false
+	var pending time.Time
+	var pendingID string
 	verifyFails := 0           // in a row, this outage
 	fails := 0                 // failed attempts in a row of the current profile, this outage
 	tried := map[string]bool{} // profiles this outage already failed over from (stops cycles)
 	warned := false            // the missing backup was reported this outage
 	for {
-		lv, err := m.connect(ctx, profileID, &exit, &pl, &last)
+		lv, err := m.connect(ctx, profileID, &exit, &pl, &last, !pending.IsZero(), r)
 		if err != nil {
 			switch {
 			case ctx.Err() != nil: // the user disconnected, cancelled, or connected elsewhere
@@ -455,13 +481,17 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		verifyFails, fails, warned = 0, 0, false
 		clear(tried)
 		m.transition(Ready, nil)
+		if !pending.IsZero() && pendingID == profileID {
+			m.applied(lv, pending)
+		}
 		m.warnEmptyWhitelist(lv.pol, lv.list)
 		e, ok := m.serve(ctx, r, lv)
 		if !ok {
 			end(Disconnect, nil)
 			return
 		}
-		keep = lv.key.killSwitch
+		pending, pendingID = lv.edit, profileID
+		keep = lv.key.killSwitch && pending.IsZero()
 		teardown(keep)
 		m.transition(Drop, e)
 	}
@@ -519,9 +549,16 @@ func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok
 	lost := func(msg string) *ErrorInfo {
 		return &ErrorInfo{Code: string(engine.ServerUnreachable), Message: "connection lost: " + msg}
 	}
-	if lv.stale {
-		m.refresh(ctx, lv)
+	var health <-chan time.Time
+	if len(lv.x.Outbound) > 0 && m.d.CheckProxy != nil {
+		t := time.NewTicker(m.d.HealthEvery)
+		defer t.Stop()
+		health = t.C
 	}
+	failures := 0
+	var result chan error
+	healthCtx, cancelHealth := context.WithCancel(ctx)
+	defer cancelHealth()
 	for {
 		select {
 		case <-ctx.Done():
@@ -546,21 +583,45 @@ func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok
 			if m.applyEdit(ctx, lv) {
 				return nil, true
 			}
+		case <-health:
+			if result == nil {
+				result = make(chan error, 1)
+				go func(ch chan error) { ch <- m.d.CheckProxy(healthCtx, lv.x) }(result)
+			}
+		case err := <-result:
+			result = nil
+			if err == nil {
+				failures = 0
+			} else if failures++; failures >= 3 {
+				return lost("proxy DNS probe failed repeatedly"), true
+			}
 		case <-refresh.C:
-			m.refresh(ctx, lv)
+			if m.refresh(ctx, lv) {
+				return nil, true
+			}
 		}
 	}
 }
 
-// refresh re-resolves the domain rules; domain answers expire (FR-013a) and unchanged answers
-// rewrite nothing.
-func (m *Manager) refresh(ctx context.Context, lv *live) {
-	if m.d.Resolver != nil && lv.pol.Mode != rules.Off && m.resolve(ctx, lv.list) {
-		plan := policy.BuildPlan(lv.pol, lv.list, m.d.Resolver.Snapshot())
-		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
-			m.warn(CodePolicyApplyFailed, "updating resolved domain addresses failed: "+err.Error())
-		}
+// refresh rechecks exact names using the current exit. A changed whitelist
+// may change TUN exclusions even when no list file has been edited.
+func (m *Manager) refresh(ctx context.Context, lv *live) bool {
+	if m.d.Resolver == nil || lv.pol.Mode == rules.Off {
+		return false
 	}
+	plan := m.resolved(ctx, lv)
+	if slices.Equal(plan.Prefixes, lv.plan.Prefixes) {
+		return false
+	}
+	if lv.pol.Mode == rules.Whitelist {
+		return m.stage(ctx, lv, plan)
+	}
+	if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+		m.warn(CodePolicyApplyFailed, "updating resolved addresses failed: "+err.Error())
+	} else {
+		lv.plan = plan
+	}
+	return false
 }
 
 // applyEdit applies a saved policy or rule list to the running session and reports whether a
@@ -576,10 +637,8 @@ func (m *Manager) applyEdit(ctx context.Context, lv *live) bool {
 		m.warn(CodePolicyApplyFailed, "reading the policy failed: "+err.Error())
 		return false
 	}
-	if keyOf(p, pol) != lv.key {
-		return true
-	}
-	if pol.Mode == rules.Off {
+	switching := keyOf(p, pol) != lv.key
+	if !switching && pol.Mode == rules.Off {
 		return false
 	}
 	list, err := m.rulesFor(pol)
@@ -587,16 +646,63 @@ func (m *Manager) applyEdit(ctx context.Context, lv *live) bool {
 		m.warn(CodePolicyApplyFailed, "reading the rule list failed: "+err.Error())
 		return false
 	}
-	if err := singbox.WriteRuleSets(m.d.RuleDir, m.plan(ctx, pol, list)); err != nil {
+	if !switching && slices.Equal(lv.list, list) {
+		return false
+	}
+	if switching || pol.Mode == rules.Whitelist {
+		return m.stage(ctx, lv, policy.BuildPlan(pol, list, nil))
+	}
+	next := *lv
+	next.pol, next.list = pol, list
+	plan := m.resolved(ctx, &next)
+	if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
 		m.warn(CodePolicyApplyFailed, "applying the rules failed: "+err.Error())
 		return false
 	}
-	lv.list, lv.pol = list, pol
+	lv.list, lv.pol, lv.plan = list, pol, plan
 	m.warnEmptyWhitelist(pol, list)
-	ms := time.Since(start).Milliseconds()
-	m.d.Log.Info("policy applied", "profile", lv.profileID, "rules", len(list), "ms", ms)
-	m.d.Publish("policy.applied", AppliedEvent{ProfileID: lv.profileID, RuleCount: len(list), DurationMs: ms})
+	m.applied(lv, start)
 	return false
+}
+
+func (m *Manager) applied(lv *live, start time.Time) {
+	m.d.Publish("policy.applied", AppliedEvent{ProfileID: lv.profileID, RuleCount: len(lv.list), DurationMs: time.Since(start).Milliseconds()})
+}
+
+// Replace LAN permits before removing the old routes. Close access to the
+// old TUN too, so no user flow can use its obsolete bypass decision.
+func (m *Manager) stage(ctx context.Context, lv *live, next policy.Plan) bool {
+	if err := m.protect(ctx, lv, next, true); err != nil {
+		m.warn(CodePolicyApplyFailed, "retaining previous policy: "+err.Error())
+		return false
+	}
+	lv.edit = time.Now()
+	return true
+}
+
+func (m *Manager) protect(ctx context.Context, lv *live, plan policy.Plan, transition bool) error {
+	x := lv.x
+	must, err := plan.Mandatory(x.DNS, x.Subnets)
+	if err != nil {
+		return err
+	}
+	if transition {
+		old, err := lv.plan.Mandatory(x.DNS, x.Subnets)
+		if err != nil {
+			return err
+		}
+		must = append(must, old...)
+	}
+	apps := []string{m.d.DataPlaneBin}
+	if lv.eng.Sidecar != "" {
+		apps = append(apps, lv.eng.Sidecar)
+	}
+	fs, err := wfp.Plan(wfp.Input{SidecarApps: apps, TunInterface: singbox.TunName,
+		ExitHasIPv6: x.HasIPv6, ProbeTargets: m.probeTargets(ctx), Mandatory: must, Transition: transition})
+	if err != nil {
+		return err
+	}
+	return m.d.Filters.Apply(fs)
 }
 
 // warnEmptyWhitelist reports a whitelist without rules: connected, but nothing uses the VPN
@@ -629,31 +735,39 @@ func (m *Manager) rulesFor(pol policy.Policy) ([]rules.Rule, error) {
 // what is not resolved in time is retried on the next refresh.
 const resolveTimeout = 3 * time.Second
 
-func (m *Manager) resolve(ctx context.Context, list []rules.Rule) bool {
-	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
-	defer cancel()
-	return m.d.Resolver.Refresh(rctx, list)
-}
-
-func (m *Manager) plan(ctx context.Context, pol policy.Policy, list []rules.Rule) policy.Plan {
-	var res rules.Resolutions
-	if m.d.Resolver != nil && pol.Mode != rules.Off {
-		m.resolve(ctx, list)
-		res = m.d.Resolver.Snapshot()
+func (m *Manager) resolved(ctx context.Context, lv *live) policy.Plan {
+	r := m.d.Resolver
+	if r == nil || lv.pol.Mode == rules.Off {
+		return policy.BuildPlan(lv.pol, lv.list, nil)
 	}
-	return policy.BuildPlan(pol, list, res)
+	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	defer cancel()
+	if lv.pol.Mode == rules.Whitelist {
+		r.RefreshTunnel(ctx, lv.list, lv.profileID, func(ctx context.Context, host string) ([]netip.Addr, error) {
+			if m.d.TunnelLookup == nil {
+				return nil, errors.New("no tunnel DNS")
+			}
+			return m.d.TunnelLookup(ctx, lv.x, host)
+		})
+	} else {
+		r.Refresh(ctx, lv.list)
+	}
+	return policy.BuildPlan(lv.pol, lv.list, r.Snapshot())
 }
 
 // connect brings up exit, route, data plane, filters, then verifies. Every step pushes its
 // undo, so a failure at any point leaves nothing behind. A running data plane (*pl) is kept when
 // the new config is the same; otherwise it is replaced.
-func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane, last *engine.Adapter) (*live, *ErrorInfo) {
+func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane, last *engine.Adapter, editing bool, r *run) (*live, *ErrorInfo) {
 	ctx, cancel := context.WithTimeout(parent, m.d.ConnectTimeout)
 	defer cancel()
 	fail := func(err error, code string) (*live, *ErrorInfo) {
 		return nil, errInfo(err, code)
 	}
 
+	if err := r.cleanRoute(); err != nil {
+		return fail(err, CodePolicyApplyFailed)
+	}
 	p, err := m.d.Profiles(profileID)
 	if err != nil {
 		return fail(err, string(engine.EngineStartFailed))
@@ -672,15 +786,12 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if err != nil {
 		return fail(err, CodePolicyApplyFailed)
 	}
-	// Before the exit starts, the system resolver still is the local network's (FR-014). While
-	// reconnecting the kill switch may block it: use the last answers and resolve once connected.
-	stale := m.Status().State == Reconnecting
-	var plan policy.Plan
-	if stale && m.d.Resolver != nil {
-		plan = policy.BuildPlan(pol, list, m.d.Resolver.Snapshot())
-	} else {
-		plan = m.plan(ctx, pol, list)
+	// Compile using names and a scope-matched snapshot only. No DNS before verification.
+	var cached rules.Resolutions
+	if m.d.Resolver != nil {
+		cached = m.d.Resolver.SnapshotFor(pol.Mode == rules.Whitelist, profileID)
 	}
+	plan := policy.BuildPlan(pol, list, cached)
 	var localDNS []netip.Addr
 	if m.d.LocalDNS != nil {
 		localDNS = m.d.LocalDNS()
@@ -712,78 +823,116 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	// A proxy exit (an outbound of the data plane, 003 US10) has no adapter of its own: no exit
 	// route, nothing to probe before the data plane runs.
 	if x.Interface != "" {
+		removeRoute := func() {
+			if err := m.d.Routes.RemoveExitRoute(x.Interface); err != nil {
+				r.retryRoute = func() error { return m.d.Routes.RemoveExitRoute(x.Interface) }
+				m.d.Log.Error("residual exit route, retaining protection", "err", err)
+			}
+		}
 		if err := m.d.Routes.AddExitRoute(x.Interface, x.HasIPv6); err != nil {
+			if errors.Is(err, windows.ErrRouteRollback) {
+				m.d.Log.Error("exit route rollback unconfirmed", "err", err)
+				exit.push(removeRoute)
+				if p.KillSwitch {
+					guard := &live{x: x, plan: plan, eng: eng}
+					err = errors.Join(err, m.protect(ctx, guard, plan, true))
+				}
+			}
 			return fail(err, CodePolicyApplyFailed)
 		}
-		exit.push(func() { _ = m.d.Routes.RemoveExitRoute(x.Interface) })
+		exit.push(removeRoute)
 	}
 	// Without a kill switch nothing blocks the service's own probe: check the exit before the
 	// data plane sends traffic into it. With the kill switch on, filters would block the probe and
 	// traffic is blocked meanwhile anyway.
-	if !p.KillSwitch && m.d.VerifyExit != nil && x.Interface != "" {
+	if !editing && !p.KillSwitch && m.d.VerifyExit != nil && x.Interface != "" {
 		if err := m.d.VerifyExit(ctx, x); err != nil {
 			return fail(err, CodeVerifyFailed)
 		}
 	}
 
-	cfg, err := singbox.Compile(singbox.Input{Exit: x, Plan: plan, LocalDNS: localDNS, RuleDir: m.d.RuleDir})
-	if err != nil {
-		return fail(err, CodePolicyApplyFailed)
-	}
-	if cur := *pl; cur != nil && bytes.Equal(cur.cfg, cfg) && !cur.dead() {
-		// Kept: rule edits made meanwhile reach it through the rule-set files.
-		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+	lv := &live{eng: eng, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol, x: x, plan: plan}
+	for pass := 0; ; pass++ {
+		cfg, err := singbox.Compile(singbox.Input{Exit: x, Plan: plan, LocalDNS: localDNS, RuleDir: m.d.RuleDir})
+		if err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
-	} else {
-		if cur != nil {
-			// A restart drops the TUN for a moment: bypassed targets stop while the kill switch holds.
-			m.d.Log.Info("data plane restart", "reason", map[bool]string{true: "exited", false: "config changed"}[cur.dead()])
-			cur.undo.run()
-		}
-		np := &plane{cfg: cfg}
-		*pl = np
-		np.undo.push(func() {
-			singbox.RemoveRuleSets(m.d.RuleDir)
-			// Pushed first, so it runs after sing-box stopped: answers cached through the VPN go.
-			if m.d.FlushDNS != nil {
-				if err := m.d.FlushDNS(); err != nil {
-					m.d.Log.Warn("DNS cache not flushed", "err", err)
-				}
+		if cur := *pl; cur != nil && bytes.Equal(cur.cfg, cfg) && !cur.dead() {
+			// Kept: rule edits made meanwhile reach it through the rule-set files.
+			if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+				return fail(err, CodePolicyApplyFailed)
 			}
-		})
-		if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+		} else {
+			if cur != nil {
+				// A restart drops the TUN for a moment: bypassed targets stop while the kill switch holds.
+				m.d.Log.Info("data plane restart", "reason", map[bool]string{true: "exited", false: "config changed"}[cur.dead()])
+				cur.undo.run()
+			}
+			np := &plane{cfg: cfg}
+			*pl = np
+			np.undo.push(func() {
+				singbox.RemoveRuleSets(m.d.RuleDir)
+				// Pushed first, so it runs after sing-box stopped: answers cached through the VPN go.
+				if m.d.FlushDNS != nil {
+					if err := m.d.FlushDNS(); err != nil {
+						m.d.Log.Warn("DNS cache not flushed", "err", err)
+					}
+				}
+			})
+			if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+				return fail(err, CodePolicyApplyFailed)
+			}
+			exited, err := m.d.DataPlane.Start(ctx, cfg)
+			if err != nil {
+				return fail(err, string(engine.EngineStartFailed))
+			}
+			np.exited = exited
+			np.undo.push(m.d.DataPlane.Stop)
+		}
+
+		// The filters are not undone here: they stay between reconnect attempts and the session's
+		// end removes them (FR-023).
+
+		lv.exited = (*pl).exited
+		if p.KillSwitch || editing {
+			if err := m.protect(ctx, lv, plan, false); err != nil {
+				return fail(err, CodePolicyApplyFailed)
+			}
+		}
+		if err := m.d.Verify(ctx, x); err != nil {
+			return fail(err, CodeVerifyFailed)
+		}
+		if m.d.VerifyRoutes != nil {
+			if err := m.d.VerifyRoutes(ctx, x, plan); err != nil {
+				return fail(err, CodeVerifyFailed)
+			}
+		}
+		if (*pl).dead() {
+			return fail(errors.New("data plane exited during verification"), CodeVerifyFailed)
+		}
+		lv.plan = plan
+		if pass != 0 {
+			break
+		}
+		next := m.resolved(ctx, lv)
+		if slices.Equal(next.Prefixes, plan.Prefixes) {
+			break
+		}
+		if pol.Mode == rules.Whitelist {
+			if err := m.protect(ctx, lv, next, true); err != nil {
+				return fail(err, CodePolicyApplyFailed)
+			}
+			editing = true
+		}
+		plan = next
+	}
+	if !p.KillSwitch {
+		if err := m.d.Filters.RemoveAll(); err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
-		exited, err := m.d.DataPlane.Start(ctx, cfg)
-		if err != nil {
-			return fail(err, string(engine.EngineStartFailed))
-		}
-		np.exited = exited
-		np.undo.push(m.d.DataPlane.Stop)
 	}
-
-	// The filters are not undone here: they stay between reconnect attempts and the session's
-	// end removes them (FR-023).
-	if p.KillSwitch {
-		apps := []string{m.d.DataPlaneBin}
-		if eng.Sidecar != "" { // proxy exits run inside sing-box
-			apps = append(apps, eng.Sidecar)
-		}
-		fs, err := wfp.Plan(wfp.Input{SidecarApps: apps, TunInterface: singbox.TunName,
-			ExitHasIPv6: x.HasIPv6, ProbeTargets: m.probeTargets(ctx)})
-		if err == nil {
-			err = m.d.Filters.Apply(fs)
-		}
-		if err != nil {
-			return fail(err, CodePolicyApplyFailed)
-		}
-	} else if err := m.d.Filters.RemoveAll(); err != nil { // switched off by a policy change
-		return fail(err, CodePolicyApplyFailed)
+	if (*pl).dead() || ctx.Err() != nil {
+		return fail(errors.New("connection ended during verification"), CodeVerifyFailed)
 	}
-
-	if err := m.d.Verify(ctx, x); err != nil {
-		return fail(err, CodeVerifyFailed)
-	}
-	return &live{eng: eng, exited: (*pl).exited, stale: stale, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol}, nil
+	return lv, nil
 }

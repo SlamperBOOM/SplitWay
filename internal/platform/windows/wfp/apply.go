@@ -72,10 +72,13 @@ func hasProvider(ps []*wf.Provider) bool {
 	return false
 }
 
-// Apply replaces this app's filters with fs. The new filters are added before the old ones are
-// deleted, so there is never a moment without a kill switch; during the overlap both sets
-// block everything not permitted (github.com/tailscale/wf exposes no transactions).
+// Apply commits both families atomically. An old LAN permit would otherwise
+// outrank the new catch-all block during a partial replacement.
 func (m *Manager) Apply(fs []windows.Filter) error {
+	return m.s.Transaction(func() error { return m.replace(fs) })
+}
+
+func (m *Manager) replace(fs []windows.Filter) error {
 	old, err := m.ours()
 	if err != nil {
 		return err

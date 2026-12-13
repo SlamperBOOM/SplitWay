@@ -25,13 +25,12 @@ function Expand-ToolArchive($Url, $Destination, $Hash, $Algorithm = 'SHA256') {
 }
 
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'toolchain.ps1')
 $toolsDir = Join-Path ([IO.Path]::GetTempPath()) "splitway-build-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $toolsDir | Out-Null
 Push-Location $toolsDir
 try {
-    $goDirective = Select-String -LiteralPath (Join-Path $root 'go.mod') -Pattern '^go\s+(\S+)' | Select-Object -First 1
-    if (-not $goDirective) { throw 'Missing Go version in go.mod.' }
-    $goVersion = 'go' + $goDirective.Matches[0].Groups[1].Value
+    $goVersion = Get-ReleaseGoVersion
     $goArchive = "$goVersion.windows-amd64.zip"
     $goReleases = Invoke-RestMethod 'https://go.dev/dl/?mode=json&include=all'
     $goFile = ($goReleases | Where-Object version -eq $goVersion).files | Where-Object filename -eq $goArchive
@@ -51,6 +50,8 @@ try {
     $wixDir = Join-Path $toolsDir 'wix'
     $env:PATH = "$(Join-Path $toolsDir 'go\bin');$(Join-Path $toolsDir $nodeDir);$env:DOTNET_ROOT;$wixDir;$env:PATH"
     $env:GOTOOLCHAIN = 'local'
+    $env:GOROOT = Join-Path $toolsDir 'go'
+    $env:GOWORK = 'off'
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:GOMODCACHE = Join-Path $toolsDir 'go-mod'
@@ -69,6 +70,7 @@ try {
     $env:NUGET_PACKAGES = Join-Path $toolsDir 'nuget-packages'
     $env:NUGET_HTTP_CACHE_PATH = Join-Path $toolsDir 'nuget-cache'
 
+    Assert-ReleaseGo
     Write-Host '[setup] Installing WiX and its extensions...'
     $wixVersion = '5.0.2'
     Invoke-BuildTool (Join-Path $env:DOTNET_ROOT 'dotnet.exe') tool install wix --version $wixVersion --tool-path $wixDir

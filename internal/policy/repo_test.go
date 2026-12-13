@@ -143,3 +143,40 @@ func TestForProfile(t *testing.T) {
 		t.Fatal("read error swallowed")
 	}
 }
+
+func TestListVersionsCoverLegacyListsAndBatchChanges(t *testing.T) {
+	r := newRepo(t, nil)
+	pol, err := r.SavePolicy(Policy{Name: "Legacy", Mode: rules.Blacklist})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The deployed schema omitted version even for nonempty lists.
+	old := rules.List{ID: pol.ListID, Name: pol.Name, Rules: []rules.Rule{{Kind: rules.Domain, Value: "example.org"}}}
+	if err := r.Store.Save(rulelistsDoc, docVersion, []rules.List{old}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := r.GetList(pol.ListID)
+	if err != nil || len(snapshot.Rules) != 1 || snapshot.Version != "" {
+		t.Fatalf("legacy read: %v", err)
+	}
+	current, err := r.SaveList(snapshot)
+	if err != nil || current.Version == "" {
+		t.Fatalf("first version: %v", err)
+	}
+	if _, err := r.SaveList(old); !errors.Is(err, ErrListChanged) {
+		t.Fatalf("unversioned overwrite: %v", err)
+	}
+	if err := r.EditLists(func(ls []rules.List) (bool, error) {
+		ls[0].Rules[0].Comment = "batch change"
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SaveList(current); !errors.Is(err, ErrListChanged) {
+		t.Fatalf("batch edit not protected: %v", err)
+	}
+	got, err := r.GetList(pol.ListID)
+	if err != nil || len(got.Rules) != 1 || got.Rules[0].Comment != "batch change" {
+		t.Fatalf("batch edit lost: %v", err)
+	}
+}

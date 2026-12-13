@@ -204,7 +204,10 @@ try {
             $null = Rpc 'session.disconnect'
             if ($p2orig) { $null = Ok 'profile.update' @{ id = $profiles[1].id; policyId = $p2orig } }
             if ($workPol) { $r = Rpc 'policy.delete' @{ id = $workPol.id }; if ($r.error) { Log "policy.delete: $($r.error.code)" } }
-            if ($bl) { $null = Ok 'rules.list.save' @{ id = $bl.id; name = $bl.name; rules = @($origRules) } }
+            if ($bl) {
+                $snapshot = Ok 'rules.list.get' @{ id = $bl.id }
+                $null = Ok 'rules.list.save' @{ id = $bl.id; version = [string]$snapshot.version; name = $bl.name; rules = @($origRules) }
+            }
             if ($pol -and $origMode) { $pol = Ok 'policy.save' (PolicyParams $pol $origMode) }
             Log "restored: policy mode $($pol.mode), blacklist $($origRules.Count) rules"
         } catch { Log "restore failed: $_" }

@@ -91,3 +91,56 @@ func TestCallWithoutService(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestRejectsUnknownServiceBeforeHello(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pid  uint32
+		err  error
+	}{
+		{"mismatch", win.GetCurrentProcessId() + 1, nil},
+		{"stopped", 0, nil},
+		{"SCM unavailable", win.GetCurrentProcessId(), win.ERROR_ACCESS_DENIED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &VPN{pipe: fmt.Sprintf(`\\.\pipe\Splitway-verify-%d`, time.Now().UnixNano())}
+			l, err := ipc.Listen(v.pipe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			received := make(chan int, 1)
+			accepted := make(chan struct{})
+			go func() {
+				c, err := l.Accept()
+				close(accepted)
+				if err != nil {
+					received <- -1
+					return
+				}
+				defer c.Close()
+				n, _ := c.Read(make([]byte, 1))
+				received <- n
+			}()
+			c, err := v.dialService(t.Context(), func() (uint32, error) {
+				select {
+				case <-accepted:
+				case <-time.After(2 * time.Second):
+					t.Fatal("service did not accept")
+				}
+				return tc.pid, tc.err
+			})
+			if err == nil || c != nil {
+				t.Fatal("unverified service accepted")
+			}
+			select {
+			case n := <-received:
+				if n != 0 {
+					t.Fatalf("unverified pipe received %d bytes, want EOF before hello", n)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("unverified connection not closed")
+			}
+		})
+	}
+}

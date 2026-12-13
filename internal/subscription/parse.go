@@ -42,7 +42,7 @@ type Content struct {
 }
 
 // Parse reads a subscription body (base64 or plain, one link per line) and its headers. Links the
-// client cannot run are listed in Rejected; a body without any link is an error.
+// client cannot run are listed in Rejected; at least one supported profile is required.
 func Parse(body []byte, h http.Header) (Content, error) {
 	if len(body) > MaxBody {
 		return Content{}, errors.New("the subscription exceeds 1 MiB")
@@ -88,6 +88,9 @@ func Parse(body []byte, h http.Header) (Content, error) {
 	}
 	if links == 0 {
 		return Content{}, errors.New("the subscription holds no share links (Clash and sing-box formats are not supported)")
+	}
+	if len(c.Profiles) == 0 {
+		return c, fmt.Errorf("the subscription contains no usable profiles (%d rejected)", len(c.Rejected))
 	}
 	return c, nil
 }

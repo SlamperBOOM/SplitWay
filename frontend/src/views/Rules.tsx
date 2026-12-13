@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, message, type ImportResult, type PolicyMode, type Preset, type PresetBatchPreview, type PresetUpdates, type RuleList } from "../api";
+import { api, listConflict, message, type ImportResult, type PolicyMode, type Preset, type PresetBatchPreview, type PresetUpdates, type RuleList } from "../api";
 import { language, t } from "../i18n";
 import { Menu } from "./Menu";
 import { Window } from "./Window";
@@ -12,11 +12,12 @@ interface PresetProps {
   which: PolicyMode; // the policy's type: a preset made for the other type works backwards here
   presets: Preset[];
   onApplied: (l: RuleList) => void;
+  onReload: () => void;
   onError: (msg: string) => void;
 }
 
 /** The ready-made lists (US5): pick one to add its rules to this list. */
-export function PresetTools({ list, which, presets, onApplied, onError }: PresetProps) {
+export function PresetTools({ list, which, presets, onApplied, onReload, onError }: PresetProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string>();
@@ -31,6 +32,7 @@ export function PresetTools({ list, which, presets, onApplied, onError }: Preset
       setOpen(false);
     } catch (e) {
       setOpen(false);
+      if (listConflict(e)) onReload();
       onError(message(e));
     } finally {
       setBusy(false);
@@ -370,10 +372,11 @@ export function RuleFileTools({ list, onImported, onError }: ToolsProps) {
     try {
       const content = pasted ?? await api.openTextFile();
       if (!content) return;
-      setResult(await api.importRules(list.id, content, mode));
+      setResult(await api.importRules(list, content, mode));
       setPaste(undefined);
       onImported();
     } catch (e) {
+      if (listConflict(e)) onImported();
       if (pasted === undefined) onError(message(e));
       else setPasteError(message(e));
     } finally {

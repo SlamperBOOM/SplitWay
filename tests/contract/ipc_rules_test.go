@@ -146,3 +146,50 @@ func TestIPCRulesExplain(t *testing.T) {
 	wantCode(t, call(t, c, "rules.explain", map[string]any{"profileId": "known", "target": map[string]string{"kind": "cidr", "value": "10.0.0.0/8"}}, nil), ipc.CodeBadRequest)
 	wantCode(t, call(t, c, "rules.explain", map[string]any{"profileId": "known"}, nil), ipc.CodeBadRequest)
 }
+
+func TestIPCRulesConcurrentSnapshots(t *testing.T) {
+	r, pol, changes := policyRouter(t)
+	// Versionless documents from older versions start with an empty list.
+	seed := rules.List{ID: pol.ListID, Rules: []rules.Rule{
+		{Kind: rules.Domain, Value: "api.example.org"},
+		{Kind: rules.Domain, Value: "other.example", Comment: "example.org"},
+	}}
+	var snapshot rules.List
+	if err := dispatchPolicy(t, r, "rules.list.save", seed, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	before := changes.Load()
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for i := range 2 {
+		go func() {
+			edit := snapshot
+			edit.Rules = []rules.Rule{snapshot.Rules[i]}
+			<-start
+			results <- dispatchPolicy(t, r, "rules.list.save", edit, nil)
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a == nil {
+		a, b = b, a
+	}
+	if a == nil || b != nil || changes.Load() != before+1 {
+		t.Fatalf("want exactly one winner, got %v/%v", a, b)
+	}
+	wantCode(t, a, "RULE_LIST_CHANGED")
+	// The losing client must reload before deleting the remaining rule.
+	var current rules.List
+	if err := dispatchPolicy(t, r, "rules.list.get", ipc.IDParams{ID: pol.ListID}, &current); err != nil || len(current.Rules) != 1 {
+		t.Fatalf("reload: %v", err)
+	}
+	current.Rules = nil
+	if err := dispatchPolicy(t, r, "rules.list.save", current, nil); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, dispatchPolicy(t, r, "rules.list.save", snapshot, nil), "RULE_LIST_CHANGED")
+	wantCode(t, dispatchPolicy(t, r, "rules.list.save", seed, nil), "RULE_LIST_CHANGED")
+	wantCode(t, dispatchPolicy(t, r, "rules.import", ipc.RulesImportParams{
+		ListID: pol.ListID, Version: &snapshot.Version, Mode: "replace", Content: "stale.example",
+	}, nil), ipc.CodeRuleListChanged)
+}
