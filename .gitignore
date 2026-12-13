@@ -43,3 +43,7 @@ installer/out/
 /vm_create.ps1
 /tools/lab/
 /HANDOFF.md
+/docs/test-lab.md
+
+# Local specifications
+/specs/
