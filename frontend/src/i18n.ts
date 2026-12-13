@@ -18,6 +18,43 @@ export const en = {
   "app.startService": "Start service",
   "app.startTimeout": "The service did not start within 30 seconds.",
 
+  // Getting started and in-app help
+  "help.guide": "Help",
+  "about.title": "About",
+  "about.back": "Back to Help",
+  "about.version": "Version {version}",
+  "about.unknownVersion": "Version unavailable",
+  "about.description": "VPN client for Windows 11. Choose which sites and apps use the VPN and which connect directly.",
+  "about.license": "License",
+  "about.licenseName": "GNU GPL v3 or later",
+  "help.contents": "Topics",
+  "help.start": "Getting started",
+  "help.skip": "Skip",
+  "help.goStatus": "Open Status",
+  "help.stepProfile": "Add a profile",
+  "help.stepProfileBody": "Choose a VPN configuration file or paste a profile link.",
+  "help.stepConnect": "Connect to the VPN",
+  "help.stepConnectBody": "On Status, choose a profile and click Connect. Wait until you see “Connected”.",
+  "help.stepRoute": "Check a route",
+  "help.stepRouteBody": "Enter a site address below the diagram and click Check. You’ll see whether the profile routes traffic through the VPN or directly.",
+
+  "help.profiles": "Profiles",
+  "help.profilesTitle": "Import a profile or subscription",
+  "help.profiles1": "On Profiles, click “Add profile…”. Under “Link or text”, paste your link or configuration and click Import. To import a file, select File and click “Choose file…”.",
+  "help.profiles2": "For a subscription link, select Subscription, paste the link and click Add subscription. The profiles appear together in a group.",
+  "help.connect": "Connection and tray",
+  "help.connectTitle": "Connect and manage the VPN from the tray",
+  "help.connect1": "On Status, choose a profile and click Connect. “Connected” means the VPN is active. Click Disconnect to end the session.",
+  "help.connect2": "Closing the window keeps the VPN connected. Click the Splitway icon in the system tray to reopen the window, or right-click it for connection controls.",
+  "help.rules": "Routes and rules",
+  "help.rulesTitle": "Check which route a site will use",
+  "help.rules1": "On Status, select a profile, enter a site address and click Check. You can preview the route even before you connect.",
+  "help.rules2": "On Rules, open your profile’s policy. If example.com is on the whitelist, traffic to the site goes through the VPN. If it’s on the blacklist, traffic goes directly to the site.",
+  "help.trouble": "If the VPN won’t connect",
+  "help.troubleTitle": "Check the service and profile",
+  "help.trouble1": "If the service is stopped, close Help and click Start service. If you don’t have permission, ask your administrator.",
+  "help.trouble2": "Once the service is running, check the selected profile on Status and try connecting again. If it fails, go to Settings and click “Export logs…” under Diagnostics.",
+
   // Shared words
   "common.dismiss": "Dismiss",
   "common.cancel": "Cancel",
@@ -404,6 +441,42 @@ export const ru: Record<Key, string> = {
   "app.startService": "Запустить службу",
   "app.startTimeout": "Служба не запустилась за 30 секунд.",
 
+  "help.guide": "Справка",
+  "about.title": "О приложении",
+  "about.back": "К справке",
+  "about.version": "Версия {version}",
+  "about.unknownVersion": "Не удалось определить версию",
+  "about.description": "VPN-клиент для Windows 11. Вы выбираете, какие сайты и приложения используют VPN, а какие подключаются напрямую.",
+  "about.license": "Лицензия",
+  "about.licenseName": "GNU GPL версии 3 или новее",
+  "help.contents": "Темы",
+  "help.start": "Начало работы",
+  "help.skip": "Пропустить",
+  "help.goStatus": "Открыть «Состояние»",
+  "help.stepProfile": "Добавьте профиль",
+  "help.stepProfileBody": "Выберите файл с настройками VPN или вставьте ссылку на профиль.",
+  "help.stepConnect": "Подключитесь к VPN",
+  "help.stepConnectBody": "На вкладке «Состояние» выберите профиль и нажмите «Подключить». Дождитесь надписи «Подключено».",
+  "help.stepRoute": "Проверьте маршрут",
+  "help.stepRouteBody": "Введите адрес сайта под схемой и нажмите «Проверить». Вы увидите маршрут по правилам профиля — через VPN или напрямую.",
+
+  "help.profiles": "Профили",
+  "help.profilesTitle": "Как добавить профиль или подписку",
+  "help.profiles1": "На вкладке «Профили» нажмите «Добавить профиль…». В разделе «Ссылка или текст» вставьте ссылку или конфигурацию и нажмите «Импортировать». Если у вас файл, откройте раздел «Файл» и нажмите «Выбрать файл…».",
+  "help.profiles2": "В разделе «Подписка» вставьте ссылку от провайдера и нажмите «Добавить подписку». Профили появятся в отдельной группе.",
+  "help.connect": "Подключение и трей",
+  "help.connectTitle": "Как подключиться и управлять VPN из трея",
+  "help.connect1": "На вкладке «Состояние» выберите профиль и нажмите «Подключить». Надпись «Подключено» означает, что VPN работает. Чтобы завершить сеанс, нажмите «Отключить».",
+  "help.connect2": "Если закрыть окно, VPN останется подключённым. Нажмите на значок Splitway в трее, чтобы открыть окно, или щёлкните по нему правой кнопкой мыши, чтобы открыть меню.",
+  "help.rules": "Маршруты и правила",
+  "help.rulesTitle": "Как проверить маршрут сайта",
+  "help.rules1": "На вкладке «Состояние» выберите профиль, введите адрес сайта и нажмите «Проверить». Узнать маршрут по правилам профиля можно ещё до подключения.",
+  "help.rules2": "На вкладке «Правила» откройте политику профиля. Если example.com в белом списке, трафик к сайту пойдёт через VPN. Если в чёрном — напрямую.",
+  "help.trouble": "Если VPN не подключается",
+  "help.troubleTitle": "Как проверить службу и профиль",
+  "help.trouble1": "Если служба остановлена, закройте справку и нажмите «Запустить службу». Если у вас нет прав на запуск, обратитесь к администратору.",
+  "help.trouble2": "Когда служба заработает, проверьте выбранный профиль на вкладке «Состояние» и попробуйте подключиться ещё раз. Если ошибка повторится, на вкладке «Настройки» в разделе «Диагностика» нажмите «Экспорт журналов…».",
+
   "common.dismiss": "Скрыть",
   "common.cancel": "Отмена",
   "common.save": "Сохранить",
@@ -779,8 +852,12 @@ export const resolve = (choice: Language): Lang =>
 
 // The last choice is kept locally, so the window speaks it before the service answers.
 const stored = (): Language => {
-  const v = localStorage.getItem("language");
-  return v === "en" || v === "ru" ? v : "system";
+  try {
+    const v = localStorage.getItem("language");
+    return v === "en" || v === "ru" ? v : "system";
+  } catch {
+    return "system";
+  }
 };
 let lang: Lang = resolve(stored());
 document.documentElement.lang = lang;
@@ -792,7 +869,11 @@ const subscribe = (f: () => void) => {
 
 /** Applies the language setting; every component under a `useLang()` caller re-renders. */
 export function setLanguage(choice: Language) {
-  localStorage.setItem("language", choice);
+  try {
+    localStorage.setItem("language", choice);
+  } catch {
+    // The service's language still applies if WebView storage is unavailable.
+  }
   const next = resolve(choice);
   document.documentElement.lang = next;
   if (next === lang) return;

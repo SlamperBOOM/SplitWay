@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, message, on, type ErrorInfo, type Link, type Profile, type ReleaseOffer, type Status as SessionStatus } from "./api";
+import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
 import { Settings } from "./views/Settings";
@@ -10,6 +11,24 @@ import "./styles.css";
 
 type Tab = "status" | "profiles" | "rules" | "settings";
 const tabs: Tab[] = ["status", "profiles", "rules", "settings"];
+
+const onboardingKey = "splitway.onboarding.v1";
+function initialGuide() {
+  try {
+    if (localStorage.getItem(onboardingKey) === "seen") return null;
+  } catch {
+    // The WebView may deny storage access. App state still covers this run.
+  }
+  return "auto" as const;
+}
+
+function rememberIntro() {
+  try {
+    localStorage.setItem(onboardingKey, "seen");
+  } catch {
+    // Manual help remains available even without storage.
+  }
+}
 
 function ReleaseActions({ offer, dialog, onDismiss }: { offer: ReleaseOffer; dialog?: boolean; onDismiss?: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -57,6 +76,11 @@ export function App() {
   const [release, setRelease] = useState<ReleaseOffer | null>(null);
   const [releaseDialog, setReleaseDialog] = useState<ReleaseOffer>();
   const [backupRevision, setBackupRevision] = useState(0);
+  const [guide, setGuide] = useState<"auto" | "help" | "intro" | null>(initialGuide);
+  const [loaded, setLoaded] = useState(false);
+  const [clipChecked, setClipChecked] = useState(false);
+  const [add, setAdd] = useState<"requested" | "open">();
+  const refreshId = useRef(0);
 
   // Arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation).
   const moveTab = (e: KeyboardEvent) => {
@@ -70,11 +94,14 @@ export function App() {
   };
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     try {
       const [ps, st, set] = await Promise.all([api.listProfiles(), api.status(), api.getSettings()]);
+      if (id !== refreshId.current) return;
       setProfiles(ps);
       setStatus(st);
       setLanguage(set.language);
+      setLoaded(true);
     } catch {
       /* the link banner explains an unreachable service */
     }
@@ -115,21 +142,38 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (link.up) void refresh();
+    if (!link.up) {
+      setLoaded(false);
+      setAdd(undefined);
+      return;
+    }
+    void refresh();
+    return () => { ++refreshId.current; };
   }, [link.up, refresh]);
 
   // Clipboard offer (US4): checked when the window gains focus; nothing is sent until "Import".
   const [clip, setClip] = useState<{ kind: "offer" | "done" | "error"; text: string }>();
   useEffect(() => {
-    if (!link.up) return;
-    const check = () =>
-      void api.clipboardOffer().then(
-        (yes) => setClip((c) => (yes ? { kind: "offer", text: t("clip.offer") } : c?.kind === "offer" ? undefined : c)),
-        () => undefined,
-      );
+    if (!link.up) {
+      setClipChecked(false);
+      return;
+    }
+    let latest = 0;
+    const check = () => {
+      const id = ++latest;
+      void api.clipboardOffer().then((yes) => {
+        if (id !== latest) return;
+        setClip((c) => (yes ? { kind: "offer", text: t("clip.offer") } : c?.kind === "offer" ? undefined : c));
+      }, () => undefined).finally(() => {
+        if (id === latest) setClipChecked(true);
+      });
+    };
     check();
     window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
+    return () => {
+      ++latest;
+      window.removeEventListener("focus", check);
+    };
   }, [link.up]);
   const importClip = async () => {
     try {
@@ -138,6 +182,31 @@ export function App() {
       void refresh();
     } catch (e) {
       setClip({ kind: "error", text: message(e) });
+    }
+  };
+
+  // An existing profile settles first run even if it is later removed. Leaving
+  // Status before loading finishes only suppresses the prompt for this run.
+  const hasProfiles = profiles.length > 0;
+  useEffect(() => {
+    if (loaded && hasProfiles) rememberIntro();
+  }, [loaded, hasProfiles]);
+  useEffect(() => {
+    if (guide === "auto" && (tab !== "status" || (loaded && hasProfiles))) setGuide(null);
+  }, [guide, tab, loaded, hasProfiles]);
+
+  const ready = link.up && loaded;
+  const autoIntro = guide === "auto" && ready && !hasProfiles && tab === "status" && clipChecked && !clip && !releaseDialog;
+  const showGuide = guide === "help" || guide === "intro" || autoIntro;
+  const closeGuide = (target?: "status" | "profiles") => {
+    if (guide !== "help") rememberIntro();
+    setGuide(null);
+    if (target) setTab(target);
+    if (target === "profiles") setAdd("requested");
+    else if (target === "status" || autoIntro) {
+      requestAnimationFrame(() => {
+        if (!document.querySelector('[role="dialog"]')) document.getElementById("tab-status")?.focus({ preventScroll: true });
+      });
     }
   };
 
@@ -168,6 +237,9 @@ export function App() {
           ))}
         </div>
         <span className={`service ${link.up ? "up" : "down"}`}>{link.up ? t("app.serviceRunning") : t("app.serviceStopped")}</span>
+        <button type="button" className="help-button" aria-haspopup="dialog" onClick={() => setGuide("help")}>
+          {t("help.guide")}
+        </button>
       </header>
       <div className="global-notices">
         {!link.up && link.starting && (
@@ -243,7 +315,16 @@ export function App() {
             )}
             {panel(
               "profiles",
-              <Profiles profiles={profiles} status={status} visible={tab === "profiles"} onChanged={refresh} expand={expand} onExpanded={() => setExpand(undefined)} />,
+              <Profiles
+                profiles={profiles}
+                status={status}
+                visible={tab === "profiles"}
+                onChanged={refresh}
+                expand={expand}
+                onExpanded={() => setExpand(undefined)}
+                add={add}
+                setAdding={(open) => setAdd(open ? "open" : undefined)}
+              />,
             )}
             {panel(
               "rules",
@@ -268,7 +349,16 @@ export function App() {
           </>
         )}
       </main>
-      {releaseDialog && (
+      {showGuide && (
+        <Help
+          intro={guide !== "help"}
+          automatic={autoIntro}
+          target={ready ? (hasProfiles ? "status" : "profiles") : undefined}
+          onStart={() => setGuide("intro")}
+          onClose={closeGuide}
+        />
+      )}
+      {!showGuide && !add && releaseDialog && (
         <Window title={t("settings.updates")} width={490} onClose={() => setReleaseDialog(undefined)}
           foot={<>
             <span className="grow" />

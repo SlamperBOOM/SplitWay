@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 
@@ -6,6 +6,7 @@ interface Props {
   title: string;
   onClose: () => void;
   width?: number;
+  bodyRef?: Ref<HTMLDivElement>;
   tabs?: ReactNode; // under the head, in the list-tab style
   foot?: ReactNode; // secondary actions first; a .grow spacer pushes Cancel and the primary right
   children: ReactNode;
@@ -16,7 +17,7 @@ const focusable = "button:not(:disabled), input:not(:disabled), select:not(:disa
 /** The in-app window: a flat sheet over a scrim that covers the whole window (DESIGN.md, the one
  * exception to the Flat Sheet Rule). Esc and ✕ close it; focus is kept inside and goes back to
  * the control that opened it. */
-export function Window({ title, onClose, width = 520, tabs, foot, children }: Props) {
+export function Window({ title, onClose, width = 520, bodyRef, tabs, foot, children }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const close = useRef(onClose);
@@ -70,7 +71,7 @@ export function Window({ title, onClose, width = 520, tabs, foot, children }: Pr
           </button>
         </div>
         {tabs}
-        <div className="win-body">{children}</div>
+        <div className="win-body" ref={bodyRef}>{children}</div>
         {foot && <div className="win-foot">{foot}</div>}
       </div>
     </div>,

@@ -228,6 +228,8 @@ function catalogResult() {
 }
 
 const handlers: Record<string, (...a: any[]) => unknown> = {
+  AppVersion: () => "1.0.0-dev",
+  OpenRepository: () => null,
   Link: () =>
     q.get("link") === "down"
       ? { up: false, reason: "SERVICE_NOT_RUNNING" }

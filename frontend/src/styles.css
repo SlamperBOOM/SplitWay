@@ -127,9 +127,24 @@ code {
   font-weight: 600;
   box-shadow: inset 0 -3px 0 var(--switch);
 }
-.nav-tab:focus-visible {
+.nav-tab:focus-visible,
+.help-button:focus-visible {
   outline-color: var(--switch);
   outline-offset: -4px;
+}
+.help-button {
+  align-self: center;
+  padding: 6px 10px;
+  border: 1px solid var(--bar-muted);
+  color: var(--bar-text);
+  background: transparent;
+  white-space: normal;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.help-button:hover:not(:disabled) {
+  border-color: var(--bar-text);
+  background: color-mix(in srgb, var(--bar-text) 12%, var(--bar));
 }
 .service {
   margin-left: auto;
@@ -1653,6 +1668,132 @@ button.link.win-x {
   overflow: auto;
   min-height: 0;
 }
+
+/* Getting started and Help share the window's scroll area and fixed controls. */
+.intro-steps {
+  margin: 0;
+  padding: 0;
+}
+.intro-steps li {
+  padding: 12px 0 12px 10px;
+  margin-left: 18px;
+}
+.intro-steps li::marker {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.intro-steps li:first-child {
+  padding-top: 0;
+}
+.intro-steps li + li,
+.help-topic {
+  border-top: 1px solid var(--rule);
+}
+.intro-steps h3,
+.help-topic h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.intro-steps p,
+.help-topic p {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
+.intro-steps p {
+  color: var(--ink-2);
+}
+@media (max-height: 500px) {
+  .scrim:has(.intro-steps) {
+    padding: 8px 12px;
+  }
+  .win:has(.intro-steps) .win-head {
+    padding-block: 6px 0;
+  }
+  .win:has(.intro-steps) .win-body {
+    padding-block: 8px 0;
+  }
+  .intro-steps li {
+    padding-block: 6px;
+  }
+  .intro-steps p {
+    margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .win:has(.intro-steps) .win-foot {
+    margin-top: 4px;
+    padding-block: 8px;
+  }
+}
+.help-toc {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  margin: -6px 0 12px;
+}
+.help-toc button.link {
+  justify-self: start;
+  padding: 5px 0;
+  white-space: normal;
+  text-align: left;
+}
+.help-topic {
+  padding: 16px 0;
+  scroll-margin-top: 6px;
+}
+.help-topic p + p {
+  margin-top: 8px;
+}
+.help-topic:focus-visible {
+  outline: none;
+}
+.help-topic:focus-visible h3 {
+  text-decoration: underline;
+  text-decoration-color: var(--focus);
+  text-underline-offset: 4px;
+}
+
+.about {
+  display: grid;
+  gap: 16px;
+}
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.about-brand h3 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.about p,
+.about dl,
+.about dd {
+  margin: 0;
+}
+.about dl > div {
+  display: grid;
+  grid-template-columns: 28% minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+.about dl {
+  border-bottom: 1px solid var(--rule);
+}
+.about dt,
+.about > .muted {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.about button.link {
+  white-space: normal;
+  text-align: left;
+}
+
 .win-foot {
   display: flex;
   flex-wrap: wrap;
@@ -1856,6 +1997,12 @@ button.link.win-x {
 @media (max-width: 640px) {
   .topbar .service {
     display: none;
+  }
+  .help-button {
+    margin-left: auto;
+  }
+  .nav-tab {
+    padding-inline: 6px;
   }
   .set-row:has(.manual-update) {
     flex-direction: column;

@@ -182,6 +182,8 @@ export interface Link {
 const call = <T>(method: string, ...args: unknown[]): Promise<T> => Call.ByName(`main.VPN.${method}`, ...args) as Promise<T>;
 
 export const api = {
+  appVersion: () => call<string>("AppVersion"),
+  openRepository: () => call<void>("OpenRepository"),
   link: () => call<Link>("Link"),
   listProfiles: async () => (await call<Profile[] | null>("ListProfiles")) ?? [],
   importProfile: (content: string, sourceName: string) => call<Profile>("ImportProfile", content, sourceName),

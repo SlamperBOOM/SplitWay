@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type Status, type Subscription } from "../api";
 import { language, t } from "../i18n";
 import { AddProfile } from "./AddProfile";
@@ -11,6 +11,8 @@ interface Props {
   onChanged: () => void;
   expand?: string; // a profile to open, from a link on Rules
   onExpanded: () => void;
+  add?: "requested" | "open";
+  setAdding: (open: boolean) => void;
 }
 
 // Inline forms and confirms hand focus back to a control that is still on the page once they close.
@@ -24,7 +26,7 @@ const chevron = (
   </svg>
 );
 
-export function Profiles({ profiles, status, visible, onChanged, expand, onExpanded }: Props) {
+export function Profiles({ profiles, status, visible, onChanged, expand, onExpanded, add, setAdding }: Props) {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [open, setOpen] = useState<string>();
@@ -39,7 +41,8 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
   const [withProfiles, setWithProfiles] = useState(true);
   const [latency, setLatency] = useState<Record<string, Latency>>({});
   const [measuring, setMeasuring] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const adding = add === "open";
+  const addButton = useRef<HTMLButtonElement>(null);
   const [fresh, setFresh] = useState<string>(); // a just-imported profile, highlighted briefly
   const s = status.state;
 
@@ -55,6 +58,13 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
   useEffect(() => {
     if (visible) void api.listPolicies().then(setPolicies, () => undefined);
   }, [visible, profiles]);
+
+  // Give AddProfile the same opener as a click in the header, after the guide closes.
+  useEffect(() => {
+    if (!visible || add !== "requested") return;
+    addButton.current?.focus();
+    setAdding(true);
+  }, [visible, add, setAdding]);
 
   // A link on Rules opens that profile's strip.
   useEffect(() => {
@@ -102,7 +112,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
     if (!visible || adding) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (!(e.ctrlKey && e.key.toLowerCase() === "v") || el.closest("input, textarea, select, [contenteditable]")) return;
+      if (!(e.ctrlKey && e.key.toLowerCase() === "v") || el.closest('input, textarea, select, [contenteditable], [role="dialog"]')) return;
       e.preventDefault();
       void api.importClipboard().then(
         (p) => imported(p, t("profiles.imported", { name: p.name })),
@@ -454,7 +464,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               {measuring ? t("profiles.measuring") : t("profiles.checkLatency")}
             </button>
           )}
-          <button onClick={() => setAdding(true)}>{t("add.open")}</button>
+          <button ref={addButton} onClick={() => setAdding(true)}>{t("add.open")}</button>
         </div>
       </div>
 

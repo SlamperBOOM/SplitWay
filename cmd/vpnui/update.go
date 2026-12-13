@@ -66,7 +66,8 @@ func (s updateSource) get(ctx context.Context, address string) ([]byte, error) {
 }
 
 const (
-	releasePage           = "https://github.com/SlamperBOOM/SplitWay/releases/tag/"
+	repositoryURL         = "https://github.com/SlamperBOOM/SplitWay"
+	releasePage           = repositoryURL + "/releases/tag/"
 	releaseNotificationID = "cvpn-update"
 )
 
@@ -227,6 +228,12 @@ func (v *VPN) DismissRelease(version string, skip bool) error {
 	v.app.Event.Emit("release.changed")
 	return nil
 }
+
+// AppVersion reports the running UI build even when the VPN service is offline.
+func (*VPN) AppVersion() string { return clientVersion }
+
+// OpenRepository opens the project's fixed URL in the default browser.
+func (v *VPN) OpenRepository() error { return v.app.Browser.OpenURL(repositoryURL) }
 
 // OpenRelease opens the canonical GitHub page of the offered version.
 func (v *VPN) OpenRelease(version string) error {
