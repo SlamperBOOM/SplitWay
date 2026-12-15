@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/netip"
@@ -67,6 +68,7 @@ type ErrorInfo struct {
 
 // Status is the session.status result.
 type Status struct {
+	TrafficMeta
 	State     State      `json:"state"`
 	ProfileID string     `json:"profileId,omitempty"`
 	StartedAt time.Time  `json:"startedAt,omitzero"`
@@ -78,6 +80,7 @@ type Status struct {
 
 // StateEvent is the session.state event.
 type StateEvent struct {
+	TrafficMeta
 	State     State      `json:"state"`
 	ProfileID string     `json:"profileId,omitempty"`
 	Attempt   int        `json:"attempt"`
@@ -93,6 +96,7 @@ type AppliedEvent struct {
 
 // TrafficEvent is the session.traffic event.
 type TrafficEvent struct {
+	TrafficMeta
 	BytesUp   uint64 `json:"bytesUp"`
 	BytesDown uint64 `json:"bytesDown"`
 }
@@ -131,6 +135,7 @@ func (r *run) cleanRoute() error {
 
 // live is what one connected session was built from.
 type live struct {
+	reused    bool // same process as before this connection attempt
 	eng       Engine
 	exited    <-chan struct{}
 	x         engine.Exit
@@ -203,7 +208,19 @@ func reconnectPause(n int) time.Duration {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.st
+	s := m.st
+	if s.TrafficEpoch != "" {
+		since := s.SampledAt
+		if since.IsZero() {
+			since = s.StartedAt
+		}
+		if time.Since(since) >= sampleExpiry {
+			s.TrafficState = trafficUnavailable
+			s.SampledAt = time.Time{}
+			s.BytesUp, s.BytesDown = 0, 0
+		}
+	}
+	return s
 }
 
 // Connect starts connecting profileID in the background; progress arrives as events. A running
@@ -278,17 +295,25 @@ func (m *Manager) transition(t Trigger, e *ErrorInfo) {
 		return
 	}
 	m.st.State = next
+	if m.st.TrafficEpoch != "" {
+		m.st.TrafficMeta = TrafficMeta{}
+		m.st.BytesUp, m.st.BytesDown = 0, 0
+	}
 	if e != nil {
 		m.st.LastError = e
 	}
 	switch next {
 	case Connected:
 		m.st.StartedAt = time.Now().UTC()
+		if m.exitIface == "" {
+			m.st.BytesUp, m.st.BytesDown = 0, 0
+			m.st.TrafficMeta = TrafficMeta{TrafficEpoch: rand.Text(), TrafficState: trafficWaiting}
+		}
 		m.st.Attempt = 0
 	case Reconnecting:
 		m.st.Attempt = 1
 	}
-	ev := StateEvent{State: next, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
+	ev := StateEvent{TrafficMeta: m.st.TrafficMeta, State: next, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
 	m.mu.Unlock()
 	if e != nil {
 		m.d.Log.Warn("session", "state", next, "profile", ev.ProfileID, "code", e.Code, "message", e.Message)
@@ -500,8 +525,18 @@ func (m *Manager) retry(ctx context.Context, r *run, e *ErrorInfo) bool {
 // serve runs a connected session until it ends. ok is false when the session was stopped;
 // otherwise it needs a reconnect, with e saying why (nil for a policy change).
 func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok bool) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	var adapterTick <-chan time.Time
+	var samples <-chan TrafficEvent
+	if len(lv.x.Outbound) > 0 {
+		sampleCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		source, _ := m.d.DataPlane.(ProxyTrafficSource)
+		samples = pollProxy(sampleCtx, source, lv.exited, lv.reused, m.Status())
+	} else {
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		adapterTick = tick.C
+	}
 	refresh := time.NewTicker(m.d.RefreshEvery)
 	defer refresh.Stop()
 	lost := func(msg string) *ErrorInfo {
@@ -523,7 +558,7 @@ func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok
 			return nil, false
 		case ev := <-lv.eng.Adapter.Events():
 			switch {
-			case ev.Kind == engine.Traffic:
+			case ev.Kind == engine.Traffic && samples == nil:
 				m.mu.Lock()
 				m.st.BytesUp, m.st.BytesDown = ev.BytesUp, ev.BytesDown
 				m.mu.Unlock()
@@ -534,7 +569,20 @@ func (m *Manager) serve(ctx context.Context, r *run, lv *live) (e *ErrorInfo, ok
 			return lost("data plane stopped"), true
 		case <-r.net:
 			return lost("network changed"), true
-		case <-tick.C:
+		case ev := <-samples:
+			select {
+			case <-ctx.Done():
+				return nil, false
+			case <-lv.exited:
+				return lost("data plane stopped"), true
+			default:
+			}
+			m.mu.Lock()
+			m.st.TrafficMeta = ev.TrafficMeta
+			m.st.BytesUp, m.st.BytesDown = ev.BytesUp, ev.BytesDown
+			m.mu.Unlock()
+			m.d.Publish("session.traffic", ev)
+		case <-adapterTick:
 			s := m.Status()
 			m.d.Publish("session.traffic", TrafficEvent{BytesUp: s.BytesUp, BytesDown: s.BytesDown})
 		case <-r.dirty:
@@ -809,6 +857,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	}
 
 	lv := &live{eng: eng, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol, x: x, plan: plan}
+	previousPlane := *pl
 	for pass := 0; ; pass++ {
 		cfg, err := m.d.DataPlane.Compile(x, plan, localDNS)
 		if err != nil {
@@ -891,5 +940,6 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if (*pl).dead() || ctx.Err() != nil {
 		return fail(errors.New("connection ended during verification"), CodeVerifyFailed)
 	}
+	lv.reused = previousPlane == *pl
 	return lv, nil
 }

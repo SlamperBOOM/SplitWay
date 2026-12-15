@@ -30,18 +30,24 @@ var TunPrefix6 = netip.MustParsePrefix(tunIPv6).Masked()
 
 // Input is everything the compiler needs for one connection.
 type Input struct {
-	Exit     engine.Exit
-	Plan     policy.Plan
-	LocalDNS []netip.Addr // the physical network's resolvers, for names the policy bypasses (FR-014)
-	RuleDir  string       // absolute directory of the rule-set files (WriteRuleSets); unused in mode off
+	ProxyStats bool // request the private stats pipe for proxy exits only
+	Exit       engine.Exit
+	Plan       policy.Plan
+	LocalDNS   []netip.Addr // the physical network's resolvers, for names the policy bypasses (FR-014)
+	RuleDir    string       // absolute directory of the rule-set files (WriteRuleSets); unused in mode off
 }
 
+// No token, port or session ID here: the inherited pipes are process-local,
+// and the same connection must compile to identical bytes for plane reuse.
+const proxyStatsConfig = `{"v2ray_api":{"listen":"splitway-stdio","stats":{"enabled":true,"outbounds":["vpn"]}}}`
+
 type config struct {
-	Log       logCfg    `json:"log"`
-	DNS       dnsCfg    `json:"dns"`
-	Inbounds  []inbound `json:"inbounds"`
-	Outbounds []any     `json:"outbounds"` // outbound or an exit's raw json.RawMessage
-	Route     routeCfg  `json:"route"`
+	Log          logCfg          `json:"log"`
+	DNS          dnsCfg          `json:"dns"`
+	Inbounds     []inbound       `json:"inbounds"`
+	Outbounds    []any           `json:"outbounds"` // outbound or an exit's raw json.RawMessage
+	Route        routeCfg        `json:"route"`
+	Experimental json.RawMessage `json:"experimental,omitempty"`
 }
 
 type logCfg struct {
@@ -180,6 +186,9 @@ func Compile(in Input) ([]byte, error) {
 		Outbounds: []any{vpn, outbound{Type: "direct", Tag: "bypass"}},
 		Route:     routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
 	}
+	if in.ProxyStats && len(x.Outbound) > 0 {
+		c.Experimental = json.RawMessage(proxyStatsConfig)
+	}
 	// Route exit networks before list-based bypass and before whitelist fallback.
 	// Keep the IPv6 rejection ahead of any rule that could otherwise tunnel it.
 	if in.Plan.Mode != rules.Off {
@@ -205,4 +214,23 @@ func Compile(in Input) ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+// withoutStats only strips the exact extension produced by Compile. Preserve
+// opaque outbound options, including numeric values, as raw JSON.
+func withoutStats(raw []byte) []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	ext, err := json.Marshal(fields["experimental"])
+	if err != nil || string(ext) != proxyStatsConfig {
+		return nil
+	}
+	delete(fields, "experimental")
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return nil
+	}
+	return b
 }

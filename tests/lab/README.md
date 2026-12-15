@@ -1,26 +1,30 @@
 # Writing a Windows VM test for SplitWay
 
-Design the default run so the tester prepares a disposable VM, pastes one command
-and leaves it unattended. The script checks the outcome, restores temporary state
-and writes a report on the host. Include enough detail to explain the result without the console.
+Give the tester **one unattended command in a prepared VM**. The runner checks
+the result, restores temporary state and writes evidence to the host even on failure.
 
-Use [run-009.ps1](run-009.ps1) as the example for new scripts. Older scenarios
-have their own arguments, exit codes and reporting formats. Preserve their existing
-commands when adding an unattended mode.
+## Start here
 
-## Portable core regression tests (008)
+| What are you testing? | Starting point | Entry point |
+| --- | --- | --- |
+| A build already installed | Ready snapshot with the expected service and test data | [009](run-009.ps1) checks the installed client. Verify its identity and version before changing state. |
+| A new client build or its installation | Clean snapshot without SplitWay | [011 host preparation](prepare-011-client.ps1) creates the EXE. [011 guest runner](run-011-client.ps1) installs it through `-InstallerPath` and runs the checks. |
+| A repeat on that exact installation | Same verified service, UI and engines, VPN disconnected | [011 guest runner](run-011-client.ps1) accepts `-UseInstalled` instead of `-InstallerPath`. Exclude installation from the result. |
 
-On the host, run the seven `test-*.ps1` fixture scripts in this directory
-individually with Windows PowerShell 5.1. They use synthetic inputs.
+For a new feature, reuse the **structure** of these scripts. Choose your own
+version, inputs, paths, checks and hashes. The 011 preparation helper depends on
+a specific offline kit. A fresh checkout can use the regular build described
+below. Existing 008 packaging in the guest is specific to that historical suite.
+Preserve existing commands when maintaining older tests.
 
-For a disposable guest, stage [run-008.ps1](run-008.ps1), its 008 helpers,
-run-004.ps1, run-dns.ps1 and run-backup.ps1 under `Lab\run\008\`.
-The clean install scenario expects copies of the three JSON files from
-[the v1 fixtures](../../internal/policy/testdata/v1/) beside the scripts.
-Prefix each filename with `v1-` and preserve the original bytes. Keep the
-test VPN profiles, proxy-links.txt and subscription-url.txt in the lab root.
-The clean installer and upgrade kit are pinned to specific 1.0.1 artifacts.
-Verify the build and update its SHA-256 values before testing a new candidate.
+| File to create in `tests/lab/` | Responsibility |
+| --- | --- |
+| `run-<feature>.ps1` | Guest entry point with `-VM`, `-LabRoot` and any required file arguments. Validate, run, clean up and report. |
+| `test-<feature>.ps1` | Host tests with synthetic inputs. Exercise success, failure and missing evidence without touching the service or network. [Example](test-011-client.ps1). |
+| `prepare-<feature>.ps1` | When a build needs staging, prepare it on the Windows host, verify the files, then print the complete guest command. |
+
+The local files `HANDOFF.md` and `docs/test-lab.md` may provide machine-specific
+paths and example commands. This guide applies even when those files are absent.
 
 ## 1. Decide what would prove the feature works
 
@@ -71,11 +75,58 @@ changes, firewall tests and packet capture. Use a dedicated test profile. Run
 desktop checks as the signed-in user and elevated checks from an already elevated
 shell. Test the installed version directly unless installation is part of the test.
 
-If the test installs a build, require `-InstallerPath`, verify the expected version,
-and copy the installer to a unique local directory in the guest. Programs running
-as another account may not see `\\tsclient`. For those programs use a short local
-`-File` command. [run-backup.ps1](run-backup.ps1) shows how to stay within the
+Programs running as another account may not see `\\tsclient`. For those programs
+use a short local `-File` command. [run-backup.ps1](run-backup.ps1) shows how to stay within the
 1,024-character limit of `CreateProcessWithLogonW` and verify the child identity.
+
+### When the guest needs a new build
+
+**On the Windows host**
+
+1. Select the intended version explicitly. With the release prerequisites and
+   pinned engines ready, run [installer/build.ps1](../../installer/build.ps1)
+   with `-Version` and a fresh `-OutputDirectory`. From a clean checkout with
+   internet access, [build-installer.bat](../../build-installer.bat) accepts the
+   version as its first argument. It replaces `installer/out`. Preserve any
+   existing build you need before using that path.
+2. Deliver the standard **SplitwaySetup.exe** produced from
+   [Splitway.wxs](../../installer/Splitway.wxs) and [Bundle.wxs](../../installer/Bundle.wxs).
+   Even an offline preparation helper must produce this WiX Burn bundle.
+   Never install the client on the host.
+3. Write the build metadata in the preparation script. The standard build
+   removes its temporary `bin` directory and does not create `build.json`.
+   For a runner modelled on 011, populate the fields below from the same
+   build. Stage the EXE, metadata and helpers together with the runner.
+4. If Windows MCP blocks packaging, report the failed step and provide a separate
+   host preparation command for normal Windows PowerShell. A successful
+   `-CheckOnly`, a partial MSI or an older EXE in `installer/out` does not prove
+   the requested bundle exists. Mark the guest command as conditional until the
+   host preparation succeeds.
+
+| Field in the 011 example | Where to get it |
+| --- | --- |
+| `version` | Explicit target version. Check the finished EXE's `ProductVersion` against it. |
+| `installerSha256` | SHA-256 of the final `SplitwaySetup.exe`. |
+| `serviceSha256`, `uiSha256` | Save the two `SHA256=` values printed by [Assert-ReleaseBinary](../../installer/toolchain.ps1) for the service and UI before cleanup, or hash the exact prebuilt files used during offline packaging. |
+| `coreSha256` | The `splitway-core.exe` entry under `binaries` in [engines.lock](../../engines/engines.lock). The upstream ZIP has a different hash. |
+
+**Inside the disposable Windows 11 x64 guest**
+
+1. For a fresh install, reject an existing installation or running client.
+   Require an absolute `-InstallerPath` to `SplitwaySetup.exe` via the redirected
+   drive. Use a separate explicit mode for a retest or upgrade.
+2. Copy the EXE into a unique local directory restricted to administrators and
+   SYSTEM. Check the local copy's `ProductVersion` and SHA-256 against the
+   expected build before launching it. Reject missing or mismatched values.
+   Never compile the client, run WiX or invoke the inner MSI with `msiexec` in
+   a new guest test.
+3. Start the staged EXE with `/quiet /norestart` from an already elevated shell.
+   Set a timeout, record the native exit code and stop on failure. Keep raw
+   setup logs in the guest and remove temporary files in `finally`.
+4. Wait for `splitway-svc` to be running with a PID. Check its executable, the
+   IPC server PID and the version returned by `hello`. Verify the expected file
+   hashes and disconnected state before sending profile data. A successful
+   installer exit alone cannot establish that the service is ready.
 
 ## 4. Bound the work and clean up
 
@@ -94,6 +145,24 @@ as another account may not see `\\tsclient`. For those programs use a short loca
   another independent run.
 
 ## 5. Measure network behavior when relevant
+
+Changes to routing or the privileged service require a leak test. Observe both
+a tunneled and a bypassed destination on the expected interfaces. Confirm that
+the capture can see the control traffic before relying on any zero count. Stop
+only a capture you started and still own.
+
+For a runner that identifies its `pktmon` session by an ETL file, use a unique
+file name and file-backed logging (`--log-mode circular`) on every attempt.
+The `memory` mode can leave that name unavailable during the ownership check.
+Confirm the name after startup and again before stopping. If ownership is
+uncertain, do not issue a global stop. Fail the check, flag any unconfirmed
+stop in the report and tell the operator to check `pktmon status` in the guest.
+Report file cleanup separately. Test ownership loss and the retry with mocks.
+
+After a live rule edit, wait for `policy.applied` and allow the engine to reload
+its rule files before measuring the next request. For example, 011 waits for two
+more fresh samples in the same session. End the measurement window before
+converting captures so that processing time cannot inflate the byte count.
 
 Start capture before connecting with a cold DNS cache. In Hyper-V, `pktmon`
 with `--comp nics` and filtering by physical source address can avoid an empty
@@ -135,11 +204,19 @@ or a run with no checks cannot establish success.
 
 On the host, parse every staged script with the target PowerShell version and test
 safe parts with fixtures. Check a passing case, a failing case and missing evidence.
-Compare the staged files with the sources. Keep live VM checks out of PR CI.
+Compare source and staged script SHA-256 values, including helpers. For installation,
+test rejection of the wrong version, a wrong hash, a relative path and a raw MSI.
+Simulate a service startup timeout. Keep live VM checks out of PR CI.
 
-Give the tester the required snapshot, inputs, shell privileges, known side effects
-and one command with absolute paths for the script and every input. For example,
-if the host lab is at `D:\Lab`, stage all four scripts
+Before handoff, state which machine runs each command. Supply a host command
+only when preparation is still needed. Give the guest a complete copyable command
+with `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File`.
+Use absolute UNC paths for the script, lab root, installer and other files, so
+the working directory does not matter. Keep secrets in the lab input files.
+
+Name the snapshot, version, required inputs, shell privileges and lasting changes.
+
+For **an installed build**, if the host lab is at `D:\Lab`, stage all four scripts
 ([runner](run-009.ps1), [backup](run-backup.ps1), [DNS](run-dns.ps1) and
 [routes](run-004.ps1)) under `run\009`. Use a disposable standalone Hyper-V guest
 with the test service running, VPN disconnected, a test AmneziaWG profile and the
@@ -151,7 +228,36 @@ inside the guest.
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '\\tsclient\D\Lab\run\009\run-009.ps1' -VM -LabRoot '\\tsclient\D\Lab'
 ```
 
-After the run, match the newest report to the intended feature, suite and build.
+For **a clean installation**, this example assumes the 011 host helper has
+prepared the 1.0.12 kit, including `build.json`, under `D:\Lab`. Use a standalone
+Hyper-V guest outside a domain, with a physical IPv4 default route, VPN off,
+`pktmon` idle and the host D drive redirected. In `-LabRoot`, supply one HTTPS
+subscription URL in `subscription-url.txt`. If that file is absent, the runner uses
+the first link in `proxy-links.txt`. Use elevated Windows PowerShell 5.1.
+The client stays installed after the run.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '\\tsclient\D\Lab\run\011-client-1.0.12\run-011-client.ps1' -VM -LabRoot '\\tsclient\D\Lab' -InstallerPath '\\tsclient\D\Lab\run\011-client-1.0.12\SplitwaySetup.exe'
+```
+
+When the tester reports completion, open the `CustomVPNClient-lab` project via
+Windows MCP. Select the latest matching `run\<feature[-version]>\runs\<id>\`
+by time, mode, suite, script revision and build. If the report is absent, identify the last stage
+with a log. An installation failure leaves the feature checks untested.
 Read the stage logs, including skipped checks and cleanup. Report what passed,
 what failed and what remains unverified. Keep the run IDs distinct when a focused
 rerun supplements an earlier run.
+
+## Portable core regression tests (008)
+
+On the host, run the relevant 008 fixture scripts individually with Windows
+PowerShell 5.1. They use synthetic inputs.
+
+For a disposable guest, stage [run-008.ps1](run-008.ps1), its 008 helpers,
+run-004.ps1, run-dns.ps1 and run-backup.ps1 under `Lab\run\008\`.
+The clean install scenario expects copies of the three JSON files from
+[the v1 fixtures](../../internal/policy/testdata/v1/) beside the scripts.
+Prefix each filename with `v1-` and preserve the original bytes. Keep the
+test VPN profiles, proxy-links.txt and subscription-url.txt in the lab root.
+The clean installer and upgrade kit are pinned to specific 1.0.1 artifacts.
+Verify the build and update its SHA-256 values before testing a new candidate.

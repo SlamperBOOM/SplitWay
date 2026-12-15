@@ -2,13 +2,13 @@
   "engines": [
     {
       "name": "sing-box",
-      "version": "1.14.4",
+      "version": "1.14.4-splitway.1",
       "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-windows-amd64.zip",
       "sha256": "99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df",
       "license": "GPL-3.0-or-later (with name-use clause); separate process only",
-      "extract": "zip",
+      "extract": "stats",
       "binaries": {
-        "sing-box.exe": "8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9",
+        "splitway-core.exe": "546c60ad4b7061e7992318e62ce523b4da8482472134faf45516ff8230429303",
         "libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928"
       },
       "source": [
@@ -17,7 +17,7 @@
           "sha256": "0958ccd23b1ea9a141d715d15478b1e040fd04bcca19d8ff5529636b1b753e18"
         }
       ],
-      "note": "Hashes from the artifact the user downloaded 2026-11-11; fetched and verified by tools/fetchengines 2026-11-11. Build tags include with_wireguard and with_openvpn; no AmneziaWG"
+      "note": "The ZIP supplies only libcronet.dll. Build splitway-core.exe from the source pin with Go 1.27.3 and tools/build-singbox-stats.ps1. The private stats transport replaces experimental/v2rayapi/server.go (SHA-256 b27975299157bc6ecdc6bc284db449a61689e76cec0ed5de04f914e913d1666a)."
     },
     {
       "name": "openvpn",

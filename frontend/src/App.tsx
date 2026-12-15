@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, message, on, type ErrorInfo, type Link, type Profile, type ReleaseOffer, type Status as SessionStatus } from "./api";
+import { api, message, on, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic } from "./api";
+import { idle, SessionFeed } from "./traffic";
 import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
@@ -60,13 +61,12 @@ function ReleaseActions({ offer, dialog, onDismiss }: { offer: ReleaseOffer; dia
   );
 }
 
-const idle: SessionStatus = { state: "Disconnected", bytesUp: 0, bytesDown: 0, attempt: 0 };
-
 export function App() {
   useLang(); // a language change re-renders the whole window
   const [link, setLink] = useState<Link>({ up: false });
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [status, setStatus] = useState<SessionStatus>(idle);
+  const [status, setStatus] = useState(idle);
+  const [session] = useState(() => new SessionFeed(setStatus));
   // lastError stays visible until the user dismisses it (data-model: Failed is transient).
   const [error, setError] = useState<string>();
   const [startError, setStartError] = useState<string>();
@@ -96,19 +96,35 @@ export function App() {
   const refresh = useCallback(async () => {
     const id = ++refreshId.current;
     try {
-      const [ps, st, set] = await Promise.all([api.listProfiles(), api.status(), api.getSettings()]);
+      const [ps, set] = await Promise.all([api.listProfiles(), api.getSettings(), session.refresh(api.status)]);
       if (id !== refreshId.current) return;
       setProfiles(ps);
-      setStatus(st);
       setLanguage(set.language);
       setLoaded(true);
     } catch {
       /* the link banner explains an unreachable service */
     }
-  }, []);
+  }, [session]);
 
   useEffect(() => {
-    void api.link().then(setLink);
+    let lastLink: Link | undefined;
+    let active = true;
+    const updateLink = (l: Link) => {
+      // A start the GUI asked for ran out of time: say so next to the button (T142).
+      if (lastLink?.starting && !l.starting && !l.up) setStartError(t("app.startTimeout"));
+      if (l.starting || l.up) setStartError(undefined);
+      if (!l.up) {
+        ++refreshId.current;
+        session.reset();
+        setLoaded(false);
+        setAdd(undefined);
+      } else if (!lastLink?.up) {
+        // Down and up can arrive in one React batch during a fast redial.
+        void refresh();
+      }
+      lastLink = l;
+      setLink(l);
+    };
     const refreshRelease = () => void api.release().then(setRelease, () => undefined);
     const showActivatedRelease = () => void api.takeReleaseActivation().then((offer) => {
       if (offer) setReleaseDialog(offer);
@@ -116,40 +132,33 @@ export function App() {
     const offs = [
       on("release.changed", refreshRelease),
       on("release.opened", showActivatedRelease),
-      on<Link>("service.link", (l) =>
-        setLink((prev) => {
-          // A start the GUI asked for ran out of time: say so next to the button (T142).
-          if (prev.starting && !l.starting && !l.up) setStartError(t("app.startTimeout"));
-          if (l.starting || l.up) setStartError(undefined);
-          return l;
-        }),
-      ),
-      on<SessionStatus & { error?: ErrorInfo }>("session.state", (e) => {
-        setStatus((s) => ({ ...s, state: e.state, profileId: e.profileId, attempt: e.attempt, lastError: e.error ?? s.lastError }));
+      on<Link>("service.link", updateLink),
+      on<SessionState>("session.state", (e) => {
+        if (lastLink && !lastLink.up) return;
+        session.state(e);
         // Reconnect attempt errors are shown in the Reconnecting banner, not as a failure.
         if (e.error && e.state !== "Reconnecting") setError(errorText(e.error.code, e.error.message));
         if (e.state === "Connected") {
           setError(undefined);
-          void api.status().then(setStatus); // the event has no start time; the session timer needs it
+          void session.refresh(api.status).catch(() => undefined); // the event has no start time
         }
       }),
-      on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => setStatus((s) => ({ ...s, ...t }))),
+      on<Traffic>("session.traffic", (reading) => {
+        if (lastLink?.up) session.traffic(reading);
+      }),
       on<{ from: string; to: string }>("session.failover", setFailover),
     ];
+    void api.link().then((l) => {
+      if (active && !lastLink) updateLink(l);
+    });
     refreshRelease();
     showActivatedRelease();
-    return () => offs.forEach((off) => off());
-  }, []);
-
-  useEffect(() => {
-    if (!link.up) {
-      setLoaded(false);
-      setAdd(undefined);
-      return;
-    }
-    void refresh();
-    return () => { ++refreshId.current; };
-  }, [link.up, refresh]);
+    return () => {
+      active = false;
+      ++refreshId.current;
+      offs.forEach((off) => off());
+    };
+  }, [refresh, session]);
 
   // Clipboard offer (US4): checked when the window gains focus; nothing is sent until "Import".
   const [clip, setClip] = useState<{ kind: "offer" | "done" | "error"; text: string }>();

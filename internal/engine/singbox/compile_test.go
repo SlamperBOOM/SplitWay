@@ -26,7 +26,7 @@ const goldenDir = "../../../tests/testdata/golden/singbox"
 
 // pinnedBinary is the sing-box fetched by tools/fetchengines; tests use it for `sing-box check`
 // when present.
-const pinnedBinary = "../../../engines/bin/sing-box/sing-box.exe"
+const pinnedBinary = "../../../engines/bin/sing-box/splitway-core.exe"
 
 func addrs(s ...string) []netip.Addr {
 	out := make([]netip.Addr, len(s))
@@ -243,6 +243,7 @@ func TestCompileAcceptedBySingBox(t *testing.T) {
 		t.Skip("pinned sing-box not fetched (go run ./tools/fetchengines)")
 	}
 	for name, in := range cases {
+		in.ProxyStats = true
 		in.RuleDir = t.TempDir() // the rule-set files must exist for the check
 		if err := WriteRuleSets(in.RuleDir, in.Plan); err != nil {
 			t.Fatal(err)

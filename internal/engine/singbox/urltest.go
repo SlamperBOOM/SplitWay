@@ -30,7 +30,7 @@ type Target = engine.LatencyTarget
 // as outbounds and asks its Clash API for one URL test each. The instance listens only on
 // loopback, behind a random secret, and lives for one check.
 type Tester struct {
-	Bin     string // pinned sing-box.exe
+	Bin     string // pinned splitway-core.exe
 	WorkDir string // service-owned: the config holds the profiles' user ids and passwords
 	// Bind names the physical adapter proxy outbounds dial from, so a check while connected
 	// does not run through the tunnel; "" lets sing-box find the default adapter, nil binds

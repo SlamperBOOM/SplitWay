@@ -9,7 +9,7 @@
 #   2. Connected with the kill switch within 10 s; tunneled 1.1.1.1 shows another address.
 #   3. Blacklist rule www.cloudflare.com goes direct (own address).
 #   4. A request bound to the physical NIC is blocked (kill switch).
-#   5. sing-box.exe killed: the session reconnects and tunnels again within 30 s.
+#   5. data plane killed: the session reconnects and tunnels again within 30 s.
 # Writes <lab>\results\proxy-<time>.txt. The imported profiles are deleted and the Default
 # policy is restored at the end.
 $ErrorActionPreference = 'Continue'
@@ -129,13 +129,20 @@ try {
         $leak = Ip 'https://1.1.1.1/cdn-cgi/trace' @('--interface', $nic)
         Check 'request bound to the physical NIC blocked' ($leak -like 'FAILED*') $leak
 
-        # --- 5 the proxy runs inside sing-box: kill it
-        Stop-Process -Name 'sing-box' -Force -ErrorAction SilentlyContinue
+        # --- 5 restart only the data plane owned by the installed test service
+        $service = Get-CimInstance Win32_Service -Filter "Name='splitway-svc'"
+        $dir = Join-Path $env:ProgramFiles 'Splitway\engines\sing-box'
+        $images = @((Join-Path $dir 'splitway-core.exe'), (Join-Path $dir 'sing-box.exe'))
+        $child = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($service.ProcessId)" | Where-Object { $_.ExecutablePath -in $images })
+        if ($child.Count -ne 1) { throw 'Expected one active data plane' }
+        $engine = Get-Process -Id $child[0].ProcessId -ErrorAction Stop
+        if ($engine.Path -ne $child[0].ExecutablePath) { throw 'Unexpected engine image' }
+        $engine.Kill()
         $t0 = Get-Date
         Start-Sleep -Milliseconds 500
         $s = WaitSession @('Connected', 'Disconnected') 30
         $after = if ($s.state -eq 'Connected') { Ip 'https://1.1.1.1/cdn-cgi/trace' } else { '' }
-        Check 'sing-box killed: reconnected and tunneling within 30 s' ($s.state -eq 'Connected' -and $after -ne $own -and $after -notlike 'FAILED*') ('{0} {1} after {2:N1} s' -f $s.state, $after, ((Get-Date) - $t0).TotalSeconds)
+        Check 'data plane killed: reconnected and tunneling within 30 s' ($s.state -eq 'Connected' -and $after -ne $own -and $after -notlike 'FAILED*') ('{0} {1} after {2:N1} s' -f $s.state, $after, ((Get-Date) - $t0).TotalSeconds)
         $null = Rpc 'session.disconnect'
         $null = WaitSession @('Disconnected') 20
     }

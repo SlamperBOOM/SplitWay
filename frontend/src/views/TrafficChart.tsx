@@ -1,12 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { formatBytes, on, type State } from "../api";
+import { formatBytes, on, type State, type Traffic } from "../api";
+import { appendTraffic, sampleLifetime, WINDOW, type History, type Sample } from "../traffic";
 import { t } from "../i18n";
 
-const WINDOW = 300; // samples kept: 5 minutes at the service's one traffic event per second
 const H = 64; // plot height
 const PAD = 6; // room above the top grid line for the received line's stroke
-
-type Sample = { down: number; up: number }; // bytes in the second before the event
 
 const rate = (n: number) => `${formatBytes(n)}${t("unit.perSecond")}`;
 
@@ -23,10 +21,17 @@ const ago = (i: number, n: number) => {
   return s === 0 ? t("chart.now") : s < 60 ? t("chart.secAgo", { s }) : t("chart.minAgo", { m: Math.floor(s / 60), s: s % 60 });
 };
 
+interface Props {
+  state: State;
+  totals?: { down: number; up: number };
+  proxy?: Traffic;
+}
+
 /** Received and sent speed over the last five minutes of this session. */
-export function TrafficChart({ state, totals }: { state: State; totals?: { down: number; up: number } }) {
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const last = useRef<{ bytesUp: number; bytesDown: number } | undefined>(undefined);
+export function TrafficChart({ state, totals: nativeTotals, proxy }: Props) {
+  const [{ samples }, setHistory] = useState<History>({ samples: [] });
+  const [expired, setExpired] = useState(false);
+  const isProxy = !!proxy;
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(600);
   const [hover, setHover] = useState<number>();
@@ -39,27 +44,47 @@ export function TrafficChart({ state, totals }: { state: State; totals?: { down:
     return () => ro.disconnect();
   }, []);
 
-  useEffect(
-    () =>
-      on<{ bytesUp: number; bytesDown: number }>("session.traffic", (t) => {
-        const prev = last.current;
-        last.current = t;
-        // Counters that go back mean a new session (a reconnect restarts them): start a new history.
-        if (!prev || t.bytesUp < prev.bytesUp || t.bytesDown < prev.bytesDown) setSamples([]);
-        else setSamples((h) => [...h.slice(1 - WINDOW), { down: t.bytesDown - prev.bytesDown, up: t.bytesUp - prev.bytesUp }]);
-      }),
-    [],
-  );
-
-  // A session that ends takes its history with it.
+  // Keep the original one-event-per-second stream for AmneziaWG and OpenVPN.
   useEffect(() => {
-    if (state === "Disconnected" || state === "Failed" || state === "Connecting") {
-      last.current = undefined;
-      setSamples([]);
-    }
-  }, [state]);
+    if (isProxy) return;
+    return on<Traffic>("session.traffic", (reading) => {
+      if (!reading.trafficEpoch) setHistory((h) => appendTraffic(h, reading));
+    });
+  }, [isProxy]);
 
-  const live = state === "Connected" || state === "Reconnecting";
+  // App has already matched proxy samples to the current session. Use the
+  // same snapshot for rates and totals, including the first one on startup.
+  useLayoutEffect(() => {
+    const clear = () => {
+      setHistory({ samples: [] });
+      setHover(undefined);
+    };
+    if (!proxy) {
+      if (state !== "Connected" && state !== "Reconnecting") clear();
+      return;
+    }
+    const expire = () => {
+      clear();
+      setExpired(true);
+    };
+    const remaining = state === "Connected" ? sampleLifetime(proxy, Date.now()) : 0;
+    if (!remaining) {
+      expire();
+      return;
+    }
+    setExpired(false);
+    setHistory((h) => appendTraffic(h, proxy));
+    const timer = window.setTimeout(expire, remaining);
+    return () => window.clearTimeout(timer);
+  }, [state, isProxy, proxy?.trafficEpoch, proxy?.trafficState, proxy?.sampledAt]);
+
+  const live = state === "Connected" || (!isProxy && state === "Reconnecting");
+  const placeholder = !live ? t("chart.appears")
+    : !proxy ? t("chart.waiting")
+    : expired ? t("chart.unavailable")
+    : proxy.trafficState === "waiting" ? t("chart.firstSample") : t("chart.measuring");
+  const totals = !proxy ? nativeTotals
+    : live && !expired && proxy.trafficState === "available" ? { down: proxy.bytesDown, up: proxy.bytesUp } : undefined;
   const n = samples.length;
   const now = samples[n - 1];
   const top = niceMax(Math.max(1024, ...samples.map((s) => Math.max(s.down, s.up))));
@@ -68,6 +93,7 @@ export function TrafficChart({ state, totals }: { state: State; totals?: { down:
   const line = (k: keyof Sample) => samples.map((s, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(s[k]).toFixed(1)}`).join("");
   const peak = Math.max(0, ...samples.map((s) => s.down));
   const shown = hover !== undefined ? samples[hover] : undefined;
+  const at = shown && hover !== undefined ? hover : n - 1;
 
   const pick = (e: PointerEvent<SVGSVGElement>) => {
     if (n < 2) return;
@@ -78,14 +104,12 @@ export function TrafficChart({ state, totals }: { state: State; totals?: { down:
 
   // Keyboard reading of the history: the plot is a slider over the samples, the newest last.
   const step = (e: KeyboardEvent<SVGSVGElement>) => {
-    const at = hover ?? n - 1;
     const to = { ArrowLeft: at - 1, ArrowRight: at + 1, PageUp: at - 30, PageDown: at + 30, Home: 0, End: n - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     setHover(Math.min(n - 1, Math.max(0, to)));
   };
   const readable = live && n >= 2;
-  const at = hover ?? n - 1;
   const spoken = readable ? t("chart.spoken", { when: ago(at, n), down: rate(samples[at].down), up: rate(samples[at].up) }) : "";
 
   return (
@@ -121,7 +145,7 @@ export function TrafficChart({ state, totals }: { state: State; totals?: { down:
                 onFocus: () => setHover(n - 1),
                 onBlur: () => setHover(undefined),
               }
-            : { role: "img", "aria-label": live ? t("chart.waiting") : t("chart.appears") })}
+            : { role: "img", "aria-label": placeholder })}
           onPointerMove={pick}
           onPointerLeave={(e) => document.activeElement !== e.currentTarget && setHover(undefined)}
         >
@@ -132,14 +156,14 @@ export function TrafficChart({ state, totals }: { state: State; totals?: { down:
               <path className="down-area" d={`${line("down")}L${x(n - 1)} ${PAD + H}L${x(0)} ${PAD + H}Z`} />
               <path className="down-line" d={line("down")} />
               <path className="up-line" d={line("up")} />
-              {hover !== undefined && <line className="cursor" x1={x(hover)} x2={x(hover)} y1={PAD} y2={PAD + H} />}
+              {shown && hover !== undefined && <line className="cursor" x1={x(hover)} x2={x(hover)} y1={PAD} y2={PAD + H} />}
               <text className="axis" x={4} y={PAD + 13}>
                 {rate(top)}
               </text>
             </>
           ) : (
             <text className="axis" x={w / 2} y={PAD + H / 2} textAnchor="middle" dominantBaseline="middle">
-              {live ? t("chart.waiting") : t("chart.appears")}
+              {placeholder}
             </text>
           )}
           <text className="axis" x={0} y={PAD + H + 15}>

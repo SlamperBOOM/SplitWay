@@ -35,7 +35,7 @@ function Expect([string]$what, [string]$got, [string]$want, [string]$label) {
     Log ("{0} {1}: {2} (want {3} = {4})" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $got, $label, $want)
 }
 function Leftovers {
-    $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
+    $p = @(Get-Process splitway-core, sing-box, openvpn -ErrorAction SilentlyContinue).Count
     $tun = [bool](Get-NetAdapter -Name Splitway-Rules -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun"
 }

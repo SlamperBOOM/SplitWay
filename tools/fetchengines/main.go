@@ -1,6 +1,7 @@
 // Command fetchengines downloads every entry of engines/engines.lock into
 // engines/bin/<name>/, verifies SHA-256, and extracts the pinned binaries from zip archives or
-// from an MSI administrative extract. It fails on any mismatch and skips files already verified.
+// from an MSI administrative extract. The stats core is built separately from source.
+// It fails on any mismatch and skips files already verified.
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -100,6 +102,8 @@ func download(client *http.Client, url, dst, want string) error {
 // msiexec.
 func unpack(artifact, dir string, e engine.LockEntry, admin func(msi, target string) error) error {
 	switch e.Extract {
+	case "stats":
+		return unpackStats(artifact, dir, e, buildStats)
 	case "zip":
 		return unpackZip(artifact, dir, e.Binaries)
 	case "msi":
@@ -108,7 +112,48 @@ func unpack(artifact, dir string, e engine.LockEntry, admin func(msi, target str
 		}
 		return unpackMSI(artifact, dir, e.Binaries, admin)
 	}
-	return fmt.Errorf("extract must be \"zip\" or \"msi\" when binaries are set, got %q", e.Extract)
+	return fmt.Errorf("extract must be \"zip\", \"stats\" or \"msi\" when binaries are set, got %q", e.Extract)
+}
+
+// The release ZIP supplies only libcronet.dll. Build the modified core from
+// pinned sources and verify it before replacing any previously working copy.
+func unpackStats(archive, dir string, e engine.LockEntry, build func(string) error) error {
+	const core = "splitway-core.exe"
+	want := strings.ToLower(e.Binaries[core])
+	dll := e.Binaries["libcronet.dll"]
+	if e.Name != "sing-box" || len(e.Binaries) != 2 || len(want) != 64 || len(dll) != 64 {
+		return errors.New("expected sha256 pins for splitway-core.exe and libcronet.dll")
+	}
+	if err := unpackZip(archive, dir, map[string]string{"libcronet.dll": dll}); err != nil {
+		return err
+	}
+	dst := filepath.Join(dir, core)
+	if engine.HashFile(dst) == want {
+		return nil
+	}
+	tmp, err := os.MkdirTemp(dir, ".stats-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := build(tmp); err != nil {
+		return err
+	}
+	built := filepath.Join(tmp, core)
+	if got := engine.HashFile(built); got != want {
+		return fmt.Errorf("%s: sha256 mismatch after build: got %s, want %s", core, got, want)
+	}
+	return os.Rename(built, dst)
+}
+
+func buildStats(dir string) error {
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+		"-File", "tools/build-singbox-stats.ps1", "-Destination", dir) // #nosec G204 -- fixed repository script, private build directory
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("build splitway-core.exe: %w", err)
+	}
+	return nil
 }
 
 // zipMatch: a key with a folder must equal the member path; a bare base name (001 entries)

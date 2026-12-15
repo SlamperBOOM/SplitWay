@@ -111,3 +111,67 @@ func TestUnpackNeedsExtract(t *testing.T) {
 		t.Error("binaries without extract accepted")
 	}
 }
+
+func TestStatsCore(t *testing.T) {
+	archive := makeZip(t, map[string]string{
+		"upstream/libcronet.dll":     "dll",
+		"upstream/sing-box.exe":      "stock",
+		"upstream/splitway-core.exe": "fake",
+	})
+	e := engine.LockEntry{Name: "sing-box", Extract: "stats", Binaries: map[string]string{
+		"libcronet.dll": sum("dll"), "splitway-core.exe": sum("built"),
+	}}
+	dir := t.TempDir()
+	core := filepath.Join(dir, "splitway-core.exe")
+	stock := filepath.Join(dir, "sing-box.exe")
+	if err := os.WriteFile(stock, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	builds := 0
+	build := func(out string) error {
+		builds++
+		return os.WriteFile(filepath.Join(out, "splitway-core.exe"), []byte("built"), 0o600)
+	}
+	for i := 0; i < 2; i++ {
+		if err := unpackStats(archive, dir, e, build); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := engine.Lock{Engines: []engine.LockEntry{e}}
+	if builds != 1 || engine.HashFile(stock) != sum("keep") {
+		t.Fatal("expected one build without replacing stock binary")
+	}
+	for _, p := range []string{core, filepath.Join(dir, "libcronet.dll")} {
+		if err := lock.VerifyBinary(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Binaries["splitway-core.exe"] = sum("new")
+	if err := unpackStats(archive, dir, e, build); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("unexpected build hash accepted: %v", err)
+	}
+	if engine.HashFile(core) != sum("built") {
+		t.Fatal("failed build replaced previous core")
+	}
+	delete(e.Binaries, "splitway-core.exe")
+	if err := unpackStats(archive, dir, e, build); err == nil {
+		t.Fatal("missing build pin accepted")
+	}
+}
+
+func TestStatsEngineLock(t *testing.T) {
+	lock, err := engine.LoadLock("../../engines/engines.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range lock.Engines {
+		if e.Name == "sing-box" {
+			if e.Extract != "stats" || len(e.Source) != 1 || len(e.Source[0].SHA256) != 64 ||
+				len(e.Binaries["splitway-core.exe"]) != 64 || len(e.Binaries["libcronet.dll"]) != 64 {
+				t.Fatal("expected pinned stats core, source and DLL")
+			}
+			return
+		}
+	}
+	t.Fatal("missing stats engine")
+}

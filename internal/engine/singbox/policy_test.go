@@ -69,3 +69,46 @@ func TestPolicyFilesLifecycle(t *testing.T) {
 		t.Errorf("unexpected no-policy config: %+v", route)
 	}
 }
+
+func TestPolicyFilesProxyStats(t *testing.T) {
+	files := PolicyFiles{Dir: t.TempDir(), ProxyStats: true}
+	in := cases["proxy-blacklist"]
+	a, err := files.Compile(in.Exit, in.Plan, in.LocalDNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := files.Compile(in.Exit, in.Plan, in.LocalDNS)
+	if err != nil || !slices.Equal(a, b) {
+		t.Fatalf("config cannot be reused: %v", err)
+	}
+	var c struct {
+		Experimental struct {
+			API struct {
+				Listen string
+				Stats  struct {
+					Enabled   bool
+					Outbounds []string
+				}
+			} `json:"v2ray_api"`
+		}
+	}
+	if err := json.Unmarshal(a, &c); err != nil {
+		t.Fatal(err)
+	}
+	api := c.Experimental.API
+	if api.Listen != "splitway-stdio" || !api.Stats.Enabled || !slices.Equal(api.Stats.Outbounds, []string{"vpn"}) {
+		t.Fatalf("unexpected stats configuration: %+v", api)
+	}
+
+	for _, name := range []string{"awg-off-local", "ovpn-off-ipv6"} {
+		in := cases[name]
+		got, err := files.Compile(in.Exit, in.Plan, in.LocalDNS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, want := compile(t, in)
+		if !slices.Equal(got, want) {
+			t.Fatalf("stats changed %s config", name)
+		}
+	}
+}

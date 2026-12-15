@@ -1,11 +1,15 @@
 package singbox
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +22,15 @@ import (
 var fakeBin string
 
 func TestMain(m *testing.M) {
+	// Use a real child and redirected pipes for the stats handshake.
+	if len(os.Args) == 2 && os.Args[1] == "stats-child" {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			fmt.Println("unrelated log line")
+			fmt.Println(sc.Text(), "5209 1813")
+		}
+		return
+	}
 	dir, err := os.MkdirTemp("", "sb")
 	if err != nil {
 		panic(err)
@@ -119,5 +132,126 @@ func TestConfigCleanedOnLaunchFailure(t *testing.T) {
 	}
 	if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("secret config left after launch failure")
+	}
+}
+
+func TestSupervisorProxyTraffic(t *testing.T) {
+	s, _ := supervisor(t, "", func() bool { return true })
+	defer s.Stop()
+	s.StartProc = func(string, ...string) (*sidecar.Process, error) {
+		return sidecar.StartProcess(os.Args[0], "stats-child")
+	}
+	_, raw := compile(t, Input{Exit: proxyExit, ProxyStats: true})
+	first, err := s.Start(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up, down, err := s.ProxyTraffic(t.Context(), first); err != nil || up != 5209 || down != 1813 {
+		t.Fatalf("got %d %d %v", up, down, err)
+	}
+	s.Stop()
+	if _, _, err := s.ProxyTraffic(t.Context(), first); err == nil {
+		t.Fatal("read after stop")
+	}
+	next, err := s.Start(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ProxyTraffic(t.Context(), first); err == nil {
+		t.Fatal("old session read new process")
+	}
+	if _, _, err := s.ProxyTraffic(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSupervisorStatsFallback(t *testing.T) {
+	s, _ := supervisor(t, "", func() bool { return true })
+	defer s.Stop()
+	in := cases["proxy-blacklist"]
+	_, plain := compile(t, in)
+	in.ProxyStats = true
+	_, raw := compile(t, in)
+	checks, starts := 0, 0
+	s.Ready = func() bool { return starts > 1 }
+	s.Verify = func(string) error { checks++; return nil }
+	s.StartProc = func(string, ...string) (*sidecar.Process, error) {
+		starts++
+		b, err := os.ReadFile(s.configPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if starts == 1 {
+			if string(b) != string(raw) {
+				t.Fatal("unexpected initial config")
+			}
+			return sidecar.StartProcess(fakeBin, "unsupported")
+		}
+		var expected, actual any
+		if json.Unmarshal(plain, &expected) != nil || json.Unmarshal(b, &actual) != nil || !reflect.DeepEqual(expected, actual) {
+			t.Fatal("fallback changed more than stats")
+		}
+		return sidecar.StartProcess(fakeBin, "start-ok")
+	}
+	exited, err := s.Start(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checks != 2 || starts != 2 {
+		t.Fatalf("checks=%d starts=%d", checks, starts)
+	}
+	if _, _, err := s.ProxyTraffic(t.Context(), exited); err == nil {
+		t.Fatal("invented a fallback sample")
+	}
+	if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("config left after fallback")
+	}
+}
+
+func TestSupervisorStatsNoRetry(t *testing.T) {
+	_, raw := compile(t, Input{Exit: proxyExit, ProxyStats: true})
+	s, _ := supervisor(t, "", func() bool { return false })
+	defer s.Stop()
+	checks := 0
+	s.Verify = func(string) error { checks++; return engine.ErrIntegrity }
+	if _, err := s.Start(t.Context(), raw); !errors.Is(err, engine.ErrIntegrity) || checks != 1 {
+		t.Fatalf("integrity: checks=%d err=%v", checks, err)
+	}
+	checks = 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.Verify = func(string) error { checks++; return nil }
+	s.StartProc = func(string, ...string) (*sidecar.Process, error) {
+		cancel()
+		return sidecar.StartProcess(fakeBin, "unsupported")
+	}
+	if _, err := s.Start(ctx, raw); err == nil || checks != 1 {
+		t.Fatalf("cancellation: checks=%d err=%v", checks, err)
+	}
+}
+
+// Exercise the shipped stdio protocol without changing adapters or routes.
+func TestSupervisorPinnedStats(t *testing.T) {
+	if _, err := os.Stat(pinnedBinary); errors.Is(err, os.ErrNotExist) {
+		t.Skip("pinned core not fetched (go run ./tools/fetchengines)")
+	}
+	lock, err := engine.LoadLock("../../../engines/engines.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSupervisor(pinnedBinary, t.TempDir(), lock)
+	defer s.Stop()
+	s.Ready = func() bool { return true }
+	cfg := `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"vpn"}],"experimental":` + proxyStatsConfig + `}`
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	exited, err := s.Start(ctx, []byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if up, down, err := s.ProxyTraffic(ctx, exited); err != nil || up != 0 || down != 0 {
+			t.Fatalf("idle core: %d %d %v", up, down, err)
+		}
 	}
 }

@@ -63,8 +63,10 @@ func (v *VPN) event(name string, data json.RawMessage) {
 		}
 		v.change(func(s *Snapshot) {
 			v.stateVersion++
-			if ev.State != s.Status.State {
+			v.pendingTraffic = nil
+			if ev.State != s.Status.State || ev.ProfileID != s.Status.ProfileID || ev.TrafficEpoch != s.Status.TrafficEpoch {
 				s.Status.BytesUp, s.Status.BytesDown = 0, 0
+				s.Status.TrafficMeta = ev.TrafficMeta
 			}
 			s.Status.State, s.Status.ProfileID, s.Status.Attempt, s.Status.LastError = ev.State, ev.ProfileID, ev.Attempt, ev.Error
 		})
@@ -74,10 +76,35 @@ func (v *VPN) event(name string, data json.RawMessage) {
 		var ev session.TrafficEvent
 		if json.Unmarshal(data, &ev) == nil {
 			v.mu.Lock()
-			v.snap.Status.BytesUp, v.snap.Status.BytesDown = ev.BytesUp, ev.BytesDown
+			st := &v.snap.Status
+			switch {
+			case ev.TrafficEpoch == "" && st.TrafficEpoch == "":
+				st.BytesUp, st.BytesDown = ev.BytesUp, ev.BytesDown
+			case ev.TrafficEpoch != "" && st.TrafficEpoch == ev.TrafficEpoch && st.State == session.Connected:
+				if mergeTraffic(st, ev) {
+					v.stateVersion++
+				}
+			case ev.TrafficEpoch != "" && !v.snap.synced && st.TrafficEpoch == "" && v.snap.Link.Up:
+				// On a fresh pipe the first event can overtake session.status.
+				v.pendingTraffic = &ev
+			}
 			v.mu.Unlock()
 		}
 	}
+}
+
+// The epoch is checked by the caller before merging any counters.
+func mergeTraffic(st *session.Status, ev session.TrafficEvent) bool {
+	if ev.TrafficState == "available" {
+		if ev.SampledAt.IsZero() || !ev.SampledAt.After(st.SampledAt) {
+			return false
+		}
+	} else if ev.TrafficState == "waiting" && st.TrafficState != "waiting" {
+		return false
+	}
+	st.TrafficMeta = ev.TrafficMeta
+	st.BytesUp, st.BytesDown = ev.BytesUp, ev.BytesDown
+	return true
 }
 
 // refresh reads the session, profiles and settings from the service. It must not run on the
@@ -110,6 +137,9 @@ func (v *VPN) applyRefresh(c *ipc.Client, version uint64, before store.Settings,
 		// A session event may have arrived while we fetched profiles and settings.
 		if version == v.stateVersion {
 			s.Status = fresh.Status
+			if pending := v.pendingTraffic; pending != nil && pending.TrafficEpoch == s.Status.TrafficEpoch && s.Status.State == session.Connected {
+				mergeTraffic(&s.Status, *pending)
+			}
 			v.stateVersion++
 		}
 		// Keep a newer language or mute choice made during settings.get.
@@ -117,6 +147,7 @@ func (v *VPN) applyRefresh(c *ipc.Client, version uint64, before store.Settings,
 			s.Settings = fresh.Settings
 		}
 		s.Profiles = fresh.Profiles
+		v.pendingTraffic = nil
 		s.synced = true
 	})
 }

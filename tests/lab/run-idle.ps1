@@ -63,7 +63,7 @@ try {
         $ui = @(Get-Process splitway-ui -ErrorAction SilentlyContinue | ForEach-Object Id)
         $procs = @{}
         foreach ($p in Get-CimInstance Win32_Process) {
-            $mine = $p.Name -in 'splitway-svc.exe', 'splitway-ui.exe', 'sing-box.exe', 'openvpn.exe'
+            $mine = $p.Name -in 'splitway-svc.exe', 'splitway-ui.exe', 'splitway-core.exe', 'sing-box.exe', 'openvpn.exe'
             # WebView2 runs the GUI in msedgewebview2.exe processes started by splitway-ui.exe.
             if (-not $mine -and $p.Name -eq 'msedgewebview2.exe' -and $p.CommandLine -match 'Splitway|vpnui') { $mine = $true }
             if (-not $mine -and $p.ParentProcessId -in $ui) { $mine = $true }

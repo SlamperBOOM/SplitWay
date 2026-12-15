@@ -61,7 +61,7 @@
         <File Source="$(var.EnginesDir)\engines.lock" KeyPath="yes" />
       </Component>
       <Component Directory="SingBoxDir">
-        <File Source="$(var.EnginesDir)\bin\sing-box\sing-box.exe" KeyPath="yes" />
+        <File Source="$(var.EnginesDir)\bin\sing-box\splitway-core.exe" KeyPath="yes" />
       </Component>
       <Component Directory="SingBoxDir">
         <File Source="$(var.EnginesDir)\bin\sing-box\libcronet.dll" KeyPath="yes" />

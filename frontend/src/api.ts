@@ -6,7 +6,7 @@ import { errorText, t } from "./i18n";
 export type Protocol = "amneziawg" | "openvpn" | "vless" | "vmess" | "trojan" | "shadowsocks" | "hysteria2";
 export const protocolLabel = (p: Profile) =>
   ({ amneziawg: "AmneziaWG", openvpn: "OpenVPN", vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks", hysteria2: "Hysteria2" })[p.protocol];
-/** Proxy protocols run inside sing-box and report no traffic counters (003 US10). */
+/** Proxy protocols use the active sing-box outbound for traffic accounting. */
 export const isProxy = (p?: Profile) => !!p && !["amneziawg", "openvpn"].includes(p.protocol);
 export type State = "Disconnected" | "Connecting" | "Connected" | "Reconnecting" | "Failed";
 
@@ -55,12 +55,29 @@ export interface ErrorInfo {
   message: string;
 }
 
-export interface Status {
+/** Optional on IPC v1. A proxy without this metadata has no usable counters. */
+export interface TrafficMetadata {
+  trafficState?: "waiting" | "available" | "unavailable";
+  trafficEpoch?: string; // unique per successful proxy connection, including reconnects
+  sampledAt?: string; // UTC RFC 3339 timestamp of a successful sample
+}
+
+export interface Traffic extends TrafficMetadata {
+  bytesUp: number;
+  bytesDown: number;
+}
+
+export interface SessionState extends TrafficMetadata {
+  state: State;
+  profileId?: string;
+  attempt: number;
+  error?: ErrorInfo;
+}
+
+export interface Status extends Traffic {
   state: State;
   profileId?: string;
   startedAt?: string;
-  bytesUp: number;
-  bytesDown: number;
   attempt: number;
   lastError?: ErrorInfo;
 }

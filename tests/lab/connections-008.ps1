@@ -267,7 +267,9 @@ function New-TestPolicy {
 # this test session is eligible. No system firewall edits or image-wide kills.
 function Stop-TestEngine([string]$Engine) {
     $image = [IO.Path]::Combine($install,'engines',$Engine,"$Engine.exe")
-    $filter = "Name='$Engine.exe' AND ParentProcessId=$servicePid"
+    $core = [IO.Path]::Combine($install,'engines','sing-box','splitway-core.exe')
+    if ($Engine -eq 'sing-box' -and [IO.File]::Exists($core)) { $image = $core }
+    $filter = "Name='$([IO.Path]::GetFileName($image))' AND ParentProcessId=$servicePid"
     $children = @(Get-CimInstance Win32_Process -Filter $filter -OperationTimeoutSec 5 | Where-Object {
         $_.ExecutablePath -eq $image -and ($Engine -ne 'openvpn' -or $_.CommandLine -match '--management-hold')
     })

@@ -388,8 +388,9 @@ function Check-Overlap([string]$phase, [int]$privateCount, [int]$lanCount, [bool
 function Test-PrivateProbe([string]$phase, [bool]$protected, [bool]$loss = $false, [object[]]$apply) {
     if ($loss) {
         $svc = Get-CimInstance Win32_Service -Filter "Name='splitway-svc'"
-        $binary = Join-Path $env:ProgramFiles 'Splitway\engines\sing-box\sing-box.exe'
-        $child = @(Get-CimInstance Win32_Process -Filter "Name='sing-box.exe'" | Where-Object {
+        $binary = Join-Path $env:ProgramFiles 'Splitway\engines\sing-box\splitway-core.exe'
+        if (!(Test-Path -LiteralPath $binary)) { $binary = Join-Path $env:ProgramFiles 'Splitway\engines\sing-box\sing-box.exe' }
+        $child = @(Get-CimInstance Win32_Process -Filter "Name='$([IO.Path]::GetFileName($binary))'" | Where-Object {
             $_.ParentProcessId -eq $svc.ProcessId -and $_.ExecutablePath -eq $binary
         })
         if ($child.Count -ne 1) { throw 'expected a unique Splitway engine child' }

@@ -14,7 +14,7 @@ type dataPlane struct {
 func (e engines) dataPlane(workDir string) session.DataPlane {
 	return dataPlane{
 		Supervisor:  singbox.NewSupervisor(e.singBox, workDir, e.lock),
-		PolicyFiles: singbox.PolicyFiles{Dir: workDir},
+		PolicyFiles: singbox.PolicyFiles{Dir: workDir, ProxyStats: true},
 	}
 }
 

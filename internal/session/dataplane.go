@@ -18,3 +18,10 @@ type DataPlane interface {
 	Start(ctx context.Context, config []byte) (exited <-chan struct{}, err error)
 	Stop()
 }
+
+// ProxyTrafficSource reads cumulative bytes from the VPN outbound only.
+// The exit channel identifies the process that owns the counters. Implementations
+// must reject a replacement process and stop waiting when ctx is cancelled.
+type ProxyTrafficSource interface {
+	ProxyTraffic(ctx context.Context, exited <-chan struct{}) (up, down uint64, err error)
+}

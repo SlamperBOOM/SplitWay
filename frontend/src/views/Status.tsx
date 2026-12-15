@@ -297,8 +297,12 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         )}
       </div>
 
-      {!isProxy(active) && <TrafficChart state={s} totals={s === "Connected" ? { down: status.bytesDown, up: status.bytesUp } : undefined} />}
-
+      <TrafficChart
+        key={status.trafficEpoch ?? status.profileId}
+        state={s}
+        proxy={isProxy(active) || status.trafficEpoch ? status : undefined}
+        totals={s === "Connected" ? { down: status.bytesDown, up: status.bytesUp } : undefined}
+      />
     </div>
   );
 }

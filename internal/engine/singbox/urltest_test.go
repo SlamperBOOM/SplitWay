@@ -35,6 +35,9 @@ func TestTestConfig(t *testing.T) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(string(b), `"v2ray_api"`) {
+		t.Fatal("latency checks must not start a traffic source")
+	}
 	tags := map[string]map[string]any{}
 	for _, o := range c.Outbounds {
 		tags[o["tag"].(string)] = o

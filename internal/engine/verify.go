@@ -23,7 +23,7 @@ type Lock struct {
 }
 
 // LockEntry pins one downloadable artifact (contracts/engines-lock.md, 002). SHA256 is the hash
-// of the file at URL; Binaries maps member paths (zip) or base names (msi) to their own hashes.
+// of the file at URL. Binaries maps archive paths or output names to their own hashes.
 type LockEntry struct {
 	Name        string            `json:"name"`
 	Version     string            `json:"version"`
@@ -31,7 +31,7 @@ type LockEntry struct {
 	SHA256      string            `json:"sha256"`
 	License     string            `json:"license"`
 	Provisional bool              `json:"provisional,omitempty"`
-	Extract     string            `json:"extract,omitempty"` // "zip" or "msi"; required with Binaries
+	Extract     string            `json:"extract,omitempty"` // "zip", "msi" or "stats" (built core plus ZIP DLL)
 	Binaries    map[string]string `json:"binaries,omitempty"`
 	Source      []SourcePin       `json:"source,omitempty"` // upstream sources of GPL binaries
 	Note        string            `json:"note,omitempty"`
@@ -62,8 +62,8 @@ func LoadLock(p string) (Lock, error) {
 func (l Lock) validate() error {
 	seen := map[string]string{}
 	for _, e := range l.Engines {
-		if len(e.Binaries) > 0 && e.Extract != "zip" && e.Extract != "msi" {
-			return fmt.Errorf("engines.lock: %s: extract must be \"zip\" or \"msi\" when binaries are set", e.Name)
+		if len(e.Binaries) > 0 && e.Extract != "zip" && e.Extract != "msi" && e.Extract != "stats" {
+			return fmt.Errorf("engines.lock: %s: extract must be \"zip\", \"stats\" or \"msi\" when binaries are set", e.Name)
 		}
 		for name := range e.Binaries {
 			base := strings.ToLower(path.Base(name))

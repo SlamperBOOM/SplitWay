@@ -148,7 +148,7 @@ try {
         Check 'files removed' (-not (Test-Path "$dest\splitway-svc.exe")) "$dest"
         Check 'shortcut removed' (-not (Test-Path $shortcut)) ''
         Check 'logon entry removed' (-not (RunValue)) "$(RunValue)"
-        Check 'no engine process left' (@(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
+        Check 'no engine process left' (@(Get-Process splitway-core, sing-box, openvpn -ErrorAction SilentlyContinue).Count -eq 0) ''
         Check 'no own adapters left' (@(Get-NetAdapter -Name Splitway-AmneziaWG, Splitway-OpenVPN, cvpn-awg, cvpn-ovpn -ErrorAction SilentlyContinue).Count -eq 0) ''
         $official = $shared -or (Test-Path 'HKLM:\SOFTWARE\OpenVPN') # the FR-006 keep rule
         # Only the package the client recorded counts; an official program may leave its own.
@@ -285,7 +285,10 @@ try {
     $fa = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\splitway-svc' -ErrorAction SilentlyContinue).FailureActions
     $acts = if ($fa -and $fa.Length -ge 20) { @(for ($i = 20; $i + 8 -le $fa.Length; $i += 8) { "type $([BitConverter]::ToUInt32($fa, $i)) after $([BitConverter]::ToUInt32($fa, $i + 4)) ms" }) } else { @() }
     Check 'restart on failure' ($acts.Count -gt 0 -and $acts[0] -like 'type 1 *') ($acts -join ', ')
-    foreach ($f in 'splitway-svc.exe', 'splitway-ui.exe', 'wintun.dll', 'engines\engines.lock', 'engines\sing-box\sing-box.exe', 'engines\sing-box\libcronet.dll',
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $dest 'engines\engines.lock') | ConvertFrom-Json
+    $plane = $manifest.engines | Where-Object name -eq 'sing-box'
+    $image = if ($plane.binaries.'splitway-core.exe') { 'splitway-core.exe' } else { 'sing-box.exe' }
+    foreach ($f in 'splitway-svc.exe', 'splitway-ui.exe', 'wintun.dll', 'engines\engines.lock', "engines\sing-box\$image", 'engines\sing-box\libcronet.dll',
         'engines\openvpn\openvpn.exe', 'engines\openvpn\tapctl.exe', 'engines\openvpn\libcrypto-3-x64.dll', 'engines\openvpn\libssl-3-x64.dll',
         'engines\openvpn\libpkcs11-helper-1.dll', 'engines\openvpn\vcruntime140.dll', 'engines\ovpn-dco\ovpn-dco.inf',
         'licenses\README.txt', 'licenses\SOURCE-OFFER.txt') {

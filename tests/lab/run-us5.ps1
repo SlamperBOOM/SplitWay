@@ -40,7 +40,7 @@ function Check([string]$what, [bool]$ok, [string]$detail) {
     Log ("{0} {1}: {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what, $detail)
 }
 function Leftovers {
-    $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
+    $p = @(Get-Process splitway-core, sing-box, openvpn -ErrorAction SilentlyContinue).Count
     $tun = [bool](Get-NetAdapter -Name Splitway-Rules -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun"
 }

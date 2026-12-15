@@ -35,7 +35,7 @@ fetch any of this.
 
 Component                     Files                               Licence file
 ---------------------------   ---------------------------------   ------------------------------------------
-sing-box 1.14.4               engines\sing-box\sing-box.exe,      sing-box-LICENSE.txt, GPL-3.0.txt
+SplitWay Core                engines\sing-box\splitway-core.exe, sing-box-LICENSE.txt, GPL-3.0.txt
                               libcronet.dll                       (GPL-3.0-or-later; separate process)
 OpenVPN 2.7.9 (I001)          engines\openvpn\openvpn.exe,        OpenVPN-COPYING.txt, OpenVPN-COPYRIGHT.GPL.txt
                               tapctl.exe                          (GPL-2.0; separate processes)
@@ -55,7 +55,8 @@ Wails runtime)
 
 Source code for the GPL components: see SOURCE-OFFER.txt.
 
-sing-box's licence asks that no derivative work use its name or imply
-association with it: Splitway runs the unmodified sing-box binary as a
-separate process and is not affiliated with sing-box, OpenVPN, AmneziaWG or
-WireGuard. All names belong to their owners.
+SplitWay Core 1.14.4-splitway.1 is an independent modification of sing-box
+1.14.4. The V2Ray Stats server reads requests from inherited pipes instead of
+a network listener. The original libcronet.dll is unchanged. Splitway is not
+affiliated with sing-box, OpenVPN, AmneziaWG or WireGuard. All names belong
+to their owners.

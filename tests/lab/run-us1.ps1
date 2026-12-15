@@ -32,7 +32,7 @@ function Trace([string]$extra) {
 }
 function DefaultRoutes { (Get-NetRoute -DestinationPrefix '0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.DestinationPrefix) via $($_.InterfaceAlias) m$($_.RouteMetric)" }) -join ' | ' }
 function Leftovers {
-    $p = @(Get-Process sing-box, openvpn -ErrorAction SilentlyContinue).Count
+    $p = @(Get-Process splitway-core, sing-box, openvpn -ErrorAction SilentlyContinue).Count
     $tun = [bool](Get-NetAdapter -Name Splitway-Rules -ErrorAction SilentlyContinue)
     $awg = [bool](Get-NetAdapter -Name Splitway-AmneziaWG -ErrorAction SilentlyContinue)
     "engine processes $p, TUN $tun, awg adapter $awg, default routes: $(DefaultRoutes)"

@@ -53,14 +53,15 @@ type VPN struct {
 	app           *application.App
 	pipe          string
 
-	mu            sync.Mutex
-	c             *ipc.Client
-	snap          Snapshot
-	stateVersion  uint64 // guards refresh against newer session events
-	listeners     []func(prev, next Snapshot)
-	startingUntil time.Time
-	dismissed     map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
-	backupPath    string                // the backup file the user picked for ImportBackup
+	mu             sync.Mutex
+	c              *ipc.Client
+	snap           Snapshot
+	pendingTraffic *session.TrafficEvent
+	stateVersion   uint64 // guards refresh against newer session events
+	listeners      []func(prev, next Snapshot)
+	startingUntil  time.Time
+	dismissed      map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
+	backupPath     string                // the backup file the user picked for ImportBackup
 }
 
 // ServiceStartup keeps a pipe connection open in the background.
@@ -140,8 +141,9 @@ func (v *VPN) loop(ctx context.Context) {
 		}
 		v.mu.Lock()
 		v.c = nil
-		v.snap.synced = false // an immediate redial can skip the down link
 		v.mu.Unlock()
+		// Even a successful immediate redial needs a fresh session snapshot.
+		v.setLink(v.downLink("SERVICE_NOT_RUNNING", time.Now()))
 	}
 }
 
@@ -199,6 +201,9 @@ func (v *VPN) setLink(l Link) {
 		s.Link = l
 		if !l.Up {
 			s.synced = false
+			v.pendingTraffic = nil
+			s.Status.BytesUp, s.Status.BytesDown = 0, 0
+			s.Status.TrafficMeta = session.TrafficMeta{}
 		}
 	})
 }

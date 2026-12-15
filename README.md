@@ -24,6 +24,10 @@ and applications go through the VPN, and see why a target is routed that way.
   and cleans up network state after a crash.
 - **Subscriptions.** Happ-style subscription URLs with title, traffic and expiry, refreshed on
   the provider's schedule; profiles keep their settings across refreshes.
+- **Proxy traffic.** On the Status tab, see upload and download speeds and totals for the
+  current proxy connection, including profiles from subscriptions. Only data sent through
+  the proxy counts. Direct traffic and separate latency checks are excluded. Totals reset
+  on reconnect. Your provider reports subscription usage separately.
 - **Latency and failover.** Real delay through proxy profiles and the connected tunnel, ping for
   the others; an optional backup profile after three failed reconnects.
 - **Tray and notifications.** Connect, switch and disconnect from the tray; notifications when the
@@ -117,14 +121,17 @@ Pass a version as the first argument to stamp both executables, the MSI, and the
 Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
 license notices.
 
-Run tests that change routes and firewall filters (`tests/leak`, `tests/lab`) only in a virtual machine.
-See [Writing a Windows VM test](tests/lab/README.md) for staging, unattended runs and reports.
-
 After changing `go.mod` or the frontend dependencies, regenerate the licence notices:
 
 ```powershell
 go run ./tools/notices
 ```
+
+## Windows VM tests
+
+Start with the [script authoring guide](tests/lab/README.md). It covers installed builds,
+clean installation, unattended runs and report review. Build `SplitwaySetup.exe` on the host.
+Run installation and tests that change routes or firewall filters only in a disposable VM.
 
 ## Check a pull request
 

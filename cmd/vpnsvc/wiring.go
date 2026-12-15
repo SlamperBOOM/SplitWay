@@ -41,7 +41,7 @@ func findEngines() engines {
 	dir := filepath.Join(root, "engines")
 	e := engines{
 		self:    exe,
-		singBox: filepath.Join(dir, "sing-box", "sing-box.exe"),
+		singBox: filepath.Join(dir, "sing-box", "splitway-core.exe"),
 		openVPN: filepath.Join(dir, "openvpn", "openvpn.exe"),
 		tapctl:  filepath.Join(dir, "openvpn", "tapctl.exe"),
 		dcoInf:  filepath.Join(dir, "ovpn-dco", "ovpn-dco.inf"),
