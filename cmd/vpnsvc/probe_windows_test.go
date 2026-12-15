@@ -1,16 +1,16 @@
-package session
+package main
 
 import (
 	"context"
 	"net"
 	"net/netip"
-	"splitway/internal/policy"
-	"splitway/internal/rules"
 	"strings"
 	"testing"
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/policy"
+	"splitway/internal/rules"
 )
 
 // dnsServer answers queries on 127.0.0.1 with a header-only reply after ignoring the first

@@ -17,11 +17,13 @@ import (
 
 	"splitway/internal/engine"
 	"splitway/internal/engine/fakeadapter"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/engine/singbox"
 	"splitway/internal/ipc"
 	"splitway/internal/logging"
 	"splitway/internal/platform/windows"
 	"splitway/internal/platform/windows/fake"
+	"splitway/internal/platform/windows/wfp"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/session"
@@ -39,7 +41,7 @@ func TestMain(m *testing.M) {
 	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
 		panic(string(out))
 	}
-	engine.StopTimeout = time.Second
+	sidecar.StopTimeout = time.Second
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -62,6 +64,7 @@ func (a modeAdapter) Prepare(ctx context.Context, p profile.Profile, s engine.Se
 
 // dataPlane is a fake sing-box supervisor.
 type dataPlane struct {
+	singbox.PolicyFiles
 	mu     sync.Mutex
 	exited chan struct{}
 }
@@ -108,7 +111,7 @@ func startService(t *testing.T, pl *platform) *service {
 	}
 	log := logging.New(logs, "debug")
 	st := store.New(pl.dir)
-	if err := (session.Recovery{Filters: pl.filters, Adapters: &fake.Adapters{}, DNS: &fake.DNS{}, Store: st, Log: log}).Run(); err != nil {
+	if err := (windows.Recovery{Filters: pl.filters, Adapters: &fake.Adapters{}, DNS: &fake.DNS{}, Store: st, Log: log}).Run(); err != nil {
 		t.Fatal(err)
 	}
 	policies := &policy.Repo{Store: st}
@@ -118,12 +121,12 @@ func startService(t *testing.T, pl *platform) *service {
 	router := ipc.NewRouter()
 	router.Log = log
 	server := ipc.NewServer(router)
+	const planeBin = `C:\engines\sing-box.exe`
 	mgr := session.NewManager(session.Deps{
 		Profiles: profiles.Get,
 		Secrets:  secrets.Get,
 		Policies: policies.ForProfile,
 		Lists:    policies.GetList,
-		RuleDir:  filepath.Join(pl.dir, "run"),
 		Engine: func(p profile.Profile) (session.Engine, error) {
 			pl.mu.Lock()
 			mode := pl.modes[p.ID]
@@ -131,14 +134,13 @@ func startService(t *testing.T, pl *platform) *service {
 			if mode == "proxy" { // an outbound of the data plane: no process, no sidecar (003 US10)
 				return session.Engine{Adapter: singbox.NewProxy(func(context.Context, string) ([]netip.Addr, error) {
 					return []netip.Addr{netip.MustParseAddr("198.51.100.9")}, nil
-				})}, nil
+				}), Protect: wfp.Protector(pl.filters, singbox.TunName, planeBin)}, nil
 			}
-			return session.Engine{Adapter: modeAdapter{fakeadapter.New(fakeBin), mode}, Sidecar: fakeBin}, nil
+			return session.Engine{Adapter: modeAdapter{fakeadapter.New(fakeBin), mode}, Protect: wfp.Protector(pl.filters, singbox.TunName, planeBin, fakeBin)}, nil
 		},
-		DataPlane:    &dataPlane{},
-		DataPlaneBin: `C:\engines\sing-box.exe`,
-		Filters:      pl.filters,
-		Routes:       &fake.Routes{},
+		DataPlane:        &dataPlane{PolicyFiles: singbox.PolicyFiles{Dir: filepath.Join(pl.dir, "run")}},
+		RemoveProtection: pl.filters.RemoveAll,
+		Routes:           &fake.Routes{},
 		Verify: func(_ context.Context, x engine.Exit) error {
 			pl.mu.Lock()
 			defer pl.mu.Unlock()

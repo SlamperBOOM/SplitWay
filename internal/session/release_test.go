@@ -5,14 +5,12 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"splitway/internal/engine/fakeadapter"
 )
 
 // releasing is a fake engine that keeps something between reconnect attempts (003 US13, the
 // OpenVPN adapter) and records when the manager releases it.
 type releasing struct {
-	*fakeadapter.Adapter
+	*fakeAdapter
 	e       *env
 	profile string
 }

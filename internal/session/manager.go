@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"splitway/internal/engine"
-	"splitway/internal/engine/singbox"
-	"splitway/internal/platform/windows"
-	"splitway/internal/platform/windows/wfp"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/rules"
@@ -31,45 +28,30 @@ const (
 // is connected (FR-018).
 const failoverAfter = 3
 
-// Engine is one protocol's exit plus the executable the kill switch must let through.
-type Engine struct {
-	Adapter engine.Adapter
-	Sidecar string
-}
-
-// DataPlane runs sing-box (singbox.Supervisor in production).
-type DataPlane interface {
-	Start(ctx context.Context, config []byte) (exited <-chan struct{}, err error)
-	Stop()
-}
-
 // Deps are the manager's collaborators. Only Engine knows protocols (Constitution II).
 type Deps struct {
-	TunnelLookup   func(context.Context, engine.Exit, string) ([]netip.Addr, error)
-	CheckProxy     func(context.Context, engine.Exit) error
-	HealthEvery    time.Duration
-	Profiles       func(id string) (profile.Profile, error)
-	Secrets        func(ref string) (map[string]string, error)
-	Policies       func(id string) (policy.Policy, bool, error) // policy.Repo.ForProfile
-	Lists          func(id string) (rules.List, error)          // the active rule list of a policy
-	Resolver       *policy.Resolver                             // nil: domain rules match by name only
-	LocalDNS       func() []netip.Addr                          // physical network resolvers (FR-014); nil: none
-	RuleDir        string                                       // absolute sing-box work dir holding the rule-set files
-	RefreshEvery   time.Duration                                // domain re-resolution check, default 1 min
-	Engine         func(p profile.Profile) (Engine, error)
-	DataPlane      DataPlane
-	DataPlaneBin   string       // sing-box.exe, permitted by the kill switch
-	FlushDNS       func() error // empties the OS DNS cache after the data plane stops; nil: none
-	Filters        windows.FilterManager
-	Routes         windows.RouteManager
-	Verify         func(ctx context.Context, x engine.Exit) error // Probe.Check
-	VerifyRoutes   func(context.Context, engine.Exit, policy.Plan) error
-	VerifyExit     func(ctx context.Context, x engine.Exit) error // Probe.Exit; nil: skipped
-	Publish        func(event string, data any)
-	ConnectTimeout time.Duration                   // default 30 s
-	Net            windows.NetWatcher              // network change and wake trigger a reconnect; nil: none
-	Pause          func(attempt int) time.Duration // wait after a failed reconnect attempt, default reconnectPause
-	Log            *slog.Logger                    // state changes and errors; messages carry no secrets
+	TunnelLookup     func(context.Context, engine.Exit, string) ([]netip.Addr, error)
+	CheckProxy       func(context.Context, engine.Exit) error
+	HealthEvery      time.Duration
+	Profiles         func(id string) (profile.Profile, error)
+	Secrets          func(ref string) (map[string]string, error)
+	Policies         func(id string) (policy.Policy, bool, error) // policy.Repo.ForProfile
+	Lists            func(id string) (rules.List, error)          // the active rule list of a policy
+	Resolver         *policy.Resolver                             // nil: domain rules match by name only
+	LocalDNS         func() []netip.Addr                          // physical network resolvers (FR-014); nil: none
+	RefreshEvery     time.Duration                                // domain re-resolution check, default 1 min
+	Engine           func(p profile.Profile) (Engine, error)
+	DataPlane        DataPlane
+	FlushDNS         func() error // empties the OS DNS cache after the data plane stops; nil: none
+	RemoveProtection func() error
+	Routes           ExitRoutes
+	Verify           func(ctx context.Context, x engine.Exit) error // Probe.Check
+	VerifyRoutes     func(context.Context, engine.Exit, policy.Plan) error
+	VerifyExit       func(ctx context.Context, x engine.Exit) error // Probe.Exit; nil: skipped
+	Publish          func(event string, data any)
+	ConnectTimeout   time.Duration                   // default 30 s
+	Pause            func(attempt int) time.Duration // wait after a failed reconnect attempt, default reconnectPause
+	Log              *slog.Logger                    // state changes and errors; messages carry no secrets
 	// Latency check (003 US8); any nil disables it.
 	AllProfiles   func() ([]profile.Profile, error)
 	ResolveServer Resolver
@@ -205,31 +187,7 @@ func NewManager(d Deps) *Manager {
 	if d.Pause == nil {
 		d.Pause = reconnectPause
 	}
-	m := &Manager{d: d, st: Status{State: Disconnected}}
-	if d.Net != nil {
-		go m.forwardNet()
-	}
-	return m
-}
-
-// forwardNet passes network and wake events to a connected or reconnecting session; other
-// events are dropped, so an old event or a connect's own adapter changes never cause a reconnect.
-func (m *Manager) forwardNet() {
-	for ev := range m.d.Net.Events() {
-		if ev.Kind == windows.Suspend {
-			continue
-		}
-		m.mu.Lock()
-		r, st := m.cur, m.st.State
-		m.mu.Unlock()
-		m.d.Log.Info("network event", "kind", ev.Kind, "interface", ev.Interface, "state", st)
-		if r != nil && (st == Connected || st == Reconnecting) {
-			select {
-			case r.net <- struct{}{}:
-			default:
-			}
-		}
-	}
+	return &Manager{d: d, st: Status{State: Disconnected}}
 }
 
 // reconnectPause is the wait after failed reconnect attempt n (1-based): 1 s, doubling, at most
@@ -360,7 +318,7 @@ func (s *stack) run() {
 	*s = nil
 }
 
-// plane is the running sing-box data plane and the config it was started with.
+// plane is the running data plane and the config it was started with.
 type plane struct {
 	cfg    []byte
 	exited <-chan struct{}
@@ -412,7 +370,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		release()
 		if err := r.cleanRoute(); err != nil {
 			e = errInfo(err, CodePolicyApplyFailed)
-		} else if err := m.d.Filters.RemoveAll(); err != nil {
+		} else if err := m.d.RemoveProtection(); err != nil {
 			m.d.Log.Error("removing kill switch filters failed", "err", err)
 		}
 		m.transition(t, e)
@@ -426,7 +384,7 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 		close(r.done)
 	}()
 
-	// With the kill switch on, sing-box keeps running while reconnecting: bypassed traffic still
+	// With the kill switch on, the data plane keeps running while reconnecting: bypassed traffic still
 	// works and tunneled traffic fails at the missing exit (User Story 5, scenario 1). With it off,
 	// everything stops and direct routing is restored (data-model.md).
 	keep := false
@@ -616,7 +574,7 @@ func (m *Manager) refresh(ctx context.Context, lv *live) bool {
 	if lv.pol.Mode == rules.Whitelist {
 		return m.stage(ctx, lv, plan)
 	}
-	if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+	if err := m.d.DataPlane.Update(plan); err != nil {
 		m.warn(CodePolicyApplyFailed, "updating resolved addresses failed: "+err.Error())
 	} else {
 		lv.plan = plan
@@ -655,7 +613,7 @@ func (m *Manager) applyEdit(ctx context.Context, lv *live) bool {
 	next := *lv
 	next.pol, next.list = pol, list
 	plan := m.resolved(ctx, &next)
-	if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+	if err := m.d.DataPlane.Update(plan); err != nil {
 		m.warn(CodePolicyApplyFailed, "applying the rules failed: "+err.Error())
 		return false
 	}
@@ -693,16 +651,15 @@ func (m *Manager) protect(ctx context.Context, lv *live, plan policy.Plan, trans
 		}
 		must = append(must, old...)
 	}
-	apps := []string{m.d.DataPlaneBin}
-	if lv.eng.Sidecar != "" {
-		apps = append(apps, lv.eng.Sidecar)
+	if lv.eng.Protect == nil {
+		return errors.New("missing exit protection")
 	}
-	fs, err := wfp.Plan(wfp.Input{SidecarApps: apps, TunInterface: singbox.TunName,
-		ExitHasIPv6: x.HasIPv6, ProbeTargets: m.probeTargets(ctx), Mandatory: must, Transition: transition})
-	if err != nil {
-		return err
-	}
-	return m.d.Filters.Apply(fs)
+	return lv.eng.Protect(policy.Protection{
+		Mandatory:    must,
+		ProbeTargets: m.probeTargets(ctx),
+		ExitHasIPv6:  x.HasIPv6,
+		Transition:   transition,
+	})
 }
 
 // warnEmptyWhitelist reports a whitelist without rules: connected, but nothing uses the VPN
@@ -796,7 +753,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	if m.d.LocalDNS != nil {
 		localDNS = m.d.LocalDNS()
 	}
-	// While sing-box's TUN is up (reconnecting with the kill switch) the system names no physical
+	// While the TUN is up (reconnecting with the kill switch) the system names no physical
 	// resolver; a changed config would restart the data plane and cut bypassed traffic (US5).
 	if len(localDNS) == 0 {
 		localDNS = m.lastLocalDNS
@@ -830,7 +787,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 			}
 		}
 		if err := m.d.Routes.AddExitRoute(x.Interface, x.HasIPv6); err != nil {
-			if errors.Is(err, windows.ErrRouteRollback) {
+			if errors.Is(err, ErrRouteRollback) {
 				m.d.Log.Error("exit route rollback unconfirmed", "err", err)
 				exit.push(removeRoute)
 				if p.KillSwitch {
@@ -853,13 +810,13 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 
 	lv := &live{eng: eng, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol, x: x, plan: plan}
 	for pass := 0; ; pass++ {
-		cfg, err := singbox.Compile(singbox.Input{Exit: x, Plan: plan, LocalDNS: localDNS, RuleDir: m.d.RuleDir})
+		cfg, err := m.d.DataPlane.Compile(x, plan, localDNS)
 		if err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
 		if cur := *pl; cur != nil && bytes.Equal(cur.cfg, cfg) && !cur.dead() {
 			// Kept: rule edits made meanwhile reach it through the rule-set files.
-			if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+			if err := m.d.DataPlane.Update(plan); err != nil {
 				return fail(err, CodePolicyApplyFailed)
 			}
 		} else {
@@ -871,15 +828,15 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 			np := &plane{cfg: cfg}
 			*pl = np
 			np.undo.push(func() {
-				singbox.RemoveRuleSets(m.d.RuleDir)
-				// Pushed first, so it runs after sing-box stopped: answers cached through the VPN go.
+				m.d.DataPlane.Clear()
+				// Pushed first, so it runs after the data plane stopped: answers cached through the VPN go.
 				if m.d.FlushDNS != nil {
 					if err := m.d.FlushDNS(); err != nil {
 						m.d.Log.Warn("DNS cache not flushed", "err", err)
 					}
 				}
 			})
-			if err := singbox.WriteRuleSets(m.d.RuleDir, plan); err != nil {
+			if err := m.d.DataPlane.Update(plan); err != nil {
 				return fail(err, CodePolicyApplyFailed)
 			}
 			exited, err := m.d.DataPlane.Start(ctx, cfg)
@@ -927,7 +884,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 		plan = next
 	}
 	if !p.KillSwitch {
-		if err := m.d.Filters.RemoveAll(); err != nil {
+		if err := m.d.RemoveProtection(); err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
 	}

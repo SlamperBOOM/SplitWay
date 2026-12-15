@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/platform/windows"
 	"splitway/internal/profile"
 )
@@ -203,7 +204,7 @@ func (a *Adapter) Stop(context.Context) error {
 	a.tun = nil
 	// A reconnect started before Windows drops the alias would take the dying adapter for its
 	// own (lab 2026-11-29, 001); Wintun removes it on close, so this is normally immediate.
-	ctx, cancel := context.WithTimeout(context.Background(), engine.StopTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), sidecar.StopTimeout)
 	defer cancel()
 	for ctx.Err() == nil && !a.Gone(TunnelName) {
 		time.Sleep(a.PollInterval / 4)

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"slices"
@@ -8,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"splitway/internal/platform/windows"
+	"splitway/internal/engine"
 )
 
 func TestReconnectPause(t *testing.T) {
@@ -47,10 +48,18 @@ func TestReconnectAfterDrop(t *testing.T) {
 // keeps running so bypassed traffic works (User Story 5, scenario 1), but the exit route is gone;
 // pauses grow; session.cancelReconnect ends in Disconnected with nothing left.
 func TestReconnectKillSwitchOnKeepsFilters(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "exit-unexpectedly"}, true)
+	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
+	pause := e.m.d.Pause
+	e.m.d.Pause = func(attempt int) time.Duration {
+		if e.guard.snapshot().current == nil || e.routes.Count() != 0 || !e.dp.isRunning() {
+			t.Errorf("unexpected protection or exit state before retry %d", attempt)
+		}
+		return pause(attempt)
+	}
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
-	e.setMode("p", "down") // unknown mode: every later attempt fails at engine start
+	e.setMode("p", "down")
+	e.adapters[0].drop()
 	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 3; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("attempts do not advance: %+v history %s", e.m.Status(), e.history())
@@ -59,7 +68,7 @@ func TestReconnectKillSwitchOnKeepsFilters(t *testing.T) {
 	if s := e.m.Status(); s.State != Reconnecting || s.LastError == nil {
 		t.Fatalf("status %+v", s)
 	}
-	if ok, _ := e.filters.Installed(); !ok {
+	if e.guard.snapshot().current == nil {
 		t.Fatal("kill switch on but filters removed during reconnect")
 	}
 	if !e.dp.isRunning() || e.dp.startCount() != 1 {
@@ -84,16 +93,17 @@ func TestReconnectKillSwitchOnKeepsFilters(t *testing.T) {
 
 // Kill switch off: no filters and no data plane while reconnecting, so direct routing is back.
 func TestReconnectKillSwitchOff(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "exit-unexpectedly"}, false)
+	e := newEnv(t, map[string]string{"p": "start-ok"}, false)
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
 	e.setMode("p", "down")
+	e.adapters[0].drop()
 	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 3; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("attempts do not advance: %+v", e.m.Status())
 		}
 	}
-	if ok, _ := e.filters.Installed(); ok || e.filters.Applies != 0 {
+	if g := e.guard.snapshot(); g.current != nil || g.applies != 0 {
 		t.Fatal("filters installed with kill switch off")
 	}
 	if e.dp.isRunning() {
@@ -106,8 +116,10 @@ func TestReconnectKillSwitchOff(t *testing.T) {
 
 // An engine that drops by itself is reconnected too.
 func TestReconnectAfterEngineExit(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "exit-unexpectedly"}, true)
+	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
 	_ = e.m.Connect("p")
+	e.waitState(t, Connected)
+	e.adapters[0].drop()
 	e.waitHistory(t, "Connected,Reconnecting,Connected")
 	if s := e.m.Status(); s.LastError == nil || !strings.Contains(s.LastError.Message, "connection lost") {
 		t.Fatalf("lastError %+v", s.LastError)
@@ -134,7 +146,7 @@ func TestReconnectAuthRejectedStops(t *testing.T) {
 	if len(e.adapters) != n {
 		t.Fatal("engine started again after AUTH_FAILED")
 	}
-	if ok, _ := e.filters.Installed(); ok {
+	if e.guard.snapshot().current != nil {
 		t.Fatal("filters left after Failed")
 	}
 }
@@ -142,7 +154,7 @@ func TestReconnectAuthRejectedStops(t *testing.T) {
 // A network change or wake while connected reconnects (FR-023); events while idle are ignored.
 func TestNetworkChangeReconnects(t *testing.T) {
 	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
-	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged}) // idle: must not matter
+	e.m.NotifyNetwork(NetEvent{Kind: NetworkChanged}) // idle: must not matter
 	time.Sleep(50 * time.Millisecond)
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
@@ -150,9 +162,9 @@ func TestNetworkChangeReconnects(t *testing.T) {
 	if e.dp.startCount() != 1 {
 		t.Fatalf("an event from before the connect reconnected: starts %d", e.dp.startCount())
 	}
-	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged, Interface: "Wi-Fi"})
+	e.m.NotifyNetwork(NetEvent{Kind: NetworkChanged, Interface: "Wi-Fi"})
 	e.waitHistory(t, "Connected,Reconnecting,Connected")
-	e.net.Send(windows.NetEvent{Kind: windows.Resume})
+	e.m.NotifyNetwork(NetEvent{Kind: Resume})
 	e.waitHistory(t, "Connected,Reconnecting,Connected,Reconnecting,Connected")
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -173,26 +185,31 @@ func TestCancelReconnectWhenNotReconnecting(t *testing.T) {
 	}
 }
 
-// A failed probe after reconnect restarts the kept data plane on the next attempt.
-func TestReconnectVerifyFailureRestartsDataPlane(t *testing.T) {
+// Fail exactly the specified reconnect probes. Polling Attempt from the test
+// races the next probe when an in-memory adapter starts immediately.
+func reconnectWithProbeFailures(t *testing.T, failures int) *env {
+	t.Helper()
 	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
-	_ = e.m.Connect("p")
-	e.waitState(t, Connected)
-	e.mu.Lock()
-	e.verify = errors.New("probe: no answer")
-	e.mu.Unlock()
-	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
-	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 3; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("attempts do not advance: %+v", e.m.Status())
+	e.m.d.Verify = func(context.Context, engine.Exit) error {
+		if n := e.m.Status().Attempt; n > 0 && n <= failures {
+			return errors.New("probe: no answer")
 		}
+		return nil
 	}
-	e.mu.Lock()
-	e.verify = nil
-	e.mu.Unlock()
+	if err := e.m.Connect("p"); err != nil {
+		t.Fatal(err)
+	}
 	e.waitState(t, Connected)
-	if e.dp.startCount() < 2 {
-		t.Fatalf("data plane never restarted after a failed probe: starts %d", e.dp.startCount())
+	e.m.NotifyNetwork(NetEvent{Kind: NetworkChanged})
+	e.waitHistory(t, "Connected,"+strings.Repeat("Reconnecting,", failures+1)+"Connected")
+	return e
+}
+
+// Two failed probes restart the kept data plane on the next attempt.
+func TestReconnectVerifyFailureRestartsDataPlane(t *testing.T) {
+	e := reconnectWithProbeFailures(t, 2)
+	if e.dp.startCount() != 2 {
+		t.Fatalf("want exactly one restart after two failed probes: starts %d", e.dp.startCount())
 	}
 }
 
@@ -212,9 +229,9 @@ func TestReconnectKeepsDataPlaneWhenLocalDNSHidden(t *testing.T) {
 	}
 	_ = pe.m.Connect("p1")
 	pe.waitState(t, Connected)
-	pe.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
+	pe.m.NotifyNetwork(NetEvent{Kind: NetworkChanged})
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if pe.dp.startCount() != 1 || !strings.Contains(pe.dp.cfg(), "192.168.1.1") {
+	if pe.dp.startCount() != 1 || !slices.Contains(pe.dp.cfg().LocalDNS, netip.MustParseAddr("192.168.1.1")) {
 		t.Fatalf("data plane restarted or lost the local resolver: starts %d", pe.dp.startCount())
 	}
 }
@@ -222,22 +239,7 @@ func TestReconnectKeepsDataPlaneWhenLocalDNSHidden(t *testing.T) {
 // One failed probe while the server is away must not restart the data plane: bypassed traffic
 // depends on it (User Story 5, scenario 1).
 func TestReconnectSingleVerifyFailureKeepsDataPlane(t *testing.T) {
-	e := newEnv(t, map[string]string{"p": "start-ok"}, true)
-	_ = e.m.Connect("p")
-	e.waitState(t, Connected)
-	e.mu.Lock()
-	e.verify = errors.New("probe: no answer")
-	e.mu.Unlock()
-	e.net.Send(windows.NetEvent{Kind: windows.NetworkChanged})
-	for deadline := time.Now().Add(5 * time.Second); e.m.Status().Attempt < 2; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no attempt: %+v", e.m.Status())
-		}
-	}
-	e.mu.Lock()
-	e.verify = nil
-	e.mu.Unlock()
-	e.waitState(t, Connected)
+	e := reconnectWithProbeFailures(t, 1)
 	if e.dp.startCount() != 1 {
 		t.Fatalf("data plane restarted after one failed probe: starts %d", e.dp.startCount())
 	}

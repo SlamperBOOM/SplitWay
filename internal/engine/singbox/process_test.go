@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 )
 
 var fakeBin string
@@ -35,9 +36,9 @@ func supervisor(t *testing.T, mode string, ready func() bool) (*Supervisor, *[]s
 	var args []string
 	s := NewSupervisor("sing-box.exe", t.TempDir(), engine.Lock{})
 	s.Verify = func(string) error { return nil }
-	s.StartProc = func(_ string, a ...string) (*engine.Process, error) {
+	s.StartProc = func(_ string, a ...string) (*sidecar.Process, error) {
 		args = a
-		return engine.StartProcess(fakeBin, mode)
+		return sidecar.StartProcess(fakeBin, mode)
 	}
 	s.Ready = ready
 	return s, &args
@@ -112,7 +113,7 @@ func TestSupervisorFailures(t *testing.T) {
 
 func TestConfigCleanedOnLaunchFailure(t *testing.T) {
 	s, _ := supervisor(t, "start-ok", func() bool { return true })
-	s.StartProc = func(string, ...string) (*engine.Process, error) { return nil, errors.New("launch failed") }
+	s.StartProc = func(string, ...string) (*sidecar.Process, error) { return nil, errors.New("launch failed") }
 	if _, err := s.Start(context.Background(), []byte("{}")); err == nil {
 		t.Fatal("expected failure")
 	}

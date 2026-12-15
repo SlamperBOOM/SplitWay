@@ -23,6 +23,7 @@ import (
 	win "golang.org/x/sys/windows"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/platform/windows"
 	"splitway/internal/profile"
 )
@@ -41,7 +42,7 @@ type Adapter struct {
 	// skips the check.
 	DriverInstalled func() bool
 	Resolve         func(ctx context.Context, host string) ([]netip.Addr, error)
-	StartProc       func(bin string, args ...string) (*engine.Process, error)
+	StartProc       func(bin string, args ...string) (*sidecar.Process, error)
 	PickPort        func() (int, error)
 	Prefixes        func(alias string) ([]netip.Prefix, error) // the adapter's subnets once connected
 	Log             *slog.Logger                               // management lines during start (they carry no secrets)
@@ -58,7 +59,7 @@ type Adapter struct {
 	settings profile.OpenVPNSettings
 	secrets  engine.Secrets
 	exit     engine.Exit
-	proc     *engine.Process
+	proc     *sidecar.Process
 	conn     net.Conn
 	wmu      sync.Mutex
 	stopping atomic.Bool
@@ -72,7 +73,7 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		StartProc:       engine.StartProcess,
+		StartProc:       sidecar.StartProcess,
 		PickPort:        freePort,
 		managementOwner: managementOwnerPID,
 		Prefixes:        windows.AdapterPrefixes,
@@ -439,8 +440,8 @@ func (a *Adapter) send(cmd string) {
 	}
 }
 
-func (a *Adapter) dialMgmt(ctx context.Context, port int, p *engine.Process) (net.Conn, error) {
-	deadline := time.Now().Add(engine.StopTimeout)
+func (a *Adapter) dialMgmt(ctx context.Context, port int, p *sidecar.Process) (net.Conn, error) {
+	deadline := time.Now().Add(sidecar.StopTimeout)
 	for {
 		var d net.Dialer
 		c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port))

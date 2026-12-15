@@ -5,78 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"splitway/internal/engine"
-	"splitway/internal/engine/fakeadapter"
-	"splitway/internal/platform/windows/fake"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/rules"
 )
 
-var fakeBin string
-
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "session")
-	if err != nil {
-		panic(err)
-	}
-	fakeBin = filepath.Join(dir, "fakeengine.exe")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "splitway/tests/fakeengine").CombinedOutput(); err != nil {
-		panic(string(out))
-	}
-	engine.StopTimeout = time.Second // the fake "hang" engine ignores graceful stop
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
-}
-
-// dataPlane is a fake sing-box supervisor.
-type dataPlane struct {
-	mu      sync.Mutex
-	running bool
-	config  string
-	exited  chan struct{}
-	starts  int
-}
-
-func (d *dataPlane) Start(_ context.Context, cfg []byte) (<-chan struct{}, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.running, d.config, d.exited = true, string(cfg), make(chan struct{})
-	d.starts++
-	return d.exited, nil
-}
-
-func (d *dataPlane) Stop() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.running {
-		close(d.exited)
-	}
-	d.running = false
-}
-
-func (d *dataPlane) isRunning() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.running }
-
-// startCount and cfg read under the lock: the manager writes them from its own goroutine.
-func (d *dataPlane) startCount() int { d.mu.Lock(); defer d.mu.Unlock(); return d.starts }
-func (d *dataPlane) cfg() string     { d.mu.Lock(); defer d.mu.Unlock(); return d.config }
-
 type env struct {
 	m        *Manager
-	filters  *fake.Filters
-	routes   *fake.Routes
+	guard    fakeGuard
+	routes   *fakeRoutes
 	dp       *dataPlane
-	adapters []*fakeadapter.Adapter
-	net      *fake.NetWatcher
+	adapters []*fakeAdapter
 	verify   error
 	modes    map[string]string
 	backups  map[string]string // profile id -> failover profile id
@@ -92,7 +38,7 @@ type env struct {
 
 func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 	t.Helper()
-	e := &env{filters: &fake.Filters{}, routes: &fake.Routes{}, dp: &dataPlane{}, net: fake.NewNetWatcher(), modes: modes}
+	e := &env{routes: &fakeRoutes{}, dp: &dataPlane{}, modes: modes}
 	e.m = NewManager(Deps{
 		Profiles: func(id string) (profile.Profile, error) {
 			e.mu.Lock()
@@ -101,7 +47,7 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			if !ok {
 				return profile.Profile{}, profile.ErrNotFound
 			}
-			s, _ := json.Marshal(fakeadapter.Settings{Mode: mode})
+			s, _ := json.Marshal(mode)
 			e.mu.Lock()
 			backup := e.backups[id]
 			e.mu.Unlock()
@@ -110,18 +56,17 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 		Secrets:  func(string) (map[string]string, error) { return nil, nil },
 		Policies: func(string) (policy.Policy, bool, error) { return policy.None, true, nil },
 		Engine: func(p profile.Profile) (Engine, error) {
-			a := fakeadapter.New(fakeBin)
+			a := &fakeAdapter{events: make(chan engine.Event, 3)}
 			e.mu.Lock()
 			e.adapters = append(e.adapters, a)
 			rel := e.release
 			e.mu.Unlock()
 			if rel {
-				return Engine{Adapter: releasing{a, e, p.ID}, Sidecar: `C:\engines\fakeengine.exe`}, nil
+				return Engine{Adapter: releasing{a, e, p.ID}, Protect: e.guard.apply}, nil
 			}
-			return Engine{Adapter: a, Sidecar: `C:\engines\fakeengine.exe`}, nil
+			return Engine{Adapter: a, Protect: e.guard.apply}, nil
 		},
-		DataPlane:    e.dp,
-		DataPlaneBin: `C:\engines\sing-box.exe`,
+		DataPlane: e.dp,
 		FlushDNS: func() error {
 			running := e.dp.isRunning()
 			e.mu.Lock()
@@ -129,8 +74,8 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			e.mu.Unlock()
 			return nil
 		},
-		Filters: e.filters,
-		Routes:  e.routes,
+		RemoveProtection: e.guard.remove,
+		Routes:           e.routes,
 		Verify: func(context.Context, engine.Exit) error {
 			e.mu.Lock()
 			defer e.mu.Unlock()
@@ -155,7 +100,6 @@ func newEnv(t *testing.T, modes map[string]string, killSwitch bool) *env {
 			e.mu.Unlock()
 		},
 		ConnectTimeout: 2 * time.Second,
-		Net:            e.net,
 		Pause: func(attempt int) time.Duration {
 			e.mu.Lock()
 			e.pauses = append(e.pauses, attempt)
@@ -203,7 +147,7 @@ func (e *env) history() string {
 // clean asserts that nothing of a session is left: no filters, routes, data plane, engine.
 func (e *env) clean(t *testing.T) {
 	t.Helper()
-	if ok, _ := e.filters.Installed(); ok {
+	if e.guard.snapshot().current != nil {
 		t.Error("filters left")
 	}
 	if e.routes.Count() != 0 {
@@ -215,8 +159,8 @@ func (e *env) clean(t *testing.T) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, a := range e.adapters {
-		if a.Leftovers() {
-			t.Error("engine process left running")
+		if a.running.Load() {
+			t.Error("engine left running")
 		}
 	}
 }
@@ -227,17 +171,21 @@ func TestConnectDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.waitState(t, Connected)
-	if ok, _ := e.filters.Installed(); !ok {
+	if e.guard.snapshot().current == nil {
 		t.Error("kill switch on but no filters")
 	}
-	if e.routes.Active["fake0"] != false || e.routes.Count() != 1 {
-		t.Errorf("exit route: %v", e.routes.Active)
+	if ipv6, ok := e.routes.active["fake0"]; !ok || ipv6 || e.routes.Count() != 1 {
+		t.Errorf("exit route: %v", e.routes.active)
 	}
-	if !strings.Contains(e.dp.cfg(), `"bind_interface": "fake0"`) {
-		t.Errorf("data plane config does not use the exit: %s", e.dp.cfg())
+	if x := e.dp.cfg().Exit; x.Interface != "fake0" {
+		t.Errorf("data plane config does not use the exit: %+v", x)
 	}
-	time.Sleep(300 * time.Millisecond) // fake engine reports traffic every 100 ms
-	if s := e.m.Status(); s.BytesDown == 0 || s.ProfileID != "p1" {
+	for deadline := time.Now().Add(2 * time.Second); e.m.Status().BytesDown == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no engine traffic")
+		}
+	}
+	if s := e.m.Status(); s.BytesDown != 200 || s.BytesUp != 100 || s.ProfileID != "p1" {
 		t.Errorf("status %+v", s)
 	}
 	if err := e.m.Disconnect(); err != nil {
@@ -251,7 +199,7 @@ func TestConnectDisconnect(t *testing.T) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.flushes) != 1 || e.flushes[0] {
-		t.Errorf("DNS cache flushes (true: sing-box still running): %v, want one after the stop", e.flushes)
+		t.Errorf("DNS cache flushes (true: data plane still running): %v, want one after the stop", e.flushes)
 	}
 }
 
@@ -263,12 +211,12 @@ func TestConnectFailures(t *testing.T) {
 		{"auth failed", "fail-auth", "AUTH_FAILED", nil, nil},
 		{"server unreachable", "hang", "SERVER_UNREACHABLE", nil, nil},
 		{"verify failed", "start-ok", "VERIFY_FAILED", errors.New("probe: no answer"), nil},
-		{"filters failed", "start-ok", "POLICY_APPLY_FAILED", nil, errors.New("wfp: access denied")},
+		{"filters failed", "start-ok", "POLICY_APPLY_FAILED", nil, errors.New("access denied")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, map[string]string{"p": tc.mode}, true)
 			e.verify = tc.verify
-			e.filters.ApplyErr = tc.apply
+			e.guard.applyErr = tc.apply
 			if err := e.m.Connect("p"); err != nil {
 				t.Fatal(err)
 			}
@@ -284,6 +232,83 @@ func TestConnectFailures(t *testing.T) {
 		})
 	}
 }
+
+// Fail verification with the full network stack up. Even a failed route
+// removal must leave protection in place until rollback is confirmed.
+func TestRouteVerificationRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		failures   int
+	}{
+		{"removed", CodeVerifyFailed, 0},
+		{"removed on retry", CodeVerifyFailed, 1},
+		{"still present", CodePolicyApplyFailed, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"p": "start-ok"}, true)
+			var steps []string
+			check := func(step string, running bool) {
+				steps = append(steps, step)
+				guarded := e.guard.snapshot().current != nil
+				if e.m.Status().State != Connecting || !guarded || e.routes.Count() != 1 || e.dp.isRunning() != running {
+					t.Errorf("unexpected network state during %s", step)
+				}
+			}
+			e.m.d.Verify = func(context.Context, engine.Exit) error {
+				check("probe", true)
+				return nil
+			}
+			e.m.d.VerifyRoutes = func(context.Context, engine.Exit, policy.Plan) error {
+				check("routes", true)
+				return errors.New("protected route outside tunnel")
+			}
+			e.m.d.FlushDNS = func() error {
+				check("flush", false)
+				return nil
+			}
+			remaining := tc.failures
+			e.m.d.Routes = rollbackRoutes{e.routes, func(name string) error {
+				check("remove", false)
+				if remaining > 0 {
+					remaining--
+					return errors.New("route busy")
+				}
+				return e.routes.RemoveExitRoute(name)
+			}}
+			if err := e.m.Connect("p"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitHistory(t, "Disconnected")
+			want := "probe,routes,flush,remove"
+			if tc.failures > 0 {
+				want += ",remove"
+			}
+			if got := strings.Join(steps, ","); got != want {
+				t.Errorf("steps %s, want %s", got, want)
+			}
+			if h := e.history(); h != "Connecting,Failed,Disconnected" {
+				t.Errorf("history %s", h)
+			}
+			if s := e.m.Status(); s.LastError == nil || s.LastError.Code != tc.code {
+				t.Errorf("last error %+v, want %s", s.LastError, tc.code)
+			}
+			if tc.failures == 2 {
+				if g := e.guard.snapshot(); g.current == nil || g.removes != 0 || e.routes.Count() != 1 {
+					t.Error("residual route left unguarded")
+				}
+			} else {
+				e.clean(t)
+			}
+		})
+	}
+}
+
+type rollbackRoutes struct {
+	*fakeRoutes
+	remove func(string) error
+}
+
+func (r rollbackRoutes) RemoveExitRoute(name string) error { return r.remove(name) }
 
 func TestSecondConnectReplacesFirst(t *testing.T) {
 	e := newEnv(t, map[string]string{"a": "start-ok", "b": "start-ok"}, true)
@@ -302,7 +327,7 @@ func TestSecondConnectReplacesFirst(t *testing.T) {
 	if h := e.history(); h != "Connecting,Connected,Disconnected,Connecting,Connected" {
 		t.Errorf("history %s", h)
 	}
-	if e.adapters[0].Leftovers() {
+	if e.adapters[0].running.Load() {
 		t.Error("first engine still running (FR-022)")
 	}
 }
@@ -311,7 +336,7 @@ func TestKillSwitchOffInstallsNoFilters(t *testing.T) {
 	e := newEnv(t, map[string]string{"p": "start-ok"}, false)
 	_ = e.m.Connect("p")
 	e.waitState(t, Connected)
-	if e.filters.Applies != 0 {
+	if e.guard.snapshot().applies != 0 {
 		t.Error("filters applied with kill switch off")
 	}
 }
@@ -326,7 +351,7 @@ func TestConnectUnknownProfile(t *testing.T) {
 	}
 }
 
-// Kill switch off: a dead exit is caught before sing-box starts, so no traffic goes into it.
+// Kill switch off: a dead exit is caught before the data plane starts, so no traffic goes into it.
 func TestKillSwitchOffChecksExitBeforeDataPlane(t *testing.T) {
 	e := newEnv(t, map[string]string{"p": "start-ok"}, false)
 	e.m.d.VerifyExit = func(context.Context, engine.Exit) error { return errors.New("probe: no answer") }
@@ -353,7 +378,7 @@ func TestColdWhitelistDoesNotUseSystemDNS(t *testing.T) {
 		t.Fatal(err)
 	}
 	pe.waitState(t, Connected)
-	if !strings.Contains(pe.routeSet(t), "private.example") {
+	if !slices.Contains(pe.dp.applied().Domains, "private.example") {
 		t.Fatal("name missing from initial plan")
 	}
 }

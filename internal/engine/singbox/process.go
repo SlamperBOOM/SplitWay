@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/platform/windows"
 )
 
@@ -21,11 +22,11 @@ type Supervisor struct {
 
 	// Overridable for tests.
 	Verify    func(path string) error
-	StartProc func(bin string, args ...string) (*engine.Process, error)
+	StartProc func(bin string, args ...string) (*sidecar.Process, error)
 	Ready     func() bool // the TUN adapter exists
 
 	mu   sync.Mutex
-	proc *engine.Process
+	proc *sidecar.Process
 	tmu  sync.Mutex // guards tail
 	tail []string
 }
@@ -33,7 +34,7 @@ type Supervisor struct {
 // NewSupervisor returns a supervisor for the pinned binary.
 func NewSupervisor(bin, workDir string, lock engine.Lock) *Supervisor {
 	return &Supervisor{
-		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary, StartProc: engine.StartProcess,
+		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary, StartProc: sidecar.StartProcess,
 		Ready: func() bool { _, err := windows.AliasToLUID(TunName); return err == nil },
 	}
 }
@@ -89,7 +90,7 @@ func (s *Supervisor) Start(ctx context.Context, config []byte) (exited <-chan st
 }
 
 // collect keeps only known, non-sensitive failure labels. The configuration may contain keys.
-func (s *Supervisor) collect(p *engine.Process) {
+func (s *Supervisor) collect(p *sidecar.Process) {
 	for line := range p.Lines() {
 		if strings.Contains(line, "AUTH_FAILED") {
 			line = "AUTH_FAILED"

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/profile"
 )
 
@@ -94,12 +95,12 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
 	}
-	a.StartProc = func(string, ...string) (*engine.Process, error) {
+	a.StartProc = func(string, ...string) (*sidecar.Process, error) {
 		// openvpn.exe reads its config, keys included, at launch.
 		if cfg, _ := os.ReadFile(filepath.Join(a.WorkDir, "openvpn.conf")); !strings.Contains(string(cfg), "BEGIN") {
 			t.Error("openvpn.exe launched without its config")
 		}
-		return engine.StartProcess(fakeBin, "start-ok")
+		return sidecar.StartProcess(fakeBin, "start-ok")
 	}
 	a.PickPort = func() (int, error) { return port, nil }
 	s := settings()
@@ -286,7 +287,7 @@ func boolStr(b bool) string {
 func TestAdapterEnsuresOwnAdapter(t *testing.T) {
 	a, p, sec := newTestAdapter(t, 1, false)
 	started := false
-	a.StartProc = func(string, ...string) (*engine.Process, error) {
+	a.StartProc = func(string, ...string) (*sidecar.Process, error) {
 		started = true
 		return nil, errors.New("must not start")
 	}

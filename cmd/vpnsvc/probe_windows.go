@@ -1,4 +1,4 @@
-package session
+package main
 
 import (
 	"context"
@@ -25,7 +25,7 @@ import (
 type Probe struct {
 	TunPrefix netip.Prefix  // the TUN subnet: sources in it mean "through the tunnel"
 	DNSPort   int           // 53 in production
-	Timeout   time.Duration // DNS answer timeout, default 3 s
+	Timeout   time.Duration // DNS answer timeout, default 2 s
 }
 
 // Check returns nil when the exit resolver is reached through the TUN and answers, and every
@@ -98,8 +98,6 @@ func source(dst netip.Addr) (netip.Addr, error) {
 // CONNECTED, lab 2026-11-28); UDP queries are simply resent, as resolvers do.
 const probeAttempts = 3
 
-// query sends "NS ." and waits for any reply with the same ID (even an error rcode proves the
-// path works).
 func (p Probe) timeout() time.Duration {
 	if p.Timeout == 0 {
 		return 2 * time.Second
@@ -107,6 +105,8 @@ func (p Probe) timeout() time.Duration {
 	return p.Timeout
 }
 
+// query sends "NS ." and waits for any reply with the same ID (even an error rcode proves the
+// path works).
 func (p Probe) query(ctx context.Context, d *net.Dialer, dns netip.Addr) error {
 	timeout := p.timeout()
 	c, err := d.DialContext(ctx, "udp", net.JoinHostPort(dns.String(), strconv.Itoa(p.DNSPort)))

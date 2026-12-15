@@ -80,9 +80,8 @@ func TestFailoverToBackup(t *testing.T) {
 	if fs := e.failovers(); len(fs) != 1 || fs[0] != (FailoverEvent{From: "p", To: "b"}) {
 		t.Fatalf("failover events %+v", fs)
 	}
-	e.filters.RemoveAll() //nolint:errcheck // count before this call is what matters
-	if e.filters.Removes != 1 {
-		t.Fatalf("kill switch filters removed %d times during the switch", e.filters.Removes-1)
+	if g := e.guard.snapshot(); g.current == nil || g.removes != 0 {
+		t.Fatalf("kill switch lost during failover: %+v", g)
 	}
 	e.mu.Lock()
 	engines := len(e.adapters)

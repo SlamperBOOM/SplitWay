@@ -12,6 +12,7 @@ import (
 
 	"splitway/internal/engine"
 	"splitway/internal/engine/fakeadapter"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/profile"
 )
 
@@ -144,7 +145,7 @@ func TestAdapterStop(t *testing.T) {
 					if err := a.Stop(context.Background()); err != nil {
 						t.Fatalf("Stop: %v", err)
 					}
-					if d := time.Since(begin); d > engine.StopTimeout+time.Second {
+					if d := time.Since(begin); d > sidecar.StopTimeout+time.Second {
 						t.Fatalf("Stop took %v", d)
 					}
 					if err := a.Stop(context.Background()); err != nil {

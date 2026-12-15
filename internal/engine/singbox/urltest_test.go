@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 )
 
 func TestTestConfig(t *testing.T) {
@@ -77,7 +77,7 @@ func TestTesterDelays(t *testing.T) {
 	dir := t.TempDir()
 	bin, _ := filepath.Abs(pinnedBinary)
 	tr := &Tester{Bin: bin, WorkDir: dir, URL: strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), Timeout: 1500 * time.Millisecond,
-		Verify: func(string) error { return nil }, StartProc: engine.StartProcess}
+		Verify: func(string) error { return nil }, StartProc: sidecar.StartProcess}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	got, err := tr.Delays(ctx, map[string]Target{

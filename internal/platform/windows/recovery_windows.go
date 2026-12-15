@@ -1,4 +1,4 @@
-package session
+package windows
 
 import (
 	"errors"
@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"splitway/internal/platform/windows"
 	"splitway/internal/store"
 )
 
@@ -20,13 +19,13 @@ const snapshotVersion = 1
 
 // SaveSnapshot persists the pre-connect network state before the session changes it, so a
 // crash can be repaired on the next start (FR-018).
-func SaveSnapshot(st *store.Store, s windows.DNSSnapshot) error {
+func SaveSnapshot(st *store.Store, s DNSSnapshot) error {
 	return st.Save(snapshotDoc, snapshotVersion, s)
 }
 
 // LoadSnapshot returns the persisted snapshot, or nil if none exists.
-func LoadSnapshot(st *store.Store) (*windows.DNSSnapshot, error) {
-	var s windows.DNSSnapshot
+func LoadSnapshot(st *store.Store) (*DNSSnapshot, error) {
+	var s DNSSnapshot
 	found, err := st.Load(snapshotDoc, snapshotVersion, &s)
 	if err != nil || !found {
 		return nil, err
@@ -41,9 +40,9 @@ func ClearSnapshot(st *store.Store) error { return st.Delete(snapshotDoc) }
 // It runs at service start and from `vpnsvc --repair`.
 type Recovery struct {
 	WorkDir  string
-	Filters  windows.FilterManager
-	Adapters windows.AdapterManager
-	DNS      windows.DNSManager
+	Filters  FilterManager
+	Adapters AdapterManager
+	DNS      DNSManager
 	Store    *store.Store
 	Log      *slog.Logger
 }

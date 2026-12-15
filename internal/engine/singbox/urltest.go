@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 )
 
 // TestURL is what the real-delay check requests: sing-box's own URL test default. The
@@ -23,10 +24,7 @@ import (
 const TestURL = "https://www.gstatic.com/generate_204"
 
 // Target is one thing the latency check measures through a throwaway sing-box.
-type Target struct {
-	Outbound  json.RawMessage // a proxy profile's outbound (its tag is replaced)
-	Interface string          // or a direct request bound to this adapter: the connected tunnel
-}
+type Target = engine.LatencyTarget
 
 // Tester measures real delay (003 US8, FR-017): it starts the pinned sing-box with the targets
 // as outbounds and asks its Clash API for one URL test each. The instance listens only on
@@ -43,12 +41,12 @@ type Tester struct {
 
 	// Overridable for tests.
 	Verify    func(path string) error
-	StartProc func(bin string, args ...string) (*engine.Process, error)
+	StartProc func(bin string, args ...string) (*sidecar.Process, error)
 }
 
 // NewTester returns a tester for the pinned binary.
 func NewTester(bin, workDir string, lock engine.Lock, bind func() string) *Tester {
-	return &Tester{Bin: bin, WorkDir: workDir, Bind: bind, Verify: lock.VerifyBinary, StartProc: engine.StartProcess}
+	return &Tester{Bin: bin, WorkDir: workDir, Bind: bind, Verify: lock.VerifyBinary, StartProc: sidecar.StartProcess}
 }
 
 // Delays returns the delay of every target that answered before ctx ends; a target that did

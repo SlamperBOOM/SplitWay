@@ -32,6 +32,13 @@ type Outbounder interface {
 	Outbound(ctx context.Context, p profile.Profile, secrets Secrets) (json.RawMessage, error)
 }
 
+// LatencyTarget requests a measurement through either a proxy outbound or
+// the active tunnel. The outbound may contain secrets and must not be logged.
+type LatencyTarget struct {
+	Outbound  json.RawMessage
+	Interface string
+}
+
 // Releaser clears any session configuration the adapter keeps between reconnect attempts.
 // The session manager calls Release once, after Stop, when the session ends or fails over.
 type Releaser interface {

@@ -5,15 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
-	"os"
-	"path/filepath"
-	"splitway/internal/engine"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"splitway/internal/engine/singbox"
+	"splitway/internal/engine"
 	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/rules"
@@ -22,7 +20,6 @@ import (
 // policyEnv is a connected-session environment whose policy and rule list the test edits.
 type policyEnv struct {
 	*env
-	dir     string
 	mu      sync.Mutex
 	pol     policy.Policy
 	list    rules.List
@@ -31,11 +28,10 @@ type policyEnv struct {
 
 func newPolicyEnv(t *testing.T) *policyEnv {
 	t.Helper()
-	pe := &policyEnv{env: newEnv(t, map[string]string{"p1": "start-ok"}, true), dir: t.TempDir(), applied: make(chan AppliedEvent, 10)}
+	pe := &policyEnv{env: newEnv(t, map[string]string{"p1": "start-ok"}, true), applied: make(chan AppliedEvent, 10)}
 	pe.pol = policy.Policy{ID: "pol", Name: "Default", Mode: rules.Blacklist, ListID: "bl"}
 	pe.list = rules.List{ID: "bl", Name: "bl", Rules: []rules.Rule{{Kind: rules.IP, Value: "203.0.113.7"}}}
 	d := &pe.m.d
-	d.RuleDir = pe.dir
 	d.Policies = func(string) (policy.Policy, bool, error) {
 		pe.mu.Lock()
 		defer pe.mu.Unlock()
@@ -53,32 +49,17 @@ func newPolicyEnv(t *testing.T) *policyEnv {
 	return pe
 }
 
-func (pe *policyEnv) routeSet(t *testing.T) string {
-	t.Helper()
-	b, err := os.ReadFile(filepath.Join(pe.dir, singbox.RouteSetTag+".json"))
-	// The refresh loop renames a new file over this one every 20 ms; Windows refuses an open
-	// while that rename is in progress.
-	for i := 0; err != nil && i < 10; i++ {
-		time.Sleep(10 * time.Millisecond)
-		b, err = os.ReadFile(filepath.Join(pe.dir, singbox.RouteSetTag+".json"))
-	}
-	if err != nil {
-		t.Fatalf("route rule-set: %v", err)
-	}
-	return string(b)
-}
-
 func TestLiveRuleEdit(t *testing.T) {
 	pe := newPolicyEnv(t)
 	if err := pe.m.Connect("p1"); err != nil {
 		t.Fatal(err)
 	}
 	pe.waitState(t, Connected)
-	if s := pe.routeSet(t); !strings.Contains(s, "203.0.113.7/32") {
-		t.Fatalf("rule-set at connect lacks the listed IP: %s", s)
+	if plan := pe.dp.applied(); !slices.Contains(plan.Prefixes, netip.MustParsePrefix("203.0.113.7/32")) {
+		t.Fatalf("plan at connect lacks the listed IP: %+v", plan)
 	}
-	if !strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
-		t.Fatal("data plane config does not reference the route rule-set")
+	if pe.dp.cfg().Mode != rules.Blacklist {
+		t.Fatal("data plane did not start in blacklist mode")
 	}
 
 	pe.mu.Lock()
@@ -93,8 +74,8 @@ func TestLiveRuleEdit(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no policy.applied event")
 	}
-	if s := pe.routeSet(t); !strings.Contains(s, "198.51.100.0/24") {
-		t.Errorf("edit not written: %s", s)
+	if plan := pe.dp.applied(); !slices.Contains(plan.Prefixes, netip.MustParsePrefix("198.51.100.0/24")) {
+		t.Errorf("edit not applied: %+v", plan)
 	}
 	// Nothing else is touched: same data plane, same engine, still Connected (FR-011).
 	if pe.dp.startCount() != 1 || len(pe.adapters) != 1 || strings.Contains(pe.history(), string(Reconnecting)) {
@@ -113,8 +94,8 @@ func TestModeChangeReconnects(t *testing.T) {
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
-		t.Errorf("reconnected config is not a whitelist: %s", pe.dp.cfg())
+	if pe.dp.cfg().Mode != rules.Whitelist {
+		t.Errorf("reconnected config is not a whitelist: %+v", pe.dp.cfg())
 	}
 }
 
@@ -148,11 +129,13 @@ func TestPolicyClearedReconnects(t *testing.T) {
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if _, err := os.Stat(filepath.Join(pe.dir, singbox.RouteSetTag+".json")); !os.IsNotExist(err) {
-		t.Errorf("no policy left the rule-set behind: %v", err)
+	if pe.dp.cfg().Mode != rules.Off || pe.dp.applied().Mode != rules.Off {
+		t.Error("policy still active after reconnect")
 	}
-	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) || !strings.Contains(pe.dp.cfg(), `"final": "vpn"`) {
-		t.Errorf("no-policy config is not everything through the VPN: %s", pe.dp.cfg())
+	pe.dp.mu.Lock()
+	defer pe.dp.mu.Unlock()
+	if pe.dp.clears != 1 {
+		t.Errorf("cleared old rules %d times, want once", pe.dp.clears)
 	}
 }
 
@@ -171,7 +154,7 @@ func TestMissingPolicyConnectsWithoutRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	pe.waitState(t, Connected)
-	if strings.Contains(pe.dp.cfg(), singbox.RouteSetTag) {
+	if pe.dp.cfg().Mode != rules.Off || pe.dp.applied().RuleCount != 0 {
 		t.Error("missing policy applied rules")
 	}
 	lmu.Lock()
@@ -200,18 +183,20 @@ func TestResolvedDomainRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	pe.waitState(t, Connected)
-	if s := pe.routeSet(t); !strings.Contains(s, "198.51.100.10/32") || !strings.Contains(s, `"bank.example"`) {
-		t.Fatalf("domain not applied by address and name: %s", s)
+	old := netip.MustParsePrefix("198.51.100.10/32")
+	next := netip.MustParsePrefix("198.51.100.11/32")
+	if plan := pe.dp.applied(); !slices.Contains(plan.Prefixes, old) || !slices.Contains(plan.Domains, "bank.example") {
+		t.Fatalf("domain not applied by address and name: %+v", plan)
 	}
 	mu.Lock()
 	answer = "198.51.100.11"
 	mu.Unlock()
-	for deadline := time.Now().Add(3 * time.Second); !strings.Contains(pe.routeSet(t), "198.51.100.11/32"); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Second); !slices.Contains(pe.dp.applied().Prefixes, next); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("changed answer never written: %s", pe.routeSet(t))
+			t.Fatalf("changed answer never applied: %+v", pe.dp.applied())
 		}
 	}
-	if strings.Contains(pe.routeSet(t), "198.51.100.10/32") {
+	if slices.Contains(pe.dp.applied().Prefixes, old) {
 		t.Error("stale address kept")
 	}
 }
@@ -240,7 +225,7 @@ func TestEmptyWhitelistWarns(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no WHITELIST_EMPTY warning on connect")
 	}
-	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
+	if pe.dp.cfg().Mode != rules.Whitelist {
 		t.Error("whitelist config does not send unlisted traffic direct")
 	}
 	// Adding a rule live clears the condition: no further warning.
@@ -248,7 +233,11 @@ func TestEmptyWhitelistWarns(t *testing.T) {
 	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "stream.example"}}
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
-	<-pe.applied
+	select {
+	case <-pe.applied:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no verified edit")
+	}
 	select {
 	case w := <-warnings:
 		t.Errorf("unexpected warning after adding a rule: %+v", w)
@@ -288,8 +277,8 @@ func TestProfilePolicySwitchReconnects(t *testing.T) {
 	pe.mu.Unlock()
 	pe.m.PolicyChanged()
 	pe.waitHistory(t, "Connected,Reconnecting,Connected")
-	if !strings.Contains(pe.dp.cfg(), `"final": "bypass"`) {
-		t.Errorf("reconnected config is not the whitelist policy's: %s", pe.dp.cfg())
+	if pe.dp.cfg().Mode != rules.Whitelist {
+		t.Errorf("reconnected config is not the whitelist policy's: %+v", pe.dp.cfg())
 	}
 }
 
@@ -316,14 +305,9 @@ func TestPrivateEditRebuildsRoutesBeforeApplied(t *testing.T) {
 		if pe.dp.startCount() != i+2 || pe.m.Status().State != Connected {
 			t.Fatal("reported before TUN restart")
 		}
-		permit := false
-		for _, f := range pe.filters.List() {
-			if f.Protocol == 0 && f.Remote.Contains(netip.MustParseAddr("10.44.1.2")) {
-				permit = true
-			}
-		}
-		if permit == add {
-			t.Fatal("LAN protection does not match applied list")
+		g := pe.guard.snapshot()
+		if g.current == nil || g.current.Transition || g.protects(netip.MustParseAddr("10.44.1.2")) != add {
+			t.Fatal("protection does not match applied list")
 		}
 	}
 }
@@ -334,9 +318,24 @@ func TestWhitelistResolutionAfterVerification(t *testing.T) {
 	pe.list.Rules = []rules.Rule{{Kind: rules.Domain, Value: "inside.example"}}
 	pe.m.d.Resolver = &policy.Resolver{}
 	verified := false
+	checks := 0
 	pe.m.d.Verify = func(context.Context, engine.Exit) error { verified = true; return nil }
+	pe.m.d.VerifyRoutes = func(_ context.Context, _ engine.Exit, plan policy.Plan) error {
+		if !verified || pe.m.Status().State != Connecting {
+			t.Error("route check must follow the probe and precede Connected")
+		}
+		verified = false
+		checks++
+		if checks == 1 && len(plan.Prefixes) != 0 {
+			t.Error("unexpected address before tunnel DNS")
+		}
+		if checks == 2 && (len(plan.Prefixes) != 1 || plan.Prefixes[0].String() != "10.55.3.2/32") {
+			t.Errorf("verified wrong prefixes after tunnel DNS: %v", plan.Prefixes)
+		}
+		return nil
+	}
 	pe.m.d.TunnelLookup = func(_ context.Context, x engine.Exit, host string) ([]netip.Addr, error) {
-		if !verified || !pe.dp.isRunning() || len(x.DNS) == 0 || host != "inside.example" {
+		if checks != 1 || !pe.dp.isRunning() || len(x.DNS) == 0 || host != "inside.example" {
 			t.Error("early or misdirected DNS")
 		}
 		return []netip.Addr{netip.MustParseAddr("10.55.3.2")}, nil
@@ -345,7 +344,11 @@ func TestWhitelistResolutionAfterVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	pe.waitState(t, Connected)
-	if !strings.Contains(pe.routeSet(t), "10.55.3.2/32") || !strings.Contains(pe.dp.cfg(), "10.55.3.2/32") {
+	if checks != 2 {
+		t.Fatalf("route checks %d, want initial and resolved plans", checks)
+	}
+	resolved := netip.MustParsePrefix("10.55.3.2/32")
+	if !slices.Contains(pe.dp.applied().Prefixes, resolved) || !slices.Contains(pe.dp.cfg().Mandatory, resolved) {
 		t.Fatal("resolved address not protected")
 	}
 }
@@ -370,13 +373,7 @@ func TestUnverifiedPrivateEditStaysProtected(t *testing.T) {
 		t.Fatal("unverified edit reported")
 	default:
 	}
-	fs := pe.filters.List()
-	if len(fs) == 0 {
-		t.Fatal("guard removed during retry")
-	}
-	for _, f := range fs {
-		if f.Protocol == 0 && f.Remote.Contains(netip.MustParseAddr("10.44.0.1")) {
-			t.Fatal("LAN exception opened during retry")
-		}
+	if !pe.guard.snapshot().protects(netip.MustParseAddr("10.44.0.1")) {
+		t.Fatal("private address unprotected during retry")
 	}
 }

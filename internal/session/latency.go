@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"splitway/internal/engine"
-	"splitway/internal/engine/singbox"
 	"splitway/internal/profile"
 )
 
@@ -31,7 +30,7 @@ const (
 
 // URLTester measures real delay through sing-box (singbox.Tester.Delays in production); a
 // target that did not answer is missing from the result.
-type URLTester func(ctx context.Context, targets map[string]singbox.Target) (map[string]time.Duration, error)
+type URLTester func(ctx context.Context, targets map[string]engine.LatencyTarget) (map[string]time.Duration, error)
 
 // FailoverEvent is the session.failover event (FR-018).
 type FailoverEvent struct {
@@ -92,8 +91,8 @@ func (m *Manager) Latency(ctx context.Context) (map[string]Latency, error) {
 // latencyTargets sorts the profiles: real-delay targets (the connected tunnel, proxy
 // outbounds) and the profiles left to ICMP. A proxy profile whose outbound cannot be built
 // goes straight to out as no answer.
-func (m *Manager) latencyTargets(ctx context.Context, ps []profile.Profile, out map[string]Latency) (map[string]singbox.Target, map[string]string, []profile.Profile) {
-	targets, via := map[string]singbox.Target{}, map[string]string{}
+func (m *Manager) latencyTargets(ctx context.Context, ps []profile.Profile, out map[string]Latency) (map[string]engine.LatencyTarget, map[string]string, []profile.Profile) {
+	targets, via := map[string]engine.LatencyTarget{}, map[string]string{}
 	if m.d.URLTest == nil || m.d.Engine == nil {
 		return targets, via, ps
 	}
@@ -106,7 +105,7 @@ func (m *Manager) latencyTargets(ctx context.Context, ps []profile.Profile, out 
 	var icmp []profile.Profile
 	for _, p := range ps {
 		if p.ID == connected && iface != "" {
-			targets[p.ID], via[p.ID] = singbox.Target{Interface: iface}, ViaTunnel
+			targets[p.ID], via[p.ID] = engine.LatencyTarget{Interface: iface}, ViaTunnel
 			continue
 		}
 		eng, err := m.d.Engine(p)
@@ -124,7 +123,7 @@ func (m *Manager) latencyTargets(ctx context.Context, ps []profile.Profile, out 
 			out[p.ID] = Latency{NoAnswer: true, Via: ViaProxy}
 			continue
 		}
-		targets[p.ID], via[p.ID] = singbox.Target{Outbound: ob}, ViaProxy
+		targets[p.ID], via[p.ID] = engine.LatencyTarget{Outbound: ob}, ViaProxy
 	}
 	return targets, via, icmp
 }

@@ -53,7 +53,7 @@ func findEngines() engines {
 
 // forProfile is the only place outside the adapter packages that maps a protocol to its engine
 // (Constitution II).
-func (e engines) forProfile(workDir string, servers *serverLookup) func(profile.Profile) (session.Engine, error) {
+func (e engines) forProfile(workDir string, servers *serverLookup, filters windows.FilterManager) func(profile.Profile) (session.Engine, error) {
 	return func(p profile.Profile) (session.Engine, error) {
 		if e.lockErr != nil {
 			return session.Engine{}, fmt.Errorf("engines.lock: %w", e.lockErr)
@@ -63,15 +63,15 @@ func (e engines) forProfile(workDir string, servers *serverLookup) func(profile.
 			a := openvpn.New(e.openVPN, e.tapctl, workDir, e.lock)
 			a.Resolve = servers.lookup
 			a.DriverInstalled = func() bool { return windows.DcoDriverInstalled(e.dcoInf) }
-			return session.Engine{Adapter: a, Sidecar: e.openVPN}, nil
+			return session.Engine{Adapter: a, Protect: e.protection(filters, e.openVPN)}, nil
 		case profile.AmneziaWG:
 			a := awg.New(e.wintun, e.lock)
 			a.WorkDir = workDir
 			a.Resolve = servers.lookup
-			return session.Engine{Adapter: a, Sidecar: e.self}, nil
+			return session.Engine{Adapter: a, Protect: e.protection(filters, e.self)}, nil
 		case profile.VLESS, profile.VMess, profile.Trojan, profile.Shadowsocks, profile.Hysteria2:
 			// An outbound of the data plane: no process, so no sidecar of its own.
-			return session.Engine{Adapter: singbox.NewProxy(servers.lookup)}, nil
+			return session.Engine{Adapter: singbox.NewProxy(servers.lookup), Protect: e.protection(filters)}, nil
 		}
 		return session.Engine{}, fmt.Errorf("protocol %q is not supported in this version", p.Protocol)
 	}

@@ -86,17 +86,6 @@ func dispatch(cmd string) error {
 	}
 }
 
-func recovery(st *store.Store, log *slog.Logger, filters windows.FilterManager, workDir string) session.Recovery {
-	return session.Recovery{
-		WorkDir:  workDir,
-		Filters:  filters,
-		Adapters: newStaleExits(windows.NewExitRoutes(), findEngines()),
-		DNS:      windows.NoopDNS{}, // system DNS is never changed (strict_route, research R1)
-		Store:    st,
-		Log:      log,
-	}
-}
-
 // run is the service body: secure the data directory, recover from a previous crash, and
 // serve the IPC pipe until ctx is cancelled.
 func run(ctx context.Context) error {
@@ -180,7 +169,7 @@ func run(ctx context.Context) error {
 		log.Error("engines.lock unavailable; connecting will fail", "err", eng.lockErr)
 	}
 	server := ipc.NewServer(router)
-	probe := session.Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}
+	probe := Probe{TunPrefix: singbox.TunPrefix, DNSPort: 53}
 	ours := []string{singbox.TunName, awg.TunnelName, openvpn.DCOAdapter}
 	var netw windows.NetWatcher
 	if w, err := windows.WatchNetwork(ours...); err != nil {
@@ -193,24 +182,22 @@ func run(ctx context.Context) error {
 	servers := newServerLookup()
 	var subs *subscription.Service // set below; the manager's events reach it once it exists
 	mgr := session.NewManager(session.Deps{
-		Profiles:     profiles.Get,
-		Secrets:      secrets.Get,
-		Policies:     policies.ForProfile,
-		Lists:        policies.GetList,
-		Resolver:     resolver,
-		TunnelLookup: probe.TunnelLookup,
-		CheckProxy:   probe.CheckProxy,
-		LocalDNS:     func() []netip.Addr { return windows.DefaultDNS(ours...) },
-		RuleDir:      workDir,
-		Engine:       eng.forProfile(workDir, servers),
-		DataPlane:    singbox.NewSupervisor(eng.singBox, workDir, eng.lock),
-		DataPlaneBin: eng.singBox,
-		FlushDNS:     windows.FlushDNS,
-		Filters:      filters,
-		Routes:       windows.NewExitRoutes(),
-		Verify:       probe.Check,
-		VerifyRoutes: probe.CheckRoutes,
-		VerifyExit:   probe.Exit,
+		Profiles:         profiles.Get,
+		Secrets:          secrets.Get,
+		Policies:         policies.ForProfile,
+		Lists:            policies.GetList,
+		Resolver:         resolver,
+		TunnelLookup:     probe.TunnelLookup,
+		CheckProxy:       probe.CheckProxy,
+		LocalDNS:         func() []netip.Addr { return windows.DefaultDNS(ours...) },
+		Engine:           eng.forProfile(workDir, servers, filters),
+		DataPlane:        eng.dataPlane(workDir),
+		FlushDNS:         windows.FlushDNS,
+		RemoveProtection: filters.RemoveAll,
+		Routes:           exitRoutes{windows.NewExitRoutes()},
+		Verify:           probe.Check,
+		VerifyRoutes:     probe.CheckRoutes,
+		VerifyExit:       probe.Exit,
 		Publish: func(event string, data any) {
 			server.Publish(event, data)
 			// Profiles that left a subscription while connected go once disconnected (003 US11).
@@ -222,14 +209,16 @@ func run(ctx context.Context) error {
 				}()
 			}
 		},
-		Net: netw,
 		Log: log,
 
 		AllProfiles:   profiles.List,
 		ResolveServer: servers.lookup,
 		Ping:          windows.Ping,
-		URLTest:       singbox.NewTester(eng.singBox, workDir, eng.lock, func() string { return windows.DefaultInterface(ours...) }).Delays,
+		URLTest:       eng.latencyTest(workDir, ours),
 	})
+	if netw != nil {
+		go forwardNetwork(netw, mgr)
+	}
 	defer mgr.Disconnect() //nolint:errcheck
 	settings := &store.SettingsRepo{Store: st}
 	ipc.RegisterSession(router, rememberLast{Manager: mgr, settings: settings, log: log})

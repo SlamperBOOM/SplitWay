@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"splitway/internal/engine"
+	"splitway/internal/engine/sidecar"
 	"splitway/internal/profile"
 )
 
@@ -27,7 +28,7 @@ type Adapter struct {
 	mu       sync.Mutex
 	mode     string
 	exit     engine.Exit
-	proc     *engine.Process
+	proc     *sidecar.Process
 	lastPID  int
 	stopping atomic.Bool
 	events   chan engine.Event
@@ -62,7 +63,7 @@ func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	if a.proc != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, "already started")
 	}
-	p, err := engine.StartProcess(a.Bin, a.mode)
+	p, err := sidecar.StartProcess(a.Bin, a.mode)
 	if err != nil {
 		return engine.Exit{}, engine.Errorf(engine.EngineStartFailed, err.Error())
 	}
@@ -91,7 +92,7 @@ func (a *Adapter) Start(ctx context.Context) (engine.Exit, error) {
 	}
 }
 
-func (a *Adapter) pump(p *engine.Process) {
+func (a *Adapter) pump(p *sidecar.Process) {
 	for line := range p.Lines() {
 		var up, down uint64
 		if _, err := fmt.Sscanf(line, "TRAFFIC %d %d", &up, &down); err == nil {
@@ -132,7 +133,7 @@ func (a *Adapter) Leftovers() bool {
 	a.mu.Lock()
 	pid := a.lastPID
 	a.mu.Unlock()
-	return pid != 0 && engine.ProcessAlive(pid)
+	return pid != 0 && sidecar.ProcessAlive(pid)
 }
 
 func (a *Adapter) emit(e engine.Event) {

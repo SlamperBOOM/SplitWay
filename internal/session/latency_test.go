@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"splitway/internal/engine"
-	"splitway/internal/engine/singbox"
 	"splitway/internal/profile"
 )
 
@@ -160,7 +159,7 @@ func TestLatencyRealDelay(t *testing.T) {
 		awgProfile("awg-on", "203.0.113.1"),
 		awgProfile("awg-off", "203.0.113.2"),
 	}
-	var got map[string]singbox.Target
+	var got map[string]engine.LatencyTarget
 	m := NewManager(Deps{
 		AllProfiles:   func() ([]profile.Profile, error) { return ps, nil },
 		ResolveServer: resolveFake,
@@ -179,7 +178,7 @@ func TestLatencyRealDelay(t *testing.T) {
 			}
 			return Engine{}, nil // AmneziaWG: no outbound
 		},
-		URLTest: func(_ context.Context, ts map[string]singbox.Target) (map[string]time.Duration, error) {
+		URLTest: func(_ context.Context, ts map[string]engine.LatencyTarget) (map[string]time.Duration, error) {
 			got = ts
 			return map[string]time.Duration{"vless": 240 * time.Millisecond, "awg-on": 85 * time.Millisecond}, nil
 		},
