@@ -48,5 +48,8 @@ installer/out/
 # Local specifications
 /specs/
 
-# Unattended local verification reports
+# Local test scripts, reports and lab-only build override
 /tests/lab/runs/
+/tests/manual/Test-SplitWayPresetUpdates.ps1
+/tests/manual/runs/
+/cmd/vpnui/presets_update_lab.go

@@ -12,31 +12,67 @@ import (
 
 // Note is one Windows notification.
 type Note struct {
-	Title, Body string
+	Title, Body    string
+	backgroundOnly bool
 }
 
-// notification decides whether a state change is worth a notification (US1): only the changes
-// the user did not cause. Connecting, connecting again after a lost connection (every retry),
-// and a disconnect the user asked for stay quiet. Pure.
-func notification(prev, next session.Status, killSwitch, muted bool, lang string) (Note, bool) {
-	if muted || prev.State == next.State || prev.State == "" { // "": the GUI just started
+func (v *VPN) notifyChange(prev, next Snapshot) {
+	n, ok := notification(prev, next, uiLang(next.Settings.Language))
+	if !ok {
+		return
+	}
+	if n.backgroundOnly && v.windowActive != nil {
+		active := v.windowActive()
+		if active {
+			return
+		}
+	}
+	v.note(n)
+}
+
+func (v *VPN) note(n Note) {
+	if !v.Snapshot().Settings.MuteNotifications {
+		_ = v.sendNotification(notifications.NotificationOptions{ID: "cvpn-state", Title: n.Title, Body: n.Body})
+	}
+}
+
+// Link.Up can precede the first status and settings from a new pipe.
+func readyForConnectionNote(prev, next Snapshot) bool {
+	return prev.Link.Up && next.Link.Up && prev.synced && next.synced &&
+		prev.Status.State != "" && next.Status.State != "" && prev.Status.State != next.Status.State
+}
+
+// notification selects one message at most. A fast connection can skip Connecting
+// between snapshots. Reconnecting has its own recovery message.
+func notification(prev, next Snapshot, lang string) (Note, bool) {
+	from, to := prev.Status.State, next.Status.State
+	if next.Settings.MuteNotifications || from == "" {
 		return Note{}, false
 	}
+	if from == to {
+		return failoverNote(prev.Status, next.Status, next.Profiles, next.Settings.MuteNotifications, lang)
+	}
 	switch {
-	case prev.State == session.Connected && next.State == session.Reconnecting:
+	case from == session.Connected && to == session.Reconnecting:
 		body := tr(lang, "note.reconnecting")
-		if killSwitch {
+		if killSwitch(next.Profiles, next.Status.ProfileID) {
 			body += tr(lang, "note.blocked")
 		}
 		return Note{Title: tr(lang, "note.lost"), Body: body}, true
-	case prev.State == session.Reconnecting && next.State == session.Connected:
+	case from == session.Reconnecting && to == session.Connected:
 		return Note{Title: tr(lang, "note.restored"), Body: tr(lang, "note.restoredBody")}, true
-	case next.State == session.Failed:
+	case to == session.Failed:
 		body := tr(lang, "note.failedDefault")
-		if e := next.LastError; e != nil && e.Message != "" {
+		if e := next.Status.LastError; e != nil && e.Message != "" {
 			body = errText(lang, e.Code, e.Message)
 		}
 		return Note{Title: tr(lang, "note.failed"), Body: body}, true
+	case !readyForConnectionNote(prev, next):
+		return Note{}, false
+	case (from == session.Connecting || from == session.Disconnected) && to == session.Connected:
+		return Note{Title: tr(lang, "note.connected"), Body: tr(lang, "note.connectedBody"), backgroundOnly: true}, true
+	case from == session.Connected && to == session.Disconnected:
+		return Note{Title: tr(lang, "note.disconnected"), Body: tr(lang, "note.disconnectedBody"), backgroundOnly: true}, true
 	}
 	return Note{}, false
 }

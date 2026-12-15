@@ -107,7 +107,7 @@ try {
     Check 'connected' ($s.state -eq 'Connected') "$($s.state) $($s.lastError.message)"
     Ask 'connected' @('icon: green; tooltip "Splitway: Connected - ' + $p.name + '"',
         'menu: "Connected - ' + $p.name + '" (greyed), "Disconnect", "Profiles" with ' + $p.name + ' ticked, "Open", "Quit"',
-        'no notification for this connect (you started it)')
+        'one notification "VPN connected": "Connection established."')
 
     Block $true
     DropEngine $p.protocol
@@ -152,7 +152,7 @@ try {
 
     $null = Rpc 'session.disconnect'
     $null = WaitSession @('Disconnected') 20
-    Ask 'user disconnect' @('no notification', 'icon: grey; menu has "Connect ' + $p.name + '"')
+    Ask 'user disconnect' @('one notification "VPN disconnected": "Connection closed."', 'icon: grey; menu has "Connect ' + $p.name + '"')
 
     $script:pipe.Dispose(); $script:pipe = $null
     Stop-Service splitway-svc -Force

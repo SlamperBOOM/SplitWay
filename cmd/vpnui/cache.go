@@ -18,6 +18,7 @@ type Snapshot struct {
 	Status   session.Status
 	Profiles []ipc.ProfileInfo
 	Settings store.Settings
+	synced   bool // status and settings loaded together for this pipe
 }
 
 // OnChange registers f; it is called with the snapshots before and after every change except
@@ -61,6 +62,7 @@ func (v *VPN) event(name string, data json.RawMessage) {
 			return
 		}
 		v.change(func(s *Snapshot) {
+			v.stateVersion++
 			if ev.State != s.Status.State {
 				s.Status.BytesUp, s.Status.BytesDown = 0, 0
 			}
@@ -81,6 +83,9 @@ func (v *VPN) event(name string, data json.RawMessage) {
 // refresh reads the session, profiles and settings from the service. It must not run on the
 // goroutine that drains the pipe's events (loop): the answers arrive behind them.
 func (v *VPN) refresh() {
+	v.mu.Lock()
+	c, version := v.c, v.stateVersion
+	v.mu.Unlock()
 	st, err := v.Status()
 	if err != nil {
 		return
@@ -89,11 +94,31 @@ func (v *VPN) refresh() {
 	if err != nil {
 		return
 	}
+	before := v.Snapshot().Settings
 	set, err := v.GetSettings()
 	if err != nil {
 		return
 	}
-	v.change(func(s *Snapshot) { s.Status, s.Profiles, s.Settings = st, ps, set })
+	v.applyRefresh(c, version, before, Snapshot{Status: st, Profiles: ps, Settings: set})
+}
+
+func (v *VPN) applyRefresh(c *ipc.Client, version uint64, before store.Settings, fresh Snapshot) {
+	v.change(func(s *Snapshot) {
+		if c == nil || c != v.c || !s.Link.Up {
+			return
+		}
+		// A session event may have arrived while we fetched profiles and settings.
+		if version == v.stateVersion {
+			s.Status = fresh.Status
+			v.stateVersion++
+		}
+		// Keep a newer language or mute choice made during settings.get.
+		if s.Settings == before {
+			s.Settings = fresh.Settings
+		}
+		s.Profiles = fresh.Profiles
+		s.synced = true
+	})
 }
 
 // refreshProfiles follows a profile change made from the GUI.

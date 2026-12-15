@@ -48,6 +48,7 @@ const startWait = 30 * time.Second
 type VPN struct {
 	release       releaseState
 	submitNotice  func(notifications.NotificationOptions) error
+	windowActive  func() bool
 	presetUpdates presetUpdateState
 	app           *application.App
 	pipe          string
@@ -55,6 +56,7 @@ type VPN struct {
 	mu            sync.Mutex
 	c             *ipc.Client
 	snap          Snapshot
+	stateVersion  uint64 // guards refresh against newer session events
 	listeners     []func(prev, next Snapshot)
 	startingUntil time.Time
 	dismissed     map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
@@ -131,15 +133,33 @@ func (v *VPN) loop(ctx context.Context) {
 		v.c = c
 		v.mu.Unlock()
 		v.setLink(Link{Up: true})
-		go func() { v.refresh(); v.checkRelease(ctx) }()
+		go v.initialRefresh(ctx, c)
 		for e := range c.Events() { // closed when the service goes away
 			v.app.Event.Emit(e.Name, e.Data) // json.RawMessage: forwarded to the frontend as is
 			v.event(e.Name, e.Data)
 		}
 		v.mu.Lock()
 		v.c = nil
+		v.snap.synced = false // an immediate redial can skip the down link
 		v.mu.Unlock()
 	}
+}
+
+// Retry a failed initial read once while this pipe is still open. Without a
+// baseline, session events alone cannot tell us whether notifications are muted.
+func (v *VPN) initialRefresh(ctx context.Context, c *ipc.Client) {
+	v.refresh()
+	if !v.Snapshot().synced {
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.Done():
+			return
+		case <-time.After(2 * time.Second):
+			v.refresh()
+		}
+	}
+	v.checkRelease(ctx)
 }
 
 func (v *VPN) dial(ctx context.Context) (*ipc.Client, error) {
@@ -175,7 +195,12 @@ func (v *VPN) setLink(l Link) {
 	if v.Snapshot().Link != l && v.app != nil {
 		v.app.Event.Emit("service.link", l)
 	}
-	v.change(func(s *Snapshot) { s.Link = l })
+	v.change(func(s *Snapshot) {
+		s.Link = l
+		if !l.Up {
+			s.synced = false
+		}
+	})
 }
 
 // lang is the language of dialogs and notes, from the cached settings.

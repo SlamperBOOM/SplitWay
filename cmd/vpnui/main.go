@@ -54,6 +54,12 @@ func main() {
 		MinHeight: 600,
 		Hidden:    slices.Contains(os.Args[1:], trayFlag),
 	})
+	// Read all three native window properties together when the service confirms a transition.
+	vpn.windowActive = func() bool {
+		return application.InvokeSyncWithResult(func() bool {
+			return window.IsVisible() && !window.IsMinimised() && window.IsFocused()
+		})
+	}
 	// Closing the window keeps the app in the tray.
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		window.Hide()
@@ -73,11 +79,6 @@ func main() {
 		}()
 	})
 
-	note := func(n Note) {
-		if !vpn.Snapshot().Settings.MuteNotifications {
-			_ = vpn.sendNotification(notifications.NotificationOptions{ID: "cvpn-state", Title: n.Title, Body: n.Body})
-		}
-	}
 	do := func(it TrayItem) {
 		var err error
 		switch it.Action {
@@ -95,7 +96,7 @@ func main() {
 			quit(app, vpn)
 		}
 		if err != nil {
-			note(Note{Title: tr(uiLang(vpn.Snapshot().Settings.Language), "tray.failed", it.Label), Body: err.Error()})
+			vpn.note(Note{Title: tr(uiLang(vpn.Snapshot().Settings.Language), "tray.failed", it.Label), Body: err.Error()})
 		}
 	}
 
@@ -117,13 +118,8 @@ func main() {
 				app.Event.Emit("release.changed")
 			}
 		}
-		if n, ok := notification(prev.Status, next.Status, killSwitch(next.Profiles, next.Status.ProfileID), next.Settings.MuteNotifications, uiLang(next.Settings.Language)); ok {
-			note(n)
-		}
-		if n, ok := failoverNote(prev.Status, next.Status, next.Profiles, next.Settings.MuteNotifications, uiLang(next.Settings.Language)); ok {
-			note(n)
-		}
 	})
+	vpn.OnChange(vpn.notifyChange)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
