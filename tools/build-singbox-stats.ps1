@@ -8,6 +8,19 @@ param(
     [string]$SourceArchive
 )
 $ErrorActionPreference = 'Stop'
+
+# The Windows PowerShell child launched from pwsh may lack Get-FileHash.
+function Get-CoreFileSha256([string]$Path) {
+    $file = (Resolve-Path -LiteralPath $Path).ProviderPath
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($file)
+        try {
+            return [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+        } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $lock = Get-Content -Raw -LiteralPath (Join-Path $root 'engines\engines.lock') | ConvertFrom-Json
 $engine = $lock.engines | Where-Object name -eq 'sing-box'
@@ -35,11 +48,11 @@ try {
         $SourceArchive = Join-Path $work 'source.tar.gz'
         Invoke-WebRequest -UseBasicParsing -Uri $source.url -OutFile $SourceArchive -TimeoutSec 300
     }
-    if ((Get-FileHash -LiteralPath $SourceArchive).Hash -ne $source.sha256) { throw 'Upstream SHA-256 mismatch.' }
+    if ((Get-CoreFileSha256 $SourceArchive) -ne $source.sha256) { throw 'Upstream SHA-256 mismatch.' }
     & tar.exe -xzf $SourceArchive -C $work --strip-components=1
     if ($LASTEXITCODE -ne 0) { throw 'Could not extract upstream.' }
     $overlay = Join-Path $PSScriptRoot 'testdata\stats'
-    if ((Get-FileHash -LiteralPath (Join-Path $overlay 'server.go')).Hash -ne 'b27975299157bc6ecdc6bc284db449a61689e76cec0ed5de04f914e913d1666a') {
+    if ((Get-CoreFileSha256 (Join-Path $overlay 'server.go')) -ne 'b27975299157bc6ecdc6bc284db449a61689e76cec0ed5de04f914e913d1666a') {
         throw 'Stats transport SHA-256 mismatch.'
     }
     foreach ($file in 'server.go','splitway_test.go','splitway_counters_test.go') {
@@ -54,7 +67,7 @@ try {
             (Get-Content -Raw release/LDFLAGS).Trim() + ' -s -w -buildid='
         & go build -mod=readonly -trimpath -buildvcs=false -tags $tags -ldflags $ld -o splitway-core.exe ./cmd/sing-box
         if ($LASTEXITCODE -ne 0) { throw 'Core build failed.' }
-        $hash = (Get-FileHash -LiteralPath 'splitway-core.exe').Hash
+        $hash = Get-CoreFileSha256 'splitway-core.exe'
         if ($hash -ne $engine.binaries.'splitway-core.exe') {
             throw "Unexpected output SHA-256 $hash"
         }
