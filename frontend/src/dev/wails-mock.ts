@@ -94,6 +94,25 @@ let subs: Subscription[] =
         },
       ];
 
+// ?subError=legacy|stale|403|tls|expired simulates a failed background update.
+const scene = q.get("subError");
+const failed = subs[1];
+if (scene && failed) {
+  failed.lastError = "the subscription holds no share links";
+  if (scene === "stale") failed.usage.expire = 1700000000;
+  if (scene === "403") failed.lastError = "the server answered HTTP 403";
+  if (scene === "expired") failed.lastErrorCode = "SUBSCRIPTION_EXPIRED";
+  if (scene === "tls") failed.tlsChange = { revision: "mock", profileIds: ["p3"] };
+}
+
+function retrySubscription(id: string) {
+  subs = subs.map(sub => sub.id === id
+    ? { ...sub, lastError: undefined, lastErrorCode: undefined, tlsChange: undefined, lastFetch: new Date().toISOString() }
+    : sub);
+  emit("subscription.updated", { id });
+  return subs.find(sub => sub.id === id);
+}
+
 type MockPolicy = { id: string; name: string; mode: string; listId: string };
 let policies: MockPolicy[] =
   q.get("pol") === "0"
@@ -309,12 +328,13 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
       setTimeout(
         () =>
           url.includes("fail")
-            ? fail(new Error("SUBSCRIPTION_FETCH_FAILED: the server answered HTTP 403"))
+            ? fail(new Error(scene === "expired" ? "SUBSCRIPTION_EXPIRED: expired" : "SUBSCRIPTION_FETCH_FAILED: the server answered HTTP 403"))
             : ok((subs = [...subs, { ...subs[0], id: `s${subs.length + 1}`, title: "New provider", rejected: [] }]).at(-1)),
         700,
       ),
     ),
-  RefreshSubscription: (id: string) => new Promise((ok) => setTimeout(() => ok(subs.find((x) => x.id === id)), 700)),
+  RefreshSubscription: (id: string) => new Promise((ok) => setTimeout(() => ok(retrySubscription(id)), 700)),
+  ConfirmSubscriptionTLS: retrySubscription,
   DeleteSubscription: (id: string) => void (subs = subs.filter((x) => x.id !== id)),
   ExportBackup: () => new Promise((ok) => setTimeout(() => ok(true), 400)),
   PickBackup: () => "Splitway.splitway-backup",

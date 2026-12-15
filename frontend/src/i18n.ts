@@ -160,6 +160,7 @@ export const en = {
   "subs.added": "Added “{name}”: {n} profile.|Added “{name}”: {n} profiles.",
   "subs.used": "{used} of {total}",
   "subs.usedOnly": "{used} used",
+  "subs.previousExpiry": "Last known expiry date: {date}",
   "subs.expires": "until {date}",
   "subs.updated": "updated {time}",
   "subs.never": "not refreshed yet",
@@ -340,7 +341,15 @@ export const en = {
   "err.BACKUP_DAMAGED": "The backup file is damaged or was changed.",
   "err.BACKUP_NEWER": "The backup was made by a newer version of Splitway. Update the app first.",
   "err.BACKUP_TOO_LARGE": "The backup is larger than 6 MB.",
-  "err.SUBSCRIPTION_FETCH_FAILED": "The subscription could not be fetched",
+  "err.SUBSCRIPTION_ACCESS": "Access denied. Check the subscription link with your provider.",
+  "err.SUBSCRIPTION_MISSING": "Subscription not found. Ask your provider for a new link.",
+  "err.SUBSCRIPTION_LIMIT": "Too many requests. Try again later.",
+  "err.SUBSCRIPTION_SERVER": "Server error. Try again later.",
+  "err.SUBSCRIPTION_NETWORK": "Could not reach the server. Check your connection and try again.",
+  "err.SUBSCRIPTION_EMPTY": "The server returned no profile links. Check the expiry date and link format with your provider.",
+  "err.SUBSCRIPTION_REJECTED": "No supported profiles. Ask your provider for compatible links.",
+  "err.SUBSCRIPTION_EXPIRED": "Subscription expired. Renew it with your provider and refresh again.",
+  "err.SUBSCRIPTION_FETCH_FAILED": "Could not load the subscription. Check the link and try again.",
   "err.INSUFFICIENT_RIGHTS": "Your account doesn’t have permission to manage the VPN service.",
   "err.INTERNAL": "Internal service error. Export the logs for details.",
   "err.SERVICE_NOT_RUNNING": "The VPN service is not running.",
@@ -586,6 +595,7 @@ export const ru: Record<Key, string> = {
   "subs.added": "Добавлена «{name}»: {n} профиль.|Добавлена «{name}»: {n} профиля.|Добавлена «{name}»: {n} профилей.",
   "subs.used": "{used} из {total}",
   "subs.usedOnly": "использовано {used}",
+  "subs.previousExpiry": "Последний известный срок действия — до {date}",
   "subs.expires": "до {date}",
   "subs.updated": "обновлена {time}",
   "subs.never": "ещё не обновлялась",
@@ -763,7 +773,15 @@ export const ru: Record<Key, string> = {
   "err.BACKUP_DAMAGED": "Файл копии повреждён или изменён.",
   "err.BACKUP_NEWER": "Копия сделана более новой версией Splitway. Сначала обновите программу.",
   "err.BACKUP_TOO_LARGE": "Копия больше 6 МБ.",
-  "err.SUBSCRIPTION_FETCH_FAILED": "Не удалось загрузить подписку",
+  "err.SUBSCRIPTION_ACCESS": "Доступ запрещён. Уточните ссылку на подписку у провайдера.",
+  "err.SUBSCRIPTION_MISSING": "Подписка не найдена. Запросите новую ссылку у провайдера.",
+  "err.SUBSCRIPTION_LIMIT": "Слишком много запросов. Повторите попытку позже.",
+  "err.SUBSCRIPTION_SERVER": "Ошибка сервера. Повторите попытку позже.",
+  "err.SUBSCRIPTION_NETWORK": "Не удалось связаться с сервером. Проверьте подключение и повторите попытку.",
+  "err.SUBSCRIPTION_EMPTY": "Сервер не вернул ссылок на профили. Проверьте срок подписки и формат ссылки у провайдера.",
+  "err.SUBSCRIPTION_REJECTED": "Нет поддерживаемых профилей. Запросите у провайдера совместимые ссылки.",
+  "err.SUBSCRIPTION_EXPIRED": "Срок подписки истёк. Продлите её у провайдера и обновите снова.",
+  "err.SUBSCRIPTION_FETCH_FAILED": "Не удалось загрузить подписку. Проверьте ссылку и повторите попытку.",
   "err.INSUFFICIENT_RIGHTS": "У вашей учётной записи нет прав на управление службой VPN.",
   "err.INTERNAL": "Внутренняя ошибка службы. Подробности — в журналах.",
   "err.SERVICE_NOT_RUNNING": "Служба VPN не запущена.",
@@ -916,13 +934,28 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
 }
 
 // Codes whose service message carries the detail the user needs (which line, which field).
-const withDetail = new Set(["BAD_REQUEST", "PROFILE_INVALID", "RULE_INVALID", "SUBSCRIPTION_FETCH_FAILED"]);
+const withDetail = new Set(["BAD_REQUEST", "PROFILE_INVALID", "RULE_INVALID"]);
+
+// Older services persisted English descriptions. Never display arbitrary provider text.
+function legacySubscriptionCode(msg: string): string {
+  if (msg.startsWith("the subscription holds no share links")) return "SUBSCRIPTION_EMPTY";
+  if (msg.startsWith("the subscription contains no usable profiles")) return "SUBSCRIPTION_REJECTED";
+  if (/^(no answer within |the subscription cannot be (read|fetched))/.test(msg)) return "SUBSCRIPTION_NETWORK";
+  const status = /^the server answered HTTP (\d{3})$/.exec(msg)?.[1];
+  if (status === "401" || status === "403") return "SUBSCRIPTION_ACCESS";
+  if (status === "404" || status === "410") return "SUBSCRIPTION_MISSING";
+  if (status === "429") return "SUBSCRIPTION_LIMIT";
+  if (status?.startsWith("5")) return "SUBSCRIPTION_SERVER";
+  return "SUBSCRIPTION_FETCH_FAILED";
+}
 
 /** The text for a service error: the translated text of a known code, else the service message. */
 export function errorText(code: string | undefined, msg: string): string {
   // The service names an old backup by its message under BAD_REQUEST (004 FR-011).
   if (code === "BAD_REQUEST" && msg.startsWith("This backup is from an older version")) return t("err.BACKUP_OLDER");
+  if (code === "SUBSCRIPTION_FETCH_FAILED") code = legacySubscriptionCode(msg);
   const key = `err.${code}` as Key;
+  if (code?.startsWith("SUBSCRIPTION_")) return key in en ? t(key) : t("err.SUBSCRIPTION_FETCH_FAILED");
   if (lang === "en" || !code || !(key in en)) return msg;
   return withDetail.has(code) && msg ? `${t(key)}: ${msg}` : t(key);
 }

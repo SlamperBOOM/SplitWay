@@ -1377,6 +1377,11 @@ button.link.quiet:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.ghead-line .sub-error {
+  display: grid;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .ghead-line .link {
   padding: 2px 6px;
 }

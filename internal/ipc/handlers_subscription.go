@@ -89,7 +89,7 @@ func subscriptionErr(err error) error {
 	case err == nil:
 		return nil
 	case errors.As(err, &fe):
-		return Errorf(CodeSubscriptionFetchFailed, "%s", fe.Msg)
+		return Errorf(string(fe.Code()), "%s", fe.Msg)
 	case errors.Is(err, subscription.ErrNotFound):
 		return Errorf(CodeNotFound, "%s", subscription.ErrNotFound.Error())
 	}

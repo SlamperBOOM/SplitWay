@@ -32,8 +32,9 @@ type Subscription struct {
 	Title          string             `json:"title"`
 	URLRef         string             `json:"urlRef,omitempty"`
 	IntervalHours  int                `json:"intervalHours"`
-	LastFetch      time.Time          `json:"lastFetch"`           // last successful refresh
-	LastAttempt    time.Time          `json:"lastAttempt"`         // last refresh, failed or not
+	LastFetch      time.Time          `json:"lastFetch"`   // last successful refresh
+	LastAttempt    time.Time          `json:"lastAttempt"` // last refresh, failed or not
+	LastErrorCode  Reason             `json:"lastErrorCode,omitempty"`
 	LastError      string             `json:"lastError,omitempty"` // of the last attempt
 	TLSChange      *profile.TLSChange `json:"tlsChange,omitempty"`
 	Usage          Usage              `json:"usage"`
@@ -153,9 +154,7 @@ func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Su
 	body, h, err := s.Fetch(ctx, secret["url"])
 	var c Content
 	if err == nil {
-		if c, err = Parse(body, h); err != nil {
-			err = &FetchError{Msg: err.Error()}
-		}
+		c, err = Parse(body, h)
 	}
 
 	s.mu.Lock()
@@ -171,9 +170,17 @@ func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Su
 		approved = ""
 	}
 	cur.TLSChange = nil
+	cur.LastErrorCode = ""
 	if err != nil {
-		cur.LastError = err.Error()
-		return Subscription{}, errors.Join(err, s.save(subs))
+		var fe *FetchError
+		if !errors.As(err, &fe) {
+			fe = &FetchError{Msg: "the subscription could not be loaded"}
+		}
+		if fe.Code() == ReasonEmpty && c.Usage.Expire > 0 && c.Usage.Expire <= cur.LastAttempt.Unix() {
+			fe = &FetchError{Reason: ReasonExpired, Msg: "the subscription has expired"}
+		}
+		cur.LastErrorCode, cur.LastError = fe.Code(), fe.Msg
+		return Subscription{}, errors.Join(fe, s.save(subs))
 	}
 	pending, err := s.apply(id, c.Profiles, approved)
 	if err != nil {

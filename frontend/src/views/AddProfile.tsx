@@ -18,7 +18,7 @@ export function AddProfile({ onClose, onImported, onSubscribed }: Props) {
   const [paste, setPaste] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<unknown>();
   const fileInput = useRef<HTMLInputElement>(null);
 
   const run = async (fn: () => Promise<void>) => {
@@ -27,7 +27,7 @@ export function AddProfile({ onClose, onImported, onSubscribed }: Props) {
     try {
       await fn();
     } catch (e) {
-      setError(message(e));
+      setError(e);
     } finally {
       setBusy(false);
     }
@@ -152,9 +152,9 @@ export function AddProfile({ onClose, onImported, onSubscribed }: Props) {
             <p className="muted win-hint">{t("subs.hint")}</p>
           </>
         )}
-        {error && (
+        {error != null && (
           <div className="banner error" role="alert">
-            <span>{error}</span>
+            <span>{message(error)}</span>
           </div>
         )}
       </form>

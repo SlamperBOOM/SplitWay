@@ -38,6 +38,7 @@ export interface Subscription {
   lastFetch: string;
   lastAttempt: string;
   lastError?: string;
+  lastErrorCode?: string;
   tlsChange?: { revision: string; profileIds: string[] };
   usage: { upload: number; download: number; total: number; expire?: number };
   rejected?: { name: string; reason: string }[];

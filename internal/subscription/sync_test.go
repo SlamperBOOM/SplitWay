@@ -372,3 +372,29 @@ func TestTLSApprovalBoundToProposedSettings(t *testing.T) {
 		t.Fatal("approval persisted")
 	}
 }
+
+func TestExpiryEvidence(t *testing.T) {
+	e := newEnv(t)
+	e.now = time.Unix(100, 0)
+	e.header.Set("Subscription-Userinfo", "expire=1")
+	ctx := context.Background()
+	sub, err := e.svc.Add(ctx, "https://sub.example.com/api/sub/token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := e.subProfiles(t, sub.ID)
+	e.now = time.Unix(200, 0)
+	e.body = ""
+	for value, want := range map[string]Reason{"199": ReasonExpired, "200": ReasonExpired, "201": ReasonEmpty, "0": ReasonEmpty, "bad": ReasonEmpty, "": ReasonEmpty} {
+		e.header.Set("Subscription-Userinfo", "expire="+value)
+		_, err = e.svc.Refresh(ctx, sub.ID)
+		var fe *FetchError
+		if !errors.As(err, &fe) || fe.Code() != want {
+			t.Errorf("%q: %v, want %s", value, err, want)
+		}
+		list, err := e.svc.List()
+		if err != nil || len(list) != 1 || !list[0].LastFetch.Equal(sub.LastFetch) || !reflect.DeepEqual(before, e.subProfiles(t, sub.ID)) {
+			t.Fatal("lost previous state")
+		}
+	}
+}

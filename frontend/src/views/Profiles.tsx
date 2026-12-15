@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type Status, type Subscription } from "../api";
-import { language, t } from "../i18n";
+import { errorText, language, t } from "../i18n";
 import { AddProfile } from "./AddProfile";
 import { Menu } from "./Menu";
 
@@ -151,7 +151,8 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
       setNote(await action());
       return true;
     } catch (e) {
-      setError(message(e));
+      // Refresh failures already appear on the subscription row.
+      if (!/^SUBSCRIPTION_[A-Z_]+:/.test(e instanceof Error ? e.message : String(e))) setError(message(e));
       return false;
     } finally {
       setSubBusy(undefined);
@@ -160,12 +161,19 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
     }
   };
 
+  const expiryDate = (sub: Subscription) => {
+    const seconds = sub.usage.expire ?? 0;
+    const date = new Date(seconds * 1000);
+    return seconds > 0 && Number.isFinite(date.getTime()) ? date.toLocaleDateString(language()) : "";
+  };
+
   const subMeta = (sub: Subscription) => {
     const used = formatBytes(sub.usage.upload + sub.usage.download);
     const parts = [t("subs.kind")];
     if (sub.usage.total > 0) parts.push(t("subs.used", { used, total: formatBytes(sub.usage.total) }));
     else if (sub.usage.upload + sub.usage.download > 0) parts.push(t("subs.usedOnly", { used }));
-    if (sub.usage.expire) parts.push(t("subs.expires", { date: new Date(sub.usage.expire * 1000).toLocaleDateString(language()) }));
+    const date = expiryDate(sub);
+    if (date) parts.push(t("subs.expires", { date }));
     return parts.join(" · ");
   };
 
@@ -370,8 +378,11 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
       <div className="ghead-line">
         <b id={`sub-${sub.id}`}>{sub.title}</b>
         {sub.lastError ? (
-          <span className="meta">
-            <span className="warn-text">{sub.tlsChange ? t("subs.tlsBlocked") : t("subs.failed", { error: sub.lastError })}</span>
+          <span className="meta sub-error">
+            <span className="warn-text">
+              {sub.tlsChange ? t("subs.tlsBlocked") : errorText(sub.lastErrorCode ?? "SUBSCRIPTION_FETCH_FAILED", sub.lastError)}
+            </span>
+            {expiryDate(sub) && <span>{t("subs.previousExpiry", { date: expiryDate(sub) })}</span>}
           </span>
         ) : (
           <span className="meta" title={when(sub.lastFetch) ? t("subs.updated", { time: when(sub.lastFetch) }) : t("subs.never")}>

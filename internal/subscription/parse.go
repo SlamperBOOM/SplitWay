@@ -87,10 +87,10 @@ func Parse(body []byte, h http.Header) (Content, error) {
 		}
 	}
 	if links == 0 {
-		return Content{}, errors.New("the subscription holds no share links (Clash and sing-box formats are not supported)")
+		return c, &FetchError{Reason: ReasonEmpty, Msg: "the subscription holds no share links (Clash and sing-box formats are not supported)"}
 	}
 	if len(c.Profiles) == 0 {
-		return c, fmt.Errorf("the subscription contains no usable profiles (%d rejected)", len(c.Rejected))
+		return c, &FetchError{Reason: ReasonRejected, Msg: fmt.Sprintf("the subscription contains no usable profiles (%d rejected)", len(c.Rejected))}
 	}
 	return c, nil
 }

@@ -77,7 +77,7 @@ func TestIPCSubscription(t *testing.T) {
 
 	wantCode(t, c.Call(ctx, "subscription.add", map[string]string{"url": "http://sub.example.com/x"}, nil), ipc.CodeBadRequest)
 	wantCode(t, c.Call(ctx, "subscription.add", map[string]string{"url": "happ://crypt3/AAAA"}, nil), ipc.CodeBadRequest)
-	wantCode(t, c.Call(ctx, "subscription.add", map[string]string{"url": srv.URL + "/missing"}, nil), ipc.CodeSubscriptionFetchFailed)
+	wantCode(t, c.Call(ctx, "subscription.add", map[string]string{"url": srv.URL + "/missing"}, nil), "SUBSCRIPTION_MISSING")
 	var list []json.RawMessage
 	if err := c.Call(ctx, "subscription.list", nil, &list); err != nil || len(list) != 0 {
 		t.Fatalf("after failed adds: %v %d", err, len(list))

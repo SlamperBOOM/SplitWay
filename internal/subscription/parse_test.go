@@ -161,3 +161,10 @@ func TestParseHysteria2(t *testing.T) {
 		t.Fatalf("content %+v, err %v", c, err)
 	}
 }
+
+func TestEmptyUsage(t *testing.T) {
+	c, err := Parse(nil, http.Header{"Subscription-Userinfo": {"expire=99"}})
+	if err == nil || c.Usage.Expire != 99 {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
