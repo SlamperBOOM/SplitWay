@@ -14,10 +14,12 @@
 [CmdletBinding()]
 param(
     [switch]$AuditOnly,
+    [switch]$PreparedPair,
     [string]$LabRoot,
     [string]$ResultsDirectory
 )
 $ErrorActionPreference = 'Stop'
+if ($PreparedPair -and !$AuditOnly) { throw 'PreparedPair requires AuditOnly' }
 $vm = Get-CimInstance Win32_ComputerSystem
 if ($vm.Manufacturer -ne 'Microsoft Corporation' -or $vm.Model -ne 'Virtual Machine' -or $vm.PartOfDomain) {
     throw 'Only run on a disposable, non-domain Hyper-V lab guest'
@@ -248,7 +250,11 @@ try {
     Start-Service splitway-svc
     Start-Sleep 2
     Open-Pipe
-    if (@((Rpc 'profile.list').result | Where-Object { $_ }).Count -eq 0) {
+    $prepared = @((Rpc 'profile.list').result | Where-Object { $_ })
+    if ($PreparedPair) {
+        if ($prepared.Count -ne 2 -or $prepared.protocol -notcontains 'openvpn' -or
+            $prepared.protocol -notcontains 'amneziawg') { throw 'Missing prepared pair' }
+    } elseif (!$prepared.Count) {
         foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.vpn', '.conf', '.ovpn' })) {
             $r = Rpc 'profile.import' @{ content = [IO.File]::ReadAllText($f.FullName); sourceName = $f.Name }
             if ($r.error) { Log "profile import rejected ($($r.error.code))" }
@@ -269,13 +275,26 @@ try {
     if ($r.error) { throw "backup.export: $($r.error.code) $($r.error.message)" }
     $content = $r.result.content
     Check 'administrator exported an encrypted archive' (![string]::IsNullOrWhiteSpace($content)) ''
-    $plainHits = @()
-    foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.conf', '.ovpn' })) {
-        foreach ($l in [IO.File]::ReadAllLines($f.FullName)) {
-            if ($l -match '^\s*(PrivateKey|PresharedKey)\s*=\s*(\S+)' -and $r.result.content.Contains($Matches[2])) { $plainHits += "$($Matches[1])" }
+    if ($PreparedPair) {
+        # Inspect the v2 envelope in memory. Do not enumerate unrelated lab files.
+        $envelope = $content | ConvertFrom-Json
+        $fields = ($envelope.PSObject.Properties.Name | Sort-Object) -join ','
+        Check 'encrypted v2 envelope' ($fields -eq 'check,ciphertext,format,kdf,nonce,sha256,version' -and
+            $envelope.format -ceq 'cvpn-backup' -and $envelope.version -eq 2 -and $envelope.kdf.name -ceq 'argon2id' -and
+            [Convert]::FromBase64String($envelope.kdf.salt).Length -eq 16 -and
+            [Convert]::FromBase64String($envelope.nonce).Length -eq 12 -and
+            [Convert]::FromBase64String($envelope.ciphertext).Length -gt 16 -and
+            !$content.Contains($password)) ''
+        if ($script:fails) { throw 'Archive format' }
+    } else {
+        $plainHits = @()
+        foreach ($f in @(Get-ChildItem $lab -File | Where-Object { $_.Extension -in '.conf', '.ovpn' })) {
+            foreach ($l in [IO.File]::ReadAllLines($f.FullName)) {
+                if ($l -match '^\s*(PrivateKey|PresharedKey)\s*=\s*(\S+)' -and $r.result.content.Contains($Matches[2])) { $plainHits += "$($Matches[1])" }
+            }
         }
+        Check 'no key from the lab configs readable in the backup (001 SC-008)' ($plainHits.Count -eq 0) ($plainHits -join ', ')
     }
-    Check 'no key from the lab configs readable in the backup (001 SC-008)' ($plainHits.Count -eq 0) ($plainHits -join ', ')
 
     if ($AuditOnly) {
         Test-Restore $content

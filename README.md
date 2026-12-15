@@ -118,6 +118,7 @@ Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, fro
 license notices.
 
 Run tests that change routes and firewall filters (`tests/leak`, `tests/lab`) only in a virtual machine.
+See [Writing a Windows VM test](tests/lab/README.md) for staging, unattended runs and reports.
 
 After changing `go.mod` or the frontend dependencies, regenerate the licence notices:
 

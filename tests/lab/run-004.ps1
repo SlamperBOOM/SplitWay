@@ -51,10 +51,13 @@ function Skip([string]$what, [string]$reason) {
 }
 function Ip([string]$target = '1.1.1.1') {
     $urlHost = if ($target.Contains(':')) { "[$target]" } else { $target }
-    $out = & curl.exe -s --noproxy '*' --max-time 6 "https://$urlHost/cdn-cgi/trace"
+    $out = & curl.exe -q -fs --noproxy '*' --max-time 6 "https://$urlHost/cdn-cgi/trace"
     if ($LASTEXITCODE) { return '' }
-    $hit = ($out | Select-String '^ip=').Line
-    if ($hit) { return $hit.Substring(3).Trim() } else { return '' }
+    $hit = @($out | Select-String '^ip=')
+    $address = $null
+    if ($hit.Count -ne 1 -or ![Net.IPAddress]::TryParse($hit[0].Line.Substring(3).Trim(), [ref]$address) -or
+        $address.AddressFamily -ne ([Net.IPAddress]::Parse($target)).AddressFamily) { return '' }
+    return $address.ToString()
 }
 
 # --- pipe client: the same newline-delimited JSON protocol the GUI uses
@@ -253,9 +256,9 @@ function Capture([string]$name, [string[]]$sources, [scriptblock]$action) {
         $capture = Destinations $pcap $sources
         Log "Q3 $name mode=$script:captureMode packets=$($capture.Packets) IP=$($capture.IPPackets) physicalDestinations=$($capture.Destinations.Count)"
         Remove-Item -LiteralPath $etl, $pcap
-        if ($capture.Destinations.Count -gt 0) { return $capture }
-        # Only repeat disconnected probes. Live edits and engine shutdown are one-shot.
-        if ($attempt -eq 1 -and $name -in 'before','baseline') {
+        # Get-DirectControls owns the single retry for the Q3 baseline, including empty captures.
+        if ($capture.Destinations.Count -gt 0 -or $name -eq 'baseline') { return $capture }
+        if ($attempt -eq 1 -and $name -eq 'before') {
             $script:captureMode = if ($script:captureMode -eq 'circular') { 'memory' } else { 'circular' }
             Log "Retrying empty $name baseline with $script:captureMode logging"
             continue
@@ -264,8 +267,11 @@ function Capture([string]$name, [string[]]$sources, [scriptblock]$action) {
         return $capture
     }
 }
-function Browse([string[]]$targets) {
-    foreach ($target in $targets) { $null = Ip $target }
+function Browse([string[]]$targets, [hashtable]$answers) {
+    foreach ($target in $targets) {
+        $answer = Ip $target
+        if ($null -ne $answers -and $answer) { $answers[$target] = $answer }
+    }
     foreach ($url in 'https://www.example.com/', 'https://www.wikipedia.org/', 'https://www.iana.org/') {
         & curl.exe -s --noproxy '*' --max-time 4 -o NUL $url
     }
@@ -277,6 +283,37 @@ function Browse([string[]]$targets) {
 function Incomplete([string]$reason) {
     $script:incomplete = $true
     Log "INCOMPLETE $reason"
+}
+function Get-DirectControls([object[]]$candidates, [string[]]$reserved, [string[]]$sources) {
+    $targets = @($candidates | ForEach-Object { $_.Addresses } | Where-Object { $_ -notin $reserved })
+    foreach ($round in 1,2) {
+        # A reply and its physical destination must come from the same capture.
+        $answers = @{}
+        $baseline = Capture 'baseline' $sources { Browse $targets $answers }
+        Log "Q3 physical IPv4 ifIndex=$($route.InterfaceIndex), IPv6 ifIndex=$($route6.InterfaceIndex), frames=$($baseline.IPPackets)"
+        $groups = @()
+        $counts = @{}
+        foreach ($group in $candidates) {
+            $seen = @($group.Addresses | Where-Object { $_ -notin $reserved -and $baseline.Destinations.ContainsKey($_) } | Select-Object -Unique)
+            $visible = @($seen | Where-Object { $answers[$_] })
+            $counts[$group.Family] = $visible.Count
+            Log "Q3 $($group.Family) baseline attempt=$round seen=$($seen.Count) answered=$($visible.Count)"
+            if ($visible.Count -lt 2) { continue }
+            $groups += @{ Family=$group.Family; Listed=$visible[0]; Control=$visible[1]
+                OwnListed=$answers[$visible[0]]; OwnControl=$answers[$visible[1]] }
+        }
+        if ($groups.Count -eq $candidates.Count -or $round -eq 2) { break }
+        if (!$baseline.Destinations.Count) {
+            $script:captureMode = if ($script:captureMode -eq 'circular') { 'memory' } else { 'circular' }
+        }
+        Start-Sleep -Seconds 2
+        if ((Ok 'session.status').state -ne 'Disconnected') { throw 'Q3 baseline retry requires a disconnected session' }
+    }
+    foreach ($group in $candidates) {
+        Log "Q3 $($group.Family) physical baseline answering probes=$($counts[$group.Family])"
+        if ($counts[$group.Family] -lt 2) { Incomplete "Q3 $($group.Family) lacks two direct controls" }
+    }
+    return $groups
 }
 function Save-Rules($policy, [object[]]$entries) {
     $snapshot = Ok 'rules.list.get' @{ id = $policy.listId }
@@ -566,17 +603,7 @@ try {
     } elseif ($route6 -and (Ip '2606:4700:4700::1111')) {
         $candidates += @{ Family = 'IPv6'; Addresses = @('2606:4700:4700::1001', '2606:4700:4700::1111', '2606:4700:4700::1002', '2606:4700:4700::1112') }
     } else { Incomplete 'Q3 IPv6 route or direct probe missing' }
-    $baselineTargets = @($candidates | ForEach-Object { $_.Addresses } | Where-Object { $_ -notin $reserved })
-    $baselineCapture = Capture 'baseline' $sources { Browse $baselineTargets }
-    $direct = $baselineCapture.Destinations
-    Log "Q3 physical IPv4 ifIndex=$($route.InterfaceIndex), IPv6 ifIndex=$($route6.InterfaceIndex), frames=$($baselineCapture.IPPackets)"
-    $probeGroups = @()
-    foreach ($group in $candidates) {
-        $visible = @($group.Addresses | Where-Object { $_ -notin $reserved -and $direct.ContainsKey($_) -and (Ip $_) })
-        Log "Q3 $($group.Family) physical baseline answering probes=$($visible.Count)"
-        if ($visible.Count -lt 2) { Incomplete "Q3 $($group.Family) lacks two direct controls"; continue }
-        $probeGroups += @{ Family = $group.Family; Listed = $visible[0]; Control = $visible[1]; OwnListed = (Ip $visible[0]); OwnControl = (Ip $visible[1]) }
-    }
+    $probeGroups = @(Get-DirectControls $candidates $reserved $sources)
     if (-not $probeGroups.Count) { Incomplete 'Q3 could not establish a direct capture baseline' }
     if ($probeGroups.Count) {
         $probeTargets = @($probeGroups | ForEach-Object { $_.Listed; $_.Control })

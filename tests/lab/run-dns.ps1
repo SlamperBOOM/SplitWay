@@ -77,7 +77,7 @@ function Connect([string]$id) {
     foreach ($attempt in 1,2) {
         $null = Ok 'session.connect' @{ profileId = $id }
         $s = WaitSession @('Connected', 'Disconnected', 'Failed') 45
-        if ($s.state -eq 'Connected' -and $s.profileId -eq $id) { return }
+        if ($s.state -eq 'Connected' -and $s.profileId -eq $id) { return $s }
         $code = if ($s.lastError.code -match '^[A-Z_]{1,64}$') { $s.lastError.code } else { 'UNKNOWN' }
         Log "session.connect attempt=$attempt did not reach Connected ($code)"
         # Only a resolver response timeout can be retried. Keep the capture open
@@ -103,6 +103,30 @@ function WireName([string]$name) {
     [Text.Encoding]::GetEncoding(28591).GetString($b.ToArray())
 }
 
+# Use the same keys to send, inspect and count only post-connect system lookups.
+function Get-DnsBypassKeys {
+    'Direct','Retry','Third','Fourth','Fifth','Sixth','Seventh','Eighth','Ninth','Tenth'
+}
+function New-DnsBypassNames([string]$tag) {
+    $names = @{}
+    foreach ($key in (Get-DnsBypassKeys)) { $names[$key] = "$($key.ToLowerInvariant())-$tag.example.org" }
+    return $names
+}
+function Invoke-DnsBypassLookups([hashtable]$names) {
+    foreach ($key in (Get-DnsBypassKeys)) {
+        $null = Lookup $names[$key] $key
+        Start-Sleep -Seconds 1
+    }
+}
+function Check-DnsSession([string]$mode, $start) {
+    $end = Ok 'session.status'
+    # StartedAt changes even when the service reconnects to the same profile.
+    if ($end.state -ne 'Connected' -or $end.profileId -ne $start.profileId -or
+        !$start.startedAt -or $end.startedAt -ne $start.startedAt) {
+        Check "$mode same session throughout DNS probes" $false 'session changed or not connected'
+    } else { Log "$mode DNS session unchanged" }
+}
+
 # Only an outbound question can supply positive evidence. A plain wire-name
 # match is still reported for protected names even if transport parsing fails.
 function Test-DnsQuestion([byte[]]$bytes, [int]$header, [int]$end, [int]$etherType) {
@@ -125,7 +149,7 @@ function Measure-Dns([string]$pcap, [hashtable]$sources, [hashtable]$labels) {
     $b = [IO.File]::ReadAllBytes($pcap); $out = @{}; $i = 0
     $frames = 0; $physical = 0; $queries = 0
     $rawBypass = 0; $exactBypass = 0; $rawProtected = 0
-    $bypassKeys = @('Direct','Retry','Third','Fourth' | Where-Object { $labels.ContainsKey($_) })
+    $bypassKeys = @(Get-DnsBypassKeys | Where-Object { $labels.ContainsKey($_) })
     while ($i + 12 -le $b.Length) {
         $type = [BitConverter]::ToUInt32($b, $i); $len = [BitConverter]::ToUInt32($b, $i + 4)
         if ($len -lt 12 -or $i + $len -gt $b.Length) { throw 'invalid pcapng block length' }
@@ -248,8 +272,8 @@ function Check-DnsCapture([string]$mode, [hashtable]$counts, [hashtable]$sent, [
     foreach ($family in 'V4','V6') {
         if ($IPv4Only -and $family -eq 'V6') { continue }
         $control = [int]$counts["$family.$family"]
-        $visible = [int]$counts["$family.Direct"] + [int]$counts["$family.Retry"] +
-                   [int]$counts["$family.Third"] + [int]$counts["$family.Fourth"]
+        $visible = 0
+        foreach ($key in (Get-DnsBypassKeys)) { $visible += [int]$counts["$family.$key"] }
         $before = [int]$counts["$family.SystemBefore"]
         $publicCount = [int]$counts["$family.Public"]
         $seenDirect += $visible
@@ -272,11 +296,9 @@ function Test-Split([string]$mode) {
     $tag = [guid]::NewGuid().ToString('N').Substring(0, 12)
     $protected = 'www.example.com'
     $random = "private-$tag.example.net"
-    $direct = "direct-$tag.example.org"
-    $names = @{
+    $names = New-DnsBypassNames $tag
+    $names += @{
         Protected = $protected; Random = $random; Public = 'www.example.org'
-        Direct = $direct; Retry = "repeat-$tag.example.org"
-        Third = "third-$tag.example.org"; Fourth = "fourth-$tag.example.org"
         V4 = "v4-$tag.example.org"; V6 = "v6-$tag.example.org"
         SystemBefore = "before-$tag.example.org"
     }
@@ -311,16 +333,13 @@ function Test-Split([string]$mode) {
         $null = Lookup $names.SystemBefore 'SystemBefore'
         Clear-DnsClientCache
         $connectFailed = $false
-        try { Connect $selected.id } catch { $connectFailed = $true }
+        try { $start = Connect $selected.id } catch { $connectFailed = $true }
         if (-not $connectFailed) {
             $tun = Get-NetAdapter -Name 'Splitway-Rules' -ErrorAction Stop
             Log "$mode tunnel ifIndex=$($tun.ifIndex)"
             $answered = Lookup $protected 'Protected'
             $null = Lookup $random 'Random'
-            foreach ($key in 'Direct','Retry','Third','Fourth') {
-                $null = Lookup $names[$key] $key
-                Start-Sleep -Seconds 1
-            }
+            Invoke-DnsBypassLookups $names
             # A common public name is diagnostic only. Unique names establish bypass.
             $null = Lookup $names.Public 'Public'
             Start-Sleep -Seconds 2
@@ -344,6 +363,7 @@ function Test-Split([string]$mode) {
         throw 'session.connect failed'
     }
     Check-DnsCapture $mode $counts $sent $interfaces
+    Check-DnsSession $mode $start
     Check "$mode protected lookup answered" $answered ''
     if ($own6) {
         $via6 = Ip '2606:4700:4700::1111'
