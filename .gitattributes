@@ -2,5 +2,8 @@ tests/testdata/rules/crlf.txt -text
 *.go text eol=lf
 tools/check-core.sh text eol=lf
 internal/policy/testdata/v1/*.json text eol=lf
+# Golden tests compare the serialized JSON byte for byte.
+tests/testdata/golden/**/*.json text eol=lf
+tests/testdata/sharelinks/valid/*.json text eol=lf
 rules/presets/*.txt text eol=lf
 rules/presets/index.json text eol=lf
