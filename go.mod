@@ -1,6 +1,6 @@
 module splitway
 
-go 1.26.12
+go 1.27.1
 
 require (
 	github.com/Microsoft/go-winio v0.6.4

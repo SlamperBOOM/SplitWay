@@ -9,7 +9,7 @@ Engines shipped as separate files are listed in README.txt.
 #### Go modules
 
 
----- Go standard library go1.26.12 ----
+---- Go standard library go1.27.1 ----
 
 Copyright 2009 The Go Authors.
 
