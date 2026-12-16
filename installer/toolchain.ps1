@@ -8,6 +8,23 @@ function Get-ReleaseGoVersion {
     return "go$version"
 }
 
+$releaseWixVersion = '5.0.2'
+
+function Get-WixExtensionFiles {
+    # Bal's DLL has a different name from its NuGet package.
+    @{
+        'WixToolset.Bal.wixext' = "WixToolset.Bal.wixext\$releaseWixVersion\wixext5\WixToolset.BootstrapperApplications.wixext.dll"
+        'WixToolset.Util.wixext' = "WixToolset.Util.wixext\$releaseWixVersion\wixext5\WixToolset.Util.wixext.dll"
+    }
+}
+
+function Find-WixExtension($Directories, $RelativePath) {
+    foreach ($directory in $Directories) {
+        $file = Join-Path $directory $RelativePath
+        if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
+    }
+}
+
 function Assert-ReleaseGo {
     $expected = Get-ReleaseGoVersion
     $actual = go.exe env GOVERSION

@@ -8,7 +8,7 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = "1.0.0",
     [string]$OutputDirectory,
-    [string]$WixExtensionsDirectory = (Join-Path $env:USERPROFILE '.wix\extensions')
+    [string[]]$WixExtensionsDirectory = (Join-Path $env:USERPROFILE '.wix\extensions')
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -61,12 +61,16 @@ try {
 }
 
 # --- MSI, then the bundle around it
-# The 5.0.x Bal package names its dll differently from the package, so `-ext <name>` misses it.
-$bal = Join-Path $WixExtensionsDirectory 'WixToolset.Bal.wixext\5.0.2\wixext5\WixToolset.BootstrapperApplications.wixext.dll'
-$util = Join-Path $WixExtensionsDirectory 'WixToolset.Util.wixext\5.0.2\wixext5\WixToolset.Util.wixext.dll'
-foreach ($extension in @($bal, $util)) {
-    if (-not (Test-Path -LiteralPath $extension)) { throw "missing WiX extension: $extension" }
+$extensions = Get-WixExtensionFiles
+$extensionPaths = @{}
+foreach ($package in $extensions.Keys) {
+    $extensionPaths[$package] = Find-WixExtension $WixExtensionsDirectory $extensions[$package]
+    if (-not $extensionPaths[$package]) {
+        throw "missing WiX extension: $($extensions[$package])"
+    }
 }
+$bal = $extensionPaths['WixToolset.Bal.wixext']
+$util = $extensionPaths['WixToolset.Util.wixext']
 $msi = Join-Path $bin "Splitway.msi"
 wix build -arch x64 -ext $util -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
     -o $msi (Join-Path $PSScriptRoot "Splitway.wxs")

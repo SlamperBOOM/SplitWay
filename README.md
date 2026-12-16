@@ -113,9 +113,11 @@ On 64-bit Windows, run from a checkout with internet access:
 .\build-installer.bat
 ```
 
-The batch file downloads portable copies of Go, Node.js, the .NET SDK, and WiX into a temporary
-directory, then removes that directory when the build ends. It installs the frontend packages, fetches
-the pinned engines, and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
+The batch file reuses installed Go (the exact version in `go.mod`), Node.js 24.23.0 or later with
+npm, and WiX 5.0.2 with its matching extensions. If WiX needs to be installed, it can use an
+existing .NET SDK with a compatible runtime. Missing tools go into a temporary directory that
+the script removes after the build. It installs the frontend packages, fetches the pinned engines,
+and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
 Pass a version as the first argument to stamp both executables, the MSI, and the installer bundle.
 
 Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
