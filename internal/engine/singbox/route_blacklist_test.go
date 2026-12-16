@@ -220,8 +220,7 @@ func TestRuleSetsGolden(t *testing.T) {
 	}
 }
 
-// TestRuleSetsMatchInSingBox asks the pinned sing-box which targets its rule-set matches, so the
-// compiled rule-set agrees with the evaluator on the corpus addresses and names.
+// TestRuleSetsMatchInSingBox checks the source rule-set that the running client loads.
 func TestRuleSetsMatchInSingBox(t *testing.T) {
 	if _, err := os.Stat(pinnedBinary); err != nil {
 		t.Skip("pinned sing-box not fetched (go run ./tools/fetchengines)")
@@ -231,9 +230,6 @@ func TestRuleSetsMatchInSingBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	route := filepath.Join(dir, RouteSetTag+".json")
-	if out, err := exec.Command(pinnedBinary, "rule-set", "compile", route, "-o", filepath.Join(dir, "x.srs")).CombinedOutput(); err != nil {
-		t.Fatalf("rule-set compile: %v\n%s", err, out)
-	}
 	for target, want := range map[string]bool{
 		"mybank.example":        true,
 		"www.mybank.example":    true,
@@ -248,7 +244,11 @@ func TestRuleSetsMatchInSingBox(t *testing.T) {
 		"2001:db9::1":           false,
 		"v1.api.mybank.example": true,
 	} {
-		out, _ := exec.Command(pinnedBinary, "rule-set", "match", "--disable-color", route, target).CombinedOutput()
+		out, err := exec.Command(pinnedBinary, "rule-set", "match", "--disable-color", route, target).CombinedOutput()
+		if err != nil {
+			t.Errorf("%s: sing-box rule-set match: %v\n%s", target, err, out)
+			continue
+		}
 		if got := strings.Contains(string(out), "match rules"); got != want {
 			t.Errorf("%s: sing-box matched %v, want %v (%s)", target, got, want, bytes.TrimSpace(out))
 		}

@@ -241,10 +241,17 @@ func TestSupervisorPinnedStats(t *testing.T) {
 	}
 	s := NewSupervisor(pinnedBinary, t.TempDir(), lock)
 	defer s.Stop()
-	s.Ready = func() bool { return true }
 	cfg := `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"vpn"}],"experimental":` + proxyStatsConfig + `}`
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	// This config has no TUN. Wait for the stats server before Start removes the config.
+	s.Ready = func() bool {
+		if s.stats == nil {
+			return false
+		}
+		_, _, err := s.stats.read(ctx)
+		return err == nil
+	}
 	exited, err := s.Start(ctx, []byte(cfg))
 	if err != nil {
 		t.Fatal(err)
