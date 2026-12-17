@@ -11,6 +11,7 @@ export interface Track {
 }
 
 interface Props {
+  motion?: "forward" | "reverse";
   vpn: Track;
   direct: Track;
   pointsTo: "vpn" | "direct";
@@ -47,7 +48,7 @@ export const clip = (t: string, px: number, font = "600 13px 'Segoe UI Variable 
 };
 export const NOTE_FONT = "13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif";
 
-export function TrackPlan({ vpn, direct, pointsTo }: Props) {
+export function TrackPlan({ motion, vpn, direct, pointsTo }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(880);
   useLayoutEffect(() => {
@@ -61,7 +62,7 @@ export function TrackPlan({ vpn, direct, pointsTo }: Props) {
   const END = Math.round(Math.min(250, Math.max(170, w * 0.27))); // the track's lamp and title
   const track = (t: Track, y: number, thrown: boolean) => {
     return (
-      <g className={`track look-${t.look}${t.heavy ? " heavy" : ""}`}>
+      <g className={`track look-${t.look}${y === VY && motion ? ` signal ${motion}` : ""}${t.heavy ? " heavy" : ""}`}>
         <path d={`${curveFrom(y, thrown ? 0 : GAP_T)} L${w - END} ${y}`} />
         <circle className="lamp" cx={w - END + 16} cy={y} r={9} />
         <text className="t-title" x={w - END + 34} y={y - 2}>
@@ -80,7 +81,7 @@ export function TrackPlan({ vpn, direct, pointsTo }: Props) {
       <p className="sr-only">
         {t("plan.sr", { vpn: vpn.note, direct: direct.note, to: pointsTo === "vpn" ? t("plan.toVpn") : t("plan.toDirect") })}
       </p>
-      <svg width={w} height={H} viewBox={`0 0 ${w} ${H}`} role="group" aria-label={t("plan.where")}>
+      <svg width={w} height={H} viewBox={`0 0 ${w} ${H}`} aria-hidden="true">
         <g className="pc" aria-hidden="true">
           <rect x={0} y={MID - 18} width={92} height={36} />
           <text x={46} y={MID + 5}>

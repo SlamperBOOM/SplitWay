@@ -286,6 +286,9 @@ main {
   gap: 8px;
   flex-wrap: wrap;
 }
+.state-actions button {
+  min-width: 120px;
+}
 .state-actions select {
   max-width: 300px;
 }
@@ -386,8 +389,13 @@ main {
 .track.look-wait path {
   stroke: var(--ink);
   stroke-width: 3px;
+}
+.track.signal path {
   stroke-dasharray: 10 6;
   animation: signal 0.8s linear infinite;
+}
+.track.signal.reverse path {
+  animation-direction: reverse;
 }
 @keyframes signal {
   to {

@@ -105,7 +105,7 @@ func main() {
 	tray.SetMenu(menu)
 	tray.OnClick(open)
 	draw := func(s Snapshot) {
-		renderTray(tray, menu, trayModel(s.Link, s.Status, s.Profiles, s.Settings.LastProfileID, uiLang(s.Settings.Language)), do)
+		renderTray(tray, menu, trayForSnapshot(s), do)
 	}
 	draw(Snapshot{Link: Link{Up: true}}) // "Disconnected" until the service answers
 	vpn.OnChange(func(prev, next Snapshot) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, isProxy, message, on, protocolLabel, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
+import { api, isProxy, message, on, protocolLabel, type Operation, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
 import { errorText, t } from "../i18n";
 import { TrackPlan, type Track } from "./TrackPlan";
 import { TrafficChart } from "./TrafficChart";
@@ -25,6 +25,7 @@ const kindOf = (v: string): Kind =>
   /^[\d.]+(\/\d+)?$|^[0-9a-f:]+:[0-9a-f:]*(\/\d+)?$/i.test(v) ? "ip" : !v.includes("://") && /[\\/].*\.exe$/i.test(v) ? "app" : "domain";
 
 interface Props {
+  operation: Operation;
   status: SessionStatus;
   profiles: Profile[];
   error?: string;
@@ -33,8 +34,9 @@ interface Props {
   onOpenProfiles: () => void;
 }
 
-export function Status({ status, profiles, error, visible, onDismissError, onOpenProfiles }: Props) {
-  const [busy, setBusy] = useState(false);
+export function Status({ operation, status, profiles, error, visible, onDismissError, onOpenProfiles }: Props) {
+  const busy = !!operation.kind;
+  const stopping = operation.kind === "disconnect" || operation.kind === "cancel";
   const [actionError, setActionError] = useState<string>();
   const [warning, setWarning] = useState<string>();
   const [chosen, setChosen] = useState<string>();
@@ -53,7 +55,6 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   const shownError = actionError ?? error;
   const lastError = status.lastError && errorText(status.lastError.code, status.lastError.message);
 
-  useEffect(() => setBusy(false), [s]);
   useEffect(() => on<ErrorInfo>("warning", (w) => setWarning(errorText(w.code, w.message))), []);
   useEffect(() => {
     if (s !== "Connected") return;
@@ -93,13 +94,11 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
   }, [policyId, visible]);
 
   const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
     setActionError(undefined);
     try {
       await fn();
     } catch (e) {
       setActionError(message(e));
-      setBusy(false);
     }
   };
 
@@ -160,6 +159,11 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
     Object.assign(direct, { note: t("plan.everything"), heavy: true });
   }
 
+  const connecting = operation.kind === "connect" || s === "Connecting";
+  const motion = stopping ? "reverse" : connecting || s === "Reconnecting" ? "forward" : undefined;
+  const label = operation.kind === "cancel" ? "Cancelling" : stopping ? "Disconnecting" : connecting ? "Connecting" : s;
+  if (motion && !blocked) Object.assign(vpn, { note: t(`state.${label}`), look: "wait" });
+
   const lamp = running ? (s === "Connected" ? "go" : blocked ? "blocked" : "wait") : s === "Failed" ? "blocked" : "off";
   const subtitle = (() => {
     if (s === "Reconnecting") {
@@ -175,8 +179,8 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
     <div className="status">
       <div className="state-bar">
         <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
-        <div className="state-text" aria-live="polite">
-          <h1>{t(`state.${s}`)}</h1>
+        <div className="state-text" role="status">
+          <h1>{t(`state.${label}`)}</h1>
           <p>
             <span className="state-sub" title={subtitle}>
               {subtitle}
@@ -195,18 +199,18 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
               </option>
             ))}
           </select>
-          {!onActive && selected && (
-            <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || s === "Connecting" || s === "Reconnecting"}>
+          {!onActive && !connecting && !stopping && selected && (
+            <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || s === "Reconnecting"}>
               {t("common.connect")}
             </button>
           )}
-          {running && (
+          {(running || connecting || stopping) && (
             <button
-              className={onActive ? undefined : "secondary"}
+              className={onActive || connecting ? undefined : "secondary"}
               onClick={() => void act(() => (s === "Reconnecting" ? api.cancelReconnect() : api.disconnect()))}
-              disabled={busy}
+              disabled={stopping}
             >
-              {s === "Reconnecting" ? t("status.stopReconnecting") : s === "Connecting" ? t("common.cancel") : t("common.disconnect")}
+              {s === "Reconnecting" ? t("status.stopReconnecting") : connecting || operation.kind === "cancel" ? t("common.cancel") : t("common.disconnect")}
             </button>
           )}
         </div>
@@ -245,7 +249,7 @@ export function Status({ status, profiles, error, visible, onDismissError, onOpe
         </div>
       )}
 
-      <TrackPlan vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />
+      <TrackPlan motion={motion} vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />
 
       <form
         className="check"

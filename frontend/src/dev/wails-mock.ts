@@ -10,7 +10,7 @@
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
 import type { ImportResult, Subscription } from "../api";
 const q = new URLSearchParams(location.search);
-const state = q.get("state") ?? "Connected";
+let state = q.get("state") ?? "Connected";
 const long = q.get("long") === "1";
 let appendedPolicyNumber = 10;
 
@@ -246,6 +246,32 @@ function catalogResult() {
   };
 }
 
+// ?delay=1500&commandError=1 exercises a slow command and a retryable failure.
+let operation = { kind: "", revision: 0 };
+let currentProfile = "p1";
+function publish(kind: string) {
+  operation = { kind, revision: operation.revision + 1 };
+  emit("session.operation", operation);
+}
+async function command(kind: string, profile?: string) {
+  publish(kind);
+  const revision = operation.revision;
+  if (profile) {
+    currentProfile = profile;
+    state = "Connecting";
+    emit("session.state", { state, profileId: profile });
+  }
+  await new Promise(resolve => setTimeout(resolve, Number(q.get("delay") ?? 1200)));
+  if (revision !== operation.revision) return;
+  const failed = q.get("commandError") === "1";
+  if (!failed || profile) {
+    state = failed ? "Failed" : profile ? "Connected" : "Disconnected";
+    emit("session.state", { state, profileId: profile });
+  }
+  publish("");
+  if (failed) throw new Error("Command failed");
+}
+
 const handlers: Record<string, (...a: any[]) => unknown> = {
   AppVersion: () => "1.0.0-dev",
   OpenRepository: () => null,
@@ -257,9 +283,13 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
         : { up: true },
   StartService: () => setTimeout(() => emit("service.link", { up: false, reason: "SERVICE_NOT_RUNNING", starting: true }), 5),
   ListProfiles: () => profiles,
+  Operation: () => operation,
+  Connect: (id: string) => command("connect", id),
+  Disconnect: () => command(state === "Connecting" ? "cancel" : "disconnect"),
+  CancelReconnect: () => command("cancel"),
   Status: () => ({
     state,
-    profileId: state === "Disconnected" ? undefined : "p1",
+    profileId: state === "Disconnected" ? undefined : currentProfile,
     startedAt: state === "Connected" ? new Date(Date.now() - 8047_000).toISOString() : undefined,
     bytesUp: 222_298_112,
     bytesDown: 1_503_238_553,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, message, on, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic } from "./api";
+import { api, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic } from "./api";
 import { idle, SessionFeed } from "./traffic";
 import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
@@ -65,6 +65,7 @@ export function App() {
   useLang(); // a language change re-renders the whole window
   const [link, setLink] = useState<Link>({ up: false });
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [operation, setOperation] = useState<Operation>({ kind: "", revision: 0 });
   const [status, setStatus] = useState(idle);
   const [session] = useState(() => new SessionFeed(setStatus));
   // lastError stays visible until the user dismisses it (data-model: Failed is transient).
@@ -129,7 +130,16 @@ export function App() {
     const showActivatedRelease = () => void api.takeReleaseActivation().then((offer) => {
       if (offer) setReleaseDialog(offer);
     }, () => undefined);
+    let revision = 0;
+    const updateOperation = (next: Operation) => {
+      if (!active || next.revision <= revision) return;
+      revision = next.revision;
+      setOperation(next);
+      // The reply can precede the event, or a timeout can leave the outcome unknown.
+      if (!next.kind && lastLink?.up) void session.refresh(api.status).catch(() => undefined);
+    };
     const offs = [
+      on<Operation>("session.operation", updateOperation),
       on("release.changed", refreshRelease),
       on("release.opened", showActivatedRelease),
       on<Link>("service.link", updateLink),
@@ -148,6 +158,7 @@ export function App() {
       }),
       on<{ from: string; to: string }>("session.failover", setFailover),
     ];
+    void api.operation().then(updateOperation, () => undefined);
     void api.link().then((l) => {
       if (active && !lastLink) updateLink(l);
     });
@@ -314,6 +325,7 @@ export function App() {
             {panel(
               "status",
               <Status
+                operation={operation}
                 status={status}
                 profiles={profiles}
                 error={error}

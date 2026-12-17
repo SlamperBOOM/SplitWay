@@ -67,6 +67,8 @@ export const en = {
   "count.duplicates": "{n} duplicate|{n} duplicates",
 
   "state.Disconnected": "Disconnected",
+  "state.Disconnecting": "Disconnecting…",
+  "state.Cancelling": "Cancelling…",
   "state.Connecting": "Connecting…",
   "state.Connected": "Connected",
   "state.Reconnecting": "Reconnecting…",
@@ -506,6 +508,8 @@ export const ru: Record<Key, string> = {
   "count.duplicates": "{n} дубликат|{n} дубликата|{n} дубликатов",
 
   "state.Disconnected": "Отключено",
+  "state.Disconnecting": "Отключение…",
+  "state.Cancelling": "Отмена…",
   "state.Connecting": "Подключение…",
   "state.Connected": "Подключено",
   "state.Reconnecting": "Переподключение…",

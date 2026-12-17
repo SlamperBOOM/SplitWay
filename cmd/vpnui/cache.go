@@ -10,15 +10,24 @@ import (
 	"splitway/internal/store"
 )
 
+// Operation tracks GUI commands independently of confirmed service state.
+type Operation struct {
+	Kind     string `json:"kind"`
+	Revision uint64 `json:"revision"`
+}
+
+func (v *VPN) Operation() Operation { return v.Snapshot().Operation }
+
 // Snapshot is the GUI's latest view of the service (T009), kept from the service's events and
 // from the results of the GUI's own calls. The tray and the notifications are drawn from it, so
 // neither has to call the service while the pipe is busy delivering events.
 type Snapshot struct {
-	Link     Link
-	Status   session.Status
-	Profiles []ipc.ProfileInfo
-	Settings store.Settings
-	synced   bool // status and settings loaded together for this pipe
+	Operation Operation
+	Link      Link
+	Status    session.Status
+	Profiles  []ipc.ProfileInfo
+	Settings  store.Settings
+	synced    bool // status and settings loaded together for this pipe
 }
 
 // OnChange registers f; it is called with the snapshots before and after every change except
@@ -48,6 +57,9 @@ func (v *VPN) change(f func(*Snapshot)) {
 	if reflect.DeepEqual(prev, next) {
 		return
 	}
+	if prev.Operation != next.Operation && v.app != nil {
+		v.app.Event.Emit("session.operation", next.Operation)
+	}
 	for _, l := range ls {
 		l(prev, next)
 	}
@@ -63,6 +75,9 @@ func (v *VPN) event(name string, data json.RawMessage) {
 		}
 		v.change(func(s *Snapshot) {
 			v.stateVersion++
+			if s.Operation.Kind == "connect" && ev.State != session.Disconnected {
+				s.Operation.clear()
+			}
 			v.pendingTraffic = nil
 			if ev.State != s.Status.State || ev.ProfileID != s.Status.ProfileID || ev.TrafficEpoch != s.Status.TrafficEpoch {
 				s.Status.BytesUp, s.Status.BytesDown = 0, 0

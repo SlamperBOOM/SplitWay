@@ -53,6 +53,7 @@ type VPN struct {
 	app           *application.App
 	pipe          string
 
+	commandMu      sync.Mutex
 	mu             sync.Mutex
 	c              *ipc.Client
 	snap           Snapshot
@@ -200,6 +201,7 @@ func (v *VPN) setLink(l Link) {
 	v.change(func(s *Snapshot) {
 		s.Link = l
 		if !l.Up {
+			s.Operation.clear()
 			s.synced = false
 			v.pendingTraffic = nil
 			s.Status.BytesUp, s.Status.BytesDown = 0, 0
@@ -271,7 +273,7 @@ func (v *VPN) DeleteProfile(id string) error {
 
 // Connect starts a session; progress arrives as session.state events.
 func (v *VPN) Connect(profileID string) error {
-	if err := v.call("session.connect", ipc.ConnectParams{ProfileID: profileID}, nil); err != nil {
+	if err := v.command("connect", "session.connect", ipc.ConnectParams{ProfileID: profileID}); err != nil {
 		return err
 	}
 	if set, err := v.GetSettings(); err == nil { // the service recorded it as the last profile
@@ -281,10 +283,10 @@ func (v *VPN) Connect(profileID string) error {
 }
 
 // Disconnect ends the session.
-func (v *VPN) Disconnect() error { return v.call("session.disconnect", nil, nil) }
+func (v *VPN) Disconnect() error { return v.command("disconnect", "session.disconnect", nil) }
 
 // CancelReconnect stops reconnect attempts; the session ends Disconnected.
-func (v *VPN) CancelReconnect() error { return v.call("session.cancelReconnect", nil, nil) }
+func (v *VPN) CancelReconnect() error { return v.command("cancel", "session.cancelReconnect", nil) }
 
 // Status returns the current session.
 func (v *VPN) Status() (session.Status, error) {

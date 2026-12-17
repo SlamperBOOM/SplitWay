@@ -8,6 +8,10 @@ export const protocolLabel = (p: Profile) =>
   ({ amneziawg: "AmneziaWG", openvpn: "OpenVPN", vless: "VLESS", vmess: "VMess", trojan: "Trojan", shadowsocks: "Shadowsocks", hysteria2: "Hysteria2" })[p.protocol];
 /** Proxy protocols use the active sing-box outbound for traffic accounting. */
 export const isProxy = (p?: Profile) => !!p && !["amneziawg", "openvpn"].includes(p.protocol);
+export interface Operation {
+  kind: "" | "connect" | "disconnect" | "cancel";
+  revision: number;
+}
 export type State = "Disconnected" | "Connecting" | "Connected" | "Reconnecting" | "Failed";
 
 export interface Profile {
@@ -214,6 +218,7 @@ export const api = {
   setFailover: (id: string, failoverId: string) => call<Profile>("SetFailover", id, failoverId),
   latency: async () => (await call<Record<string, Latency> | null>("Latency")) ?? {},
   deleteProfile: (id: string) => call<void>("DeleteProfile", id),
+  operation: () => call<Operation>("Operation"),
   connect: (id: string) => call<void>("Connect", id),
   disconnect: () => call<void>("Disconnect"),
   cancelReconnect: () => call<void>("CancelReconnect"),
@@ -275,7 +280,7 @@ export const api = {
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened", fn: (data: T) => void): () => void {
+export function on<T>(name: "session.operation" | "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

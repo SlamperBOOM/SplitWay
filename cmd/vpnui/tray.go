@@ -153,3 +153,15 @@ func addTrayItems(menu *application.Menu, items []TrayItem, checkable bool, do f
 		}
 	}
 }
+
+func trayForSnapshot(s Snapshot) TrayModel {
+	model := trayModel(s.Link, s.Status, s.Profiles, s.Settings.LastProfileID, uiLang(s.Settings.Language))
+	if s.Operation.Kind != "" {
+		for i, item := range model.Items {
+			if item.Action == ActConnect || len(item.Sub) > 0 || (s.Operation.Kind != "connect" && (item.Action == ActDisconnect || item.Action == ActCancelReconnect)) {
+				model.Items[i].Disabled = true
+			}
+		}
+	}
+	return model
+}
