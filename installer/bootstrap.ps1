@@ -1,5 +1,9 @@
 # Uses installed build tools and downloads missing ones into a temporary directory.
-param([ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version)
+param(
+    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
+    [ValidateNotNullOrEmpty()][string]$OutputDirectory,
+    [ValidateNotNullOrEmpty()][string]$GoTestPattern
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -143,6 +147,12 @@ try {
     Write-Host '[setup] Fetching and verifying engines...'
     Invoke-BuildTool go.exe run ./tools/fetchengines
 
+    # Reuse the pinned Go toolchain and module cache before they are removed.
+    if ($GoTestPattern) {
+        Write-Host '[test] Running selected Go tests...'
+        Invoke-BuildTool go.exe test -count=1 -v -run $GoTestPattern ./...
+    }
+    [void]$PSBoundParameters.Remove('GoTestPattern')
     Write-Host '[build] Building installer...'
     & (Join-Path $PSScriptRoot 'build.ps1') -WixExtensionsDirectory $extensionDirectories @PSBoundParameters
 } finally {

@@ -62,9 +62,8 @@ type BackupExportResult struct {
 // before a replace import.
 func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconnect func() error) {
 	Register(r, "backup.export", func(ctx context.Context, p BackupExportParams) (BackupExportResult, error) {
-		who := caller(ctx)
-		if who.SID == "" || !who.Administrator {
-			return BackupExportResult{}, Errorf(CodeInsufficientRights, "Only a Windows administrator with an elevated token can export machine keys.")
+		if err := requireMachineExport(caller(ctx)); err != nil {
+			return BackupExportResult{}, err
 		}
 		payload, err := repos.Collect(clientVersion)
 		if err != nil {

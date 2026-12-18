@@ -53,6 +53,9 @@ type VPN struct {
 	app           *application.App
 	pipe          string
 
+	shareMu        sync.Mutex // excludes clipboard polling until the helper exits
+	pendingShare   pendingShare
+	sharedSeq      uint32
 	commandMu      sync.Mutex
 	mu             sync.Mutex
 	c              *ipc.Client

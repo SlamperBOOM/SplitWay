@@ -1682,6 +1682,50 @@ button.link.win-x {
   min-height: 0;
 }
 
+/* Sharing review contains only the public target name and the scope of consent. */
+.share-review {
+  display: grid;
+  gap: 16px;
+}
+.share-review p {
+  margin: 0;
+}
+.share-review svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.share-target,
+.share-admin {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.share-target bdi {
+  display: block;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.share-risk {
+  padding: 12px 14px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-radius: 4px;
+}
+.share-risk p + p {
+  margin-top: 8px;
+}
+.share-admin {
+  align-items: flex-start;
+  gap: 8px;
+}
+
 /* Getting started and Help share the window's scroll area and fixed controls. */
 .intro-steps {
   margin: 0;

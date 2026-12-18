@@ -353,6 +353,16 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   SetFailover: (id: string, failoverProfileId: string) => Object.assign(profiles.find((p) => p.id === id)!, { failoverProfileId }),
   Latency: () => new Promise((ok) => setTimeout(() => ok({ p1: { rttMs: 42, via: "icmp" }, p2: { rttMs: 118, via: "tunnel" }, p3: { rttMs: 0, noAnswer: true, via: "proxy" } }), 600)),
   Subscriptions: () => subs,
+  PrepareShare: (subscriptionId: string, profileId: string, action: string, scope: string) => {
+    if ((scope !== "profile" && scope !== "subscription") || (scope === "profile") !== !!profileId ||
+        (action !== "qr" && action !== "copy")) return { status: "failed" };
+    const sub = subs.find((s) => s.id === subscriptionId);
+    if (!sub || (profileId && !sub.profileIds?.includes(profileId))) return { status: "changed" };
+    const name = profileId ? profiles.find((p) => p.id === profileId)?.name : sub.title;
+    return name ? { status: "ready", name, scope, id: "mock-review" } : { status: "changed" };
+  },
+  CancelShare: () => null,
+  ConfirmShare: () => "canceled",
   AddSubscription: (url: string) =>
     new Promise((ok, fail) =>
       setTimeout(

@@ -9,11 +9,15 @@ import (
 // Tray, notification and dialog strings (US3). The window's strings are in frontend/src/i18n.ts.
 // i18n_test.go checks both tables have the same keys and no empty values.
 var trEN = map[string]string{
-	"state.Disconnected": "Disconnected",
-	"state.Connecting":   "Connecting…",
-	"state.Connected":    "Connected",
-	"state.Reconnecting": "Reconnecting…",
-	"state.Failed":       "Connection failed",
+	"share.subscription.qr": "Entire subscription — %s",
+	"share.profile.qr":      "One profile — %s",
+	"share.scan":            "Anyone scanning this code can use the entire subscription. Press Esc to close.",
+	"share.scanProfile":     "This code shares one profile. Other servers may use the same credentials. Press Esc to close.",
+	"state.Disconnected":    "Disconnected",
+	"state.Connecting":      "Connecting…",
+	"state.Connected":       "Connected",
+	"state.Reconnecting":    "Reconnecting…",
+	"state.Failed":          "Connection failed",
 
 	"tray.serviceDown":     "Service not reachable",
 	"tray.starting":        "Starting the VPN service…",
@@ -66,11 +70,15 @@ var trEN = map[string]string{
 }
 
 var trRU = map[string]string{
-	"state.Disconnected": "Отключено",
-	"state.Connecting":   "Подключение…",
-	"state.Connected":    "Подключено",
-	"state.Reconnecting": "Переподключение…",
-	"state.Failed":       "Не удалось подключиться",
+	"share.subscription.qr": "Вся подписка — %s",
+	"share.profile.qr":      "Один профиль — %s",
+	"share.scan":            "Кто отсканирует код, получит доступ ко всей подписке. Нажмите Esc, чтобы закрыть окно.",
+	"share.scanProfile":     "Код даёт доступ к профилю. Ключи могут подойти к другим серверам. Нажмите Esc, чтобы закрыть окно.",
+	"state.Disconnected":    "Отключено",
+	"state.Connecting":      "Подключение…",
+	"state.Connected":       "Подключено",
+	"state.Reconnecting":    "Переподключение…",
+	"state.Failed":          "Не удалось подключиться",
 
 	"tray.serviceDown":     "Служба недоступна",
 	"tray.starting":        "Запуск службы VPN…",

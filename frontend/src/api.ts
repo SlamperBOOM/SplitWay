@@ -34,7 +34,14 @@ export interface Latency {
   via: "proxy" | "tunnel" | "icmp";
 }
 
-/** A subscription (003 US11); the URL never leaves the service. Dates are RFC 3339, expire Unix seconds. */
+export type ShareStatus = "shown" | "tooLong" | "copied" | "canceled" | "denied" | "writeFailed" | "changed" | "unsupported" | "failed";
+export type ShareAction = "copy" | "qr";
+export type ShareScope = "profile" | "subscription";
+type SharePreparation =
+  | { status: "ready"; id: string; name: string; scope: ShareScope }
+  | { status: Exclude<ShareStatus, "shown" | "copied"> };
+
+/** A subscription (003 US11); the WebView never receives the stored URL. Dates are RFC 3339, expire Unix seconds. */
 export interface Subscription {
   id: string;
   title: string;
@@ -271,6 +278,10 @@ export const api = {
   exportBackup: (password: string) => call<boolean>("ExportBackup", password), // false = cancelled
   pickBackup: () => call<string>("PickBackup"), // the file name; "" = cancelled
   importBackup: (password: string, mode: "merge" | "replace") => call<BackupCounts>("ImportBackup", password, mode),
+  prepareShare: (subscriptionId: string, profileId: string, action: ShareAction, scope: ShareScope) =>
+    call<SharePreparation>("PrepareShare", subscriptionId, profileId, action, scope),
+  cancelShare: (id: string) => call<void>("CancelShare", id),
+  confirmShare: (id: string) => call<ShareStatus>("ConfirmShare", id),
   subscriptions: async () => (await call<Subscription[] | null>("Subscriptions")) ?? [],
   addSubscription: (url: string) => call<Subscription>("AddSubscription", url),
   refreshSubscription: (id: string) => call<Subscription>("RefreshSubscription", id),

@@ -2,6 +2,8 @@
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
     [switch]$VM,
+    [switch]$Sharing015,
+    [Parameter(ParameterSetName='Retest')][switch]$StartIfStopped,
     [Parameter(Mandatory)][string]$LabRoot,
     [Parameter(Mandatory,ParameterSetName='Install')][string]$InstallerPath,
     [Parameter(Mandatory,ParameterSetName='Retest')][switch]$UseInstalled,
@@ -13,8 +15,18 @@ param(
     [ValidateSet('Auto','Subscription','Proxy')][string]$InputKind='Auto'
 )
 $ErrorActionPreference = 'Stop'
+if ($StartIfStopped -and (!$Sharing015 -or !$UseInstalled)) { throw 'Use -StartIfStopped only on 015 retests' }
+$kitFolder = '011-client-1.0.12'
+$kitVersion = '1.0.12'
+if ($Sharing015) {
+    if ($InputKind -ne 'Subscription' -or $ProxyOnFetchFailure -or $AfterSubscriptionRun) { throw '015 requires a test subscription' }
+    $kitFolder = '015-r3'
+    $kitVersion = '1.2.16'
+    $RoutesOnly = $true
+    $TraceTun = $true
+}
 if (!$VM -or $LabRoot -match '["\r\n]' -or $LabRoot -notmatch '^\\\\tsclient\\[A-Za-z]\\' -or
-    [IO.Path]::GetFullPath("$LabRoot\run\011-client-1.0.12") -ne $PSScriptRoot) { throw 'Use -VM and staged UNC paths' }
+    [IO.Path]::GetFullPath("$LabRoot\run\$kitFolder") -ne $PSScriptRoot) { throw 'Use -VM and staged UNC paths' }
 
 if ($TraceTun -and !$RoutesOnly) { throw 'Use -TraceTun with -RoutesOnly' }
 if ($RoutesOnly -and ($ProxyOnFetchFailure -or $AfterSubscriptionRun)) { throw 'Use -RoutesOnly independently' }
@@ -38,6 +50,15 @@ if ($RoutesOnly) {
     $report.policyMode = 'whitelist'
     if ($RouteProtocol) { $report.routeProtocol = $RouteProtocol.ToLowerInvariant() }
     $report.excluded += @('Live policy edit','Reconnect','Switch profile')
+}
+$logMark = $null
+if ($Sharing015) {
+    $report.suite = '015-sharing'
+    $report.revision = 3
+    $startedForTest = $false
+    $report.scope = 'Installed client, access controls, new service log bytes and IPv4 HTTPS routes'
+    $report.excluded += @('Interactive UAC and clipboard','QR display and phone scan','Other logs and unobserved values')
+    $report.probeExit = @{}
 }
 if ($AfterSubscriptionRun) { $report.afterSubscriptionRun = $AfterSubscriptionRun }
 $stage = 'guest'
@@ -102,7 +123,8 @@ function Open-Channel {
     $script:writer = [IO.StreamWriter]::new($pipe,$utf8,1024,$true)
     $writer.AutoFlush = $true
     $script:reader = [IO.StreamReader]::new($pipe,$utf8,$false,1024,$true)
-    $hello = Invoke-Rpc 'hello' @{clientVersion='1.0.12-lab.011'}
+    $clientVersion = if ($Sharing015) { '1.2.16-lab.015' } else { '1.0.12-lab.011' }
+    $hello = Invoke-Rpc 'hello' @{clientVersion=$clientVersion}
     if ($hello.protocol -ne 1 -or $hello.serviceVersion -notmatch '^[a-zA-Z0-9._+-]{1,60}$') { throw 'HELLO' }
     if ($expectedVersion -and $hello.serviceVersion -ne $expectedVersion) { throw 'VERSION' }
     $report.build.version = $hello.serviceVersion
@@ -455,6 +477,9 @@ function Complete-Observation([hashtable]$ProbePorts,[switch]$Connected,[string]
         $observation.physicalIndex = [int]$physicalIndex
         $observation.counts = Measure-Routes ([IO.File]::ReadAllBytes($pcap)) $physical $tun '1.1.1.1' $control.destination $ProbePorts -Connected:$Connected
         $observation.status = Get-ObservationStatus $observation.counts
+        if ($Connected -and $Sharing015) {
+            $observation.etl = Get-EtlTunEvidence $etl $tun '1.1.1.1' $control.destination $ProbePorts
+        }
     } catch { $observation.status='unreadable' }
     return $observation
 }
@@ -561,7 +586,8 @@ function Assert-InstallerPath([string]$Path) {
 }
 
 function Assert-Installer([string]$Product,[string]$Hash,$Kit) {
-    if ($Kit.version -ne '1.0.12' -or $Product -notin @($Kit.version, "$($Kit.version).0")) {
+    $requiredVersion = if ($Sharing015) { '1.2.16' } else { '1.0.12' }
+    if ($Kit.version -ne $requiredVersion -or $Product -notin @($Kit.version, "$($Kit.version).0")) {
         throw 'INSTALLER_VERSION'
     }
     if ($Kit.installerSha256 -notmatch '^[0-9a-fA-F]{64}$' -or $Hash -ne $Kit.installerSha256) {
@@ -606,13 +632,13 @@ function Install-LabClient($Kit) {
     Record-Step 'install' 0 @{version=$product;installerSha256=$digest;exitCode=$report.installCode}
 }
 
-function Wait-ClientService {
+function Wait-ClientService([int]$TimeoutMs=60000) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $svc = Get-CimInstance Win32_Service -Filter "Name='splitway-svc'" -OperationTimeoutSec 5
         if ($svc.State -eq 'Running' -and $svc.ProcessId) { return $svc }
         Start-Sleep -Milliseconds 500
-    } while ($timer.ElapsedMilliseconds -lt 60000)
+    } while ($timer.ElapsedMilliseconds -lt $TimeoutMs)
     throw 'SERVICE_TIMEOUT'
 }
 
@@ -631,7 +657,16 @@ function Assert-Guest {
     if (!(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object InterfaceAlias -NotLike 'Splitway*')) { throw 'NO_ROUTE' }
     $script:stage = 'build'
     $meta = [IO.File]::ReadAllText("$PSScriptRoot\build.json") | ConvertFrom-Json
-    if ($meta.version -ne '1.0.12') { throw 'WRONG_KIT' }
+    if ($meta.version -ne $kitVersion) { throw 'WRONG_KIT' }
+    if ($Sharing015) {
+        Assert-SharingKit $meta
+        Assert-SharingGuest
+        $script:shareKit = $meta
+        $report.build.runnerSha256 = $meta.scripts.'run-015.ps1'
+        $report.build.sharedRunnerSha256 = $meta.scripts.'run-011-client.ps1'
+        $report.build.automatedTests = $meta.automatedTests
+        Record-Step 'preflight' 0 @{version=$meta.version;hashesVerified=$true}
+    }
     $script:expectedVersion = $meta.version
     $script:stage = 'input-check'
     # Fail before touching the guest if the requested lab input is missing.
@@ -640,16 +675,22 @@ function Assert-Guest {
     if ($subscription) {
         $items = @(Read-Fixture "$LabRoot\subscription-url.txt")
         if ($items.Count -ne 1 -or $items[0] -notmatch '^https://') { throw 'SUBSCRIPTION_INPUT' }
+        if ($Sharing015) {
+            Assert-LabUrl $items[0]
+            $script:checkedSubscriptionUrl = $items[0]
+        }
     } elseif (!@(Read-Fixture "$LabRoot\proxy-links.txt").Count) { throw 'PROXY_INPUT' }
     if ($InstallerPath) {
         $script:stage = 'install'
         Install-LabClient $meta
     }
     $script:stage = 'build'
+    if ($Sharing015 -and $UseInstalled) { Initialize-RetestService $meta }
     $svc = Wait-ClientService
     $script:servicePid = [int]$svc.ProcessId
     $exe = (Get-CimInstance Win32_Process -Filter "ProcessId=$servicePid" -OperationTimeoutSec 10).ExecutablePath
     if ([IO.Path]::GetFileName($exe) -ne 'splitway-svc.exe' -or $svc.PathName -ne ('"{0}" run' -f $exe)) { throw 'PATH' }
+    if ($Sharing015 -and $exe -ne "$env:ProgramFiles\Splitway\splitway-svc.exe") { throw 'PATH' }
     $folder = [IO.Path]::GetDirectoryName($exe)
     $files = @{serviceSha256=$exe;uiSha256="$folder\splitway-ui.exe";coreSha256="$folder\engines\sing-box\splitway-core.exe"}
     foreach ($key in $files.Keys) {
@@ -700,6 +741,11 @@ function Record-Failure($Failure) {
     Record-Step $stage 1 $evidence
 }
 try {
+    if ($Sharing015) {
+        . "$PSScriptRoot\checks-015.ps1"
+        . "$PSScriptRoot\etl-015.ps1"
+        [IO.File]::WriteAllText("$out\start.log",'015-sharing')
+    }
     Assert-Guest
     $stage = 'service'
     Open-Channel
@@ -707,6 +753,7 @@ try {
     $original = @(Get-IDs 'profile.list')
     $policies = @(Get-IDs 'policy.list')
     $subs = @(Get-IDs 'subscription.list')
+    if ($Sharing015) { $logMark = Get-ServiceLogMark }
     Record-Step $stage 0
     $stage = 'baseline'
     Initialize-Observation
@@ -735,7 +782,8 @@ try {
     }
     $report.inputKind = $InputKind
     if ($InputKind -eq 'Subscription') {
-        $lines = @(Read-Fixture "$LabRoot\subscription-url.txt")
+        if ($Sharing015) { $lines = @($script:checkedSubscriptionUrl) }
+        else { $lines = @(Read-Fixture "$LabRoot\subscription-url.txt") }
         if ($lines.Count -ne 1 -or $lines[0] -notmatch '^https://') { throw 'SUBSCRIPTION_INPUT' }
         $cleanup = $true
         $sub = (Invoke-Rpc 'subscription.add' @{url=$lines[0]}).subscription
@@ -758,6 +806,10 @@ try {
     Assert-Owned $profile.id $original
     if ($profile.protocol -notin $protocols) { throw 'PROTOCOL' }
     Record-Step $stage 0 @{profiles=$profiles.Count;protocol=$profile.protocol}
+    if ($Sharing015) {
+        $stage = 'access'
+        Invoke-SharingChecks $shareKit $lines[0]
+    }
     $stage = 'policy'
     $policy = Invoke-Rpc 'policy.save' @{name="011 $id";mode=$report.policyMode}
     Assert-Owned $policy.id $policies
@@ -831,7 +883,9 @@ try {
         quietIntervals=$quiet;priorUp=$before.bytesUp-$idleStart.bytesUp;priorDown=$before.bytesDown-$idleStart.bytesDown}
 
     $stage = 'interfaces'
-    $code = Get-RouteVerdict $baselineRoute.counts $activeRoute.counts $activeRoute.sockets
+    $code = if ($Sharing015) {
+        Get-VerifiedRouteVerdict $baselineRoute.counts $activeRoute.counts $activeRoute.sockets $activeRoute.etl
+    } else { Get-RouteVerdict $baselineRoute.counts $activeRoute.counts $activeRoute.sockets }
     Record-Step $stage $code @{before=$baselineRoute;active=$activeRoute}
     if ($code -eq 1) { $stage='protected-egress'; throw 'PHYSICAL_TUNNEL' }
 
@@ -876,6 +930,17 @@ finally {
         try { Remove-TestData; Record-Step $stage 0 } catch { Record-Failure $_ }
     }
     if ($pipe) { $pipe.Dispose() }
+    if ($Sharing015 -and $cleanup) {
+        $stage = 'service-log'
+        try {
+            $sample = Read-LogEvidence $logMark $lines[0]
+            Record-Step $stage $sample.code $sample
+        } catch { Record-Failure $_ }
+    }
+    if ($Sharing015 -and $startedForTest) {
+        $stage = 'service-restore'
+        try { Restore-RetestService; Record-Step $stage 0 @{state='Stopped'} } catch { Record-Failure $_ }
+    }
     $report.exitCode = Get-Verdict $report.checks.exitCode
     $report.result = @('pass','fail','incomplete')[$report.exitCode]
     [IO.File]::WriteAllText("$out\report.json",($report | ConvertTo-Json -Depth 6))

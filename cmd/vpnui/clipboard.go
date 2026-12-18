@@ -65,8 +65,16 @@ func (v *VPN) dismiss(text string) {
 }
 
 func (v *VPN) clipboardText() string {
-	text, _ := v.app.Clipboard.Text()
-	return text
+	// Regaining focus can trigger a read before the helper exits.
+	if !v.shareMu.TryLock() {
+		return ""
+	}
+	defer v.shareMu.Unlock()
+	return readImportClipboard(v.sharedSeq)
+}
+
+func canImportClipboard(saved, current uint32, marked bool) bool {
+	return !marked && (saved == 0 || current != saved)
 }
 
 // ClipboardOffer tells whether the clipboard holds a profile to offer. Nothing leaves the GUI.

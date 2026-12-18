@@ -2,7 +2,9 @@ package ipc
 
 import (
 	"net"
+	"path/filepath"
 	"runtime"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -50,6 +52,9 @@ func identifyPipe(c net.Conn) (Identity, error) {
 		done <- result{who, err}
 	}()
 	r := <-done
+	if r.err == nil && r.who.SID != "" {
+		r.who.InstalledUI = installedPipeClient(windows.Handle(f.Fd()))
+	}
 	return r.who, r.err
 }
 
@@ -67,4 +72,65 @@ func tokenIdentity(token windows.Token) (Identity, error) {
 		return Identity{}, err
 	}
 	return Identity{SID: user.User.Sid.String(), Administrator: member && token.IsElevated()}, nil
+}
+
+// This check supplements the elevated token. A PID or path from a request
+// must never authorize the export of secrets.
+func installedPipeClient(pipe windows.Handle) bool {
+	var pid uint32
+	if windows.GetNamedPipeClientProcessId(pipe, &pid) != nil || pid == 0 {
+		return false
+	}
+	return isInstalledUIProcess(pid)
+}
+
+// InstalledUIServer authenticates the non-elevated end of a one-shot approval pipe.
+// Accept only the protected executable in the same interactive Windows session.
+func InstalledUIServer(conn net.Conn) bool {
+	pid, err := pipeServerPID(conn)
+	if err != nil || pid == 0 || pid == windows.GetCurrentProcessId() {
+		return false
+	}
+	var self, peer uint32
+	return windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &self) == nil && self != 0 &&
+		windows.ProcessIdToSessionId(pid, &peer) == nil && peer == self && isInstalledUIProcess(pid)
+}
+
+func isInstalledUIProcess(pid uint32) bool {
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseHandle(proc) }()
+	var image [32768]uint16
+	size := uint32(len(image))
+	if windows.QueryFullProcessImageName(proc, 0, &image[0], &size) != nil {
+		return false
+	}
+	return InstalledUIPath(windows.UTF16ToString(image[:size])) != ""
+}
+
+// InstalledUIPath returns the fixed machine-wide executable only for an
+// exact match without reparse points, both at launch and on the pipe.
+func InstalledUIPath(image string) string {
+	root, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFilesX64, 0)
+	if err != nil || !filepath.IsAbs(root) {
+		return ""
+	}
+	dir := filepath.Join(root, "Splitway")
+	path := filepath.Join(dir, "splitway-ui.exe")
+	if !strings.EqualFold(filepath.Clean(image), path) {
+		return ""
+	}
+	for _, s := range []string{root, dir, path} {
+		p, err := windows.UTF16PtrFromString(s)
+		if err != nil {
+			return ""
+		}
+		attrs, err := windows.GetFileAttributes(p)
+		if err != nil || attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return ""
+		}
+	}
+	return path
 }

@@ -56,3 +56,33 @@ func TestClipboardDismiss(t *testing.T) {
 		t.Fatal("other content not offered")
 	}
 }
+
+func TestClipboardOfferWhileSharing(t *testing.T) {
+	v := &VPN{}
+	v.shareMu.Lock()
+	defer v.shareMu.Unlock()
+	if v.ClipboardOffer() {
+		t.Fatal("offered a clipboard import before the helper finished")
+	}
+	if _, err := v.ImportClipboard(); err == nil {
+		t.Fatal("imported while sharing")
+	}
+}
+
+func TestClipboardOrigin(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		saved, current uint32
+		marked, want   bool
+	}{
+		{"own sequence", 27, 27, false, false},
+		{"own marker after restart", 0, 27, true, false},
+		{"own marker after another update", 27, 28, true, false},
+		{"new external copy", 27, 28, false, true},
+		{"no previous copy", 0, 28, false, true},
+	} {
+		if canImportClipboard(c.saved, c.current, c.marked) != c.want {
+			t.Error(c.name)
+		}
+	}
+}

@@ -33,11 +33,12 @@ const (
 	CodeInternal           = "INTERNAL"
 )
 
-// Identity is derived only from the token of the request's named pipe.
+// Identity is derived from the request's named pipe, never from client parameters.
 // An empty SID or an unavailable identity never authorizes machine key export.
 type Identity struct {
 	SID           string
 	Administrator bool
+	InstalledUI   bool // additional image check for subscription sharing
 }
 
 type callerKey struct{}

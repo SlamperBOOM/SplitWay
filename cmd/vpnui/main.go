@@ -19,6 +19,9 @@ import (
 const trayFlag = "--tray"
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == shareFlag || os.Args[1] == qrFlag) {
+		os.Exit(runShareHelper(os.Args[1:]))
+	}
 	var window *application.WebviewWindow
 	// Register the notification service before starting the pipe listener and update checks.
 	notifier := notifications.New()

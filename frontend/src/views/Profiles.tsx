@@ -1,8 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type Status, type Subscription } from "../api";
+import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type ShareAction, type ShareStatus, type Status, type Subscription } from "../api";
 import { errorText, language, t } from "../i18n";
 import { AddProfile } from "./AddProfile";
 import { Menu } from "./Menu";
+import { ShareReview, type PendingShare } from "./ShareReview";
+
+type ShareSelection =
+  | { scope: "subscription"; subscription: Subscription }
+  | { scope: "profile"; subscription: Subscription; profile: Profile };
 
 interface Props {
   profiles: Profile[];
@@ -36,6 +41,9 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
   const [name, setName] = useState("");
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [subs, setSubs] = useState<Subscription[]>([]);
+  const [sharing, setSharing] = useState(false);
+  const [review, setReview] = useState<PendingShare>();
+  const shareRequest = useRef(0);
   const [subBusy, setSubBusy] = useState<string>();
   const [reviewTLS, setReviewTLS] = useState<string>();
   const [subDeleting, setSubDeleting] = useState<string>();
@@ -159,6 +167,88 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
       void loadSubs();
       onChanged();
     }
+  };
+
+  const cancelShare = (id: string) => {
+    setReview(undefined);
+    // An unreachable helper cannot export. The unused preparation also expires.
+    void api.cancelShare(id).catch(() => undefined);
+  };
+
+  // Don't present a late service reply after the user has left this screen.
+  useEffect(() => {
+    if (!visible || adding) {
+      shareRequest.current++;
+      if (review) cancelShare(review.id);
+    }
+  }, [visible, adding, review]);
+
+  const shareResult = (result: ShareStatus) => {
+    if (result === "shown") return;
+    if (result === "copied" || result === "canceled") setNote(t(`share.${result}`));
+    else setError(t(`share.${result}`));
+  };
+
+  const prepareShare = async (selection: ShareSelection, action: ShareAction) => {
+    const request = ++shareRequest.current;
+    setSharing(true);
+    setError(undefined);
+    setNote(undefined);
+    try {
+      const { scope, subscription } = selection;
+      if (!subscription.id || (scope !== "subscription" && scope !== "profile")) return shareResult("failed");
+      if (scope === "profile") {
+        const { profile } = selection;
+        if (!profile || !profile.id || !profile.id.trim() || !subscription.profileIds?.includes(profile.id)) {
+          return shareResult("failed");
+        }
+      }
+      const prepared = scope === "profile"
+        ? await api.prepareShare(subscription.id, selection.profile.id, action, "profile")
+        : await api.prepareShare(subscription.id, "", action, "subscription");
+      if (request !== shareRequest.current) {
+        if (prepared.status === "ready") cancelShare(prepared.id);
+        return;
+      }
+      if (prepared.status !== "ready") return shareResult(prepared.status);
+      if (prepared.scope !== scope || !prepared.id || !prepared.name?.trim()) {
+        if (prepared.id) cancelShare(prepared.id);
+        return shareResult("failed");
+      }
+      setReview({ id: prepared.id, name: prepared.name, profile: prepared.scope === "profile", action });
+    } catch {
+      shareResult("failed");
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const confirmShare = async (id: string) => {
+    setReview(undefined);
+    setSharing(true);
+    try {
+      shareResult(await api.confirmShare(id));
+    } catch {
+      shareResult("failed");
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const shareItems = (selection: ShareSelection) => {
+    const disabled = sharing || !!review || !!subBusy;
+    return [
+      {
+        label: t(selection.scope === "profile" ? "share.copyProfile" : "share.copySubscription"),
+        disabled,
+        onSelect: () => void prepareShare(selection, "copy"),
+      },
+      {
+        label: t("share.showQR"),
+        disabled,
+        onSelect: () => void prepareShare(selection, "qr"),
+      },
+    ];
   };
 
   const expiryDate = (sub: Subscription) => {
@@ -302,6 +392,14 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               </p>
               {editing !== p.id && (
                 <>
+                  {sub && (
+                    <Menu
+                      label="···"
+                      name={t("subs.moreName", { name: p.name })}
+                      className="link more"
+                      items={shareItems({ scope: "profile", subscription: sub, profile: p })}
+                    />
+                  )}
                   <button
                     id={`rename-${p.id}`}
                     type="button"
@@ -404,6 +502,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
           name={t("subs.moreName", { name: sub.title })}
           className="link more"
           items={[
+            ...shareItems({ scope: "subscription", subscription: sub }),
             {
               label: t("subs.deleteSub"),
               onSelect: () => {
@@ -545,6 +644,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
         </ul>
       )}
 
+      {review && <ShareReview review={review} onCancel={cancelShare} onConfirm={confirmShare} />}
       {adding && (
         <AddProfile
           onClose={() => setAdding(false)}

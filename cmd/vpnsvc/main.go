@@ -247,6 +247,7 @@ func run(ctx context.Context) error {
 			return ""
 		}}
 	ipc.RegisterSubscription(router, subs, server.Publish)
+	ipc.RegisterShare(router, subs.Share)
 	go refreshSubscriptions(ctx, subs, server.Publish, log)
 	ipc.RegisterBackup(router, backup.Repos{Profiles: profiles, Policies: policies, Secrets: secrets, Settings: settings}, version, mgr.Disconnect)
 	explainer := &policy.Explainer{
