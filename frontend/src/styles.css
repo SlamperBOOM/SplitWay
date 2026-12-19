@@ -203,9 +203,20 @@ main {
   border-width: 0 0 1px;
   gap: 6px 12px;
 }
-.release-banner > span:first-child {
+.banner.release-banner > span:first-child {
   font-weight: 600;
   flex: 1 1 160px;
+}
+.release-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+.release-actions:empty {
+  display: none;
 }
 .release-progress {
   display: block;
@@ -630,6 +641,9 @@ button.link {
 button.link:hover:not(:disabled) {
   background: none;
   color: var(--ink-2);
+}
+button.link.release-source {
+  padding-inline: 0;
 }
 button.danger {
   color: var(--err-text);

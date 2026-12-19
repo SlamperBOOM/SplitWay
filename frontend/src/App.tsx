@@ -127,28 +127,35 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
   }
 
   const status = releaseStatus(offer, current);
+  const showOptions = !confirming && !locked && !downloading;
+  const github = (
+    <button type="button" className={offer.downloadable ? "link release-source" : undefined} aria-disabled={busy} onClick={() => void act("open")}>
+      {t("app.releaseOpen")}
+    </button>
+  );
   const actions = (
     <>
       {error && <span className="release-error" role="alert">{error}</span>}
-      {!downloading && phase !== "installing" && (
-        <button type="button" className="link" aria-disabled={busy} autoFocus={!!closeDialog}
-          key={confirming ? "defer" : "later"} onClick={() => void act("later")}>
-          {t(locked ? "common.dismiss" : "app.releaseLater")}
-        </button>
-      )}
-      {!confirming && !locked && !downloading && <>
+      {showOptions && (
         <button type="button" className="link" aria-disabled={busy} onClick={() => void act("skip")}>{t("app.releaseSkip")}</button>
-        <button type="button" className={offer.downloadable ? "link" : undefined} aria-disabled={busy} onClick={() => void act("open")}>
-          {t("app.releaseOpen")}
-        </button>
-      </>}
-      {primaryAction()}
+      )}
+      <div className="release-actions">
+        {!downloading && phase !== "installing" && (
+          <button type="button" className="link" aria-disabled={busy} autoFocus={!!closeDialog}
+            key={confirming ? "defer" : "later"} onClick={() => void act("later")}>
+            {t(locked ? "common.dismiss" : "app.releaseLater")}
+          </button>
+        )}
+        {showOptions && !offer.downloadable && github}
+        {primaryAction()}
+      </div>
     </>
   );
 
   if (closeDialog) return (
-    <Window title={t("settings.updates")} width={580} onClose={closeDialog} foot={<><span className="grow" />{actions}</>}>
+    <Window title={t("settings.updates")} width={580} onClose={closeDialog} foot={actions}>
       <div role="status" className={failed ? "release-error" : undefined}>{status}</div>
+      {showOptions && offer.downloadable && github}
       {current?.phase === "downloading" && current.total > 0 && (
         <progress className="release-progress" value={current.bytes} max={current.total} aria-label={status} />
       )}
