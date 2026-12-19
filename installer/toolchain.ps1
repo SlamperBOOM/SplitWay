@@ -9,6 +9,7 @@ function Get-ReleaseGoVersion {
 }
 
 $releaseWixVersion = '5.0.2'
+$releaseZigVersion = '0.15.2'
 
 function Get-WixExtensionFiles {
     # Bal's DLL has a different name from its NuGet package.

@@ -100,6 +100,16 @@ try {
     $env:PATH = "$(Split-Path $go);$(Split-Path $node);$env:PATH"
     Assert-ReleaseGo
 
+    # Zig supplies the C compiler, Windows headers and linker without installing an SDK.
+    $zig = Get-Command zig.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$zig -or (Get-ToolOutput $zig.Source version) -cne $releaseZigVersion) {
+        $zigDir = "zig-x86_64-windows-$releaseZigVersion"
+        Expand-ToolArchive "https://ziglang.org/download/$releaseZigVersion/$zigDir.zip" $toolsDir `
+            '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c'
+        $env:PATH = "$(Join-Path $toolsDir $zigDir);$env:PATH"
+    }
+    $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $toolsDir 'zig-cache'
+
     $wix = Get-ToolCandidates 'wix.exe' (Join-Path $env:USERPROFILE '.dotnet\tools') | Where-Object {
         (Get-ToolOutput $_ --version) -match "^$([regex]::Escape($releaseWixVersion))(\+.*)?$"
     } | Select-Object -First 1

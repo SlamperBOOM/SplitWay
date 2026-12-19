@@ -46,9 +46,17 @@ and applications go through the VPN, and see why a target is routed that way.
 
 ## Install
 
-Run `SplitwaySetup.exe` from a GitHub release or a Windows installer workflow artifact. Run a
-newer installer to update the client. Use **Settings → Apps** to uninstall it. The unsigned
-installer may prompt for confirmation in Windows SmartScreen.
+Run `SplitwaySetup.exe` from a GitHub release or a Windows installer workflow artifact.
+Windows SmartScreen may ask you to confirm because the installer is unsigned.
+
+- **Install** installs the app and service for everyone on this PC. Clear **Create a desktop
+  shortcut** if you only want the Start menu shortcut.
+- **Update** appears when you run a newer installer. Setup shows both versions and keeps
+  your profiles, settings and desktop shortcut preference.
+- **Repair** is available when you run the installer for the installed version again.
+- **Uninstall** is available in Windows **Settings → Apps → Installed apps → Splitway**.
+  Your data stays on this PC by default. To permanently remove profiles, keys, rules,
+  settings and logs for everyone on this PC, select **Also delete** before uninstalling.
 
 In **Settings → Updates**, enable **Check for SplitWay updates** to check GitHub for stable
 releases at most once every 24 hours. An offer opens the release in your browser, skips that
@@ -114,9 +122,11 @@ On 64-bit Windows, run from a checkout with internet access:
 ```
 
 The batch file reuses installed Go (the exact version in `go.mod`), Node.js 24.23.0 or later with
-npm, and WiX 5.0.2 with its matching extensions. If WiX needs to be installed, it can use an
-existing .NET SDK with a compatible runtime. Missing tools go into a temporary directory that
-the script removes after the build. It installs the frontend packages, fetches the pinned engines,
+npm, Zig 0.15.2, and WiX 5.0.2 with its matching extensions. Zig compiles and tests the small
+Windows DLL that restores focus to the installer after UAC approval. The client does not need
+Zig. If WiX needs to be installed, the script can use an existing .NET SDK with a compatible
+runtime. Missing tools go into a temporary directory that the script removes after the build.
+The script installs the frontend packages, fetches the pinned engines,
 and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
 Pass a version as the first argument to stamp both executables, the MSI, and the installer bundle.
 

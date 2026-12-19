@@ -6,21 +6,41 @@
   called CustomVPNClient up to 0.3.4; Splitway has new upgrade codes, so it never upgrades that
   install: the MSI refuses to install while CustomVPNClient is present.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Bundle Name="Splitway" Manufacturer="Splitway" Version="$(var.Version)"
           UpgradeCode="B1FF3BB2-6EFE-429A-8819-BDC25D3BEA22" DisableModify="yes"
           IconSourceFile="$(sys.SOURCEFILEDIR)Splitway.ico">
     <BootstrapperApplication>
-      <!-- theme.xml: the stock hyperlink theme plus the "desktop shortcut" checkbox on the install
-           page and the "delete my data" one on the uninstall page; logo.png comes from tools/mkicon. -->
+      <!-- The custom theme uses the hyperlinkLicense strings and the logo from tools/mkicon.
+           DesktopShortcut and RemoveUserData bind to the numeric variables below. -->
       <bal:WixStandardBootstrapperApplication Theme="hyperlinkLicense" ThemeFile="$(sys.SOURCEFILEDIR)theme.xml"
           LogoFile="$(sys.SOURCEFILEDIR)logo.png" LicenseUrl="" SuppressOptionsUI="yes" ShowVersion="yes" />
+      <Payload SourceFile="$(sys.SOURCEFILEDIR)Splitway.ico" />
+      <!-- Older offline lab kits only supply the MSI. The release build always sets FocusDll. -->
+      <?ifdef FocusDll?>
+        <Payload SourceFile="$(var.FocusDll)" Name="SplitwayFocus.dll" bal:BAFunctions="yes" />
+      <?endif?>
     </BootstrapperApplication>
     <!-- Unticked by default: uninstall keeps the data unless the user asks. Overridable so a lab
          run can pass RemoveUserData=1 to a quiet /uninstall. -->
     <Variable Name="RemoveUserData" Type="numeric" Value="0" bal:Overridable="yes" />
-    <!-- Ticked by default on the install page; a quiet install takes DesktopShortcut=0 to skip it. -->
-    <Variable Name="DesktopShortcut" Type="numeric" Value="1" bal:Overridable="yes" />
+    <!-- A newer EXE starts in Install mode too. Compare the installed MSI version,
+         not WixStdBAUpdateAvailable (that variable is for the optional update feed). -->
+    <util:ProductSearch Id="FindSplitway" Variable="SplitwayInstalledVersion" Result="version"
+                        UpgradeCode="8542988F-6E15-4EB6-B2A5-3BCAFDF49A9D" />
+    <SetVariable Id="DetectUpgrade" After="FindSplitway" Variable="SplitwayUpgrade" Type="numeric" Value="1"
+                 Condition="NOT WixBundleInstalled AND SplitwayInstalledVersion &gt; v0.0.0 AND SplitwayInstalledVersion &lt; WixBundleVersion" />
+
+    <!-- -1 means no explicit choice. Keep DesktopShortcut=0/1 from the command line.
+         The x64 MSI creates this component key path only when the shortcut is installed. -->
+    <Variable Name="DesktopShortcut" Type="numeric" Value="-1" bal:Overridable="yes" />
+    <util:RegistrySearch Id="ReadShortcut" After="FindSplitway" Variable="DesktopShortcut"
+                         Condition="DesktopShortcut = -1 AND SplitwayInstalledVersion &gt; v0.0.0"
+                         Root="HKLM" Key="Software\Splitway\Installer" Value="DesktopShortcut"
+                         Bitness="always64" Result="exists" />
+    <SetVariable After="ReadShortcut" Variable="DesktopShortcut" Type="numeric" Value="1"
+                 Condition="DesktopShortcut = -1" />
     <!-- "Launch" on the success page: setup closes a running GUI (Splitway.wxs). -->
     <Variable Name="LaunchTarget" Value="[ProgramFiles64Folder]Splitway\splitway-ui.exe" />
     <Chain>

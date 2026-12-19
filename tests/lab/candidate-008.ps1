@@ -166,6 +166,7 @@ function New-CandidateInstaller([string]$Dir, $Kit) {
         '-d',"BinDir=$Dir\bin",'-d',"EnginesDir=$Dir\engines",'-d',"LicensesDir=$Dir\licenses",
         '-o',"$Dir\bin\Splitway.msi","$Dir\installer\Splitway.wxs")
     $bundle = $baseArgs + @('-ext',"$Dir\wixext\WixToolset.BootstrapperApplications.wixext.dll",
+        '-ext',"$Dir\wixext\WixToolset.Util.wixext.dll",
         '-d',"ClientMsi=$Dir\bin\Splitway.msi",'-o',"$Dir\SplitwaySetup.exe","$Dir\installer\Bundle.wxs")
     $null = Invoke-CandidateProcess 'MSI' $dotnet $Dir $msi 300
     $null = Invoke-CandidateProcess 'bundle' $dotnet $Dir $bundle 180

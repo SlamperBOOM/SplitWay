@@ -1,7 +1,7 @@
 # Builds installer\out\SplitwaySetup.exe: a Burn bundle around Splitway.msi
 # (service, GUI, and every engine privately: sing-box, OpenVPN files, ovpn-dco, wintun.dll).
 # Every engine file is verified against engines\engines.lock first; a mismatch stops the build.
-# Needs: Go, Node (frontend), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
+# Needs: Go, Node (frontend), Zig 0.15.2 (setup window), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
 # and Util extensions (`wix extension add -g WixToolset.Bal.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`),
 # and the engines fetched with
 # `go run ./tools/fetchengines`.
@@ -40,6 +40,8 @@ $previousToolchain = $env:GOTOOLCHAIN
 try {
     $env:GOTOOLCHAIN = 'local'
     Assert-ReleaseGo
+    $zigVersion = zig.exe version
+    if ($LASTEXITCODE -or $zigVersion -cne $releaseZigVersion) { throw "Expected Zig $releaseZigVersion." }
     if ($OutputDirectory) {
         # A separate build must not overwrite an existing installer or directory.
         New-Item -ItemType Directory -Path $out | Out-Null
@@ -47,6 +49,20 @@ try {
         Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
     }
     New-Item -ItemType Directory -Force $bin | Out-Null
+    # Only the bootstrapper loads this DLL. Keep the client MSI independent of it.
+    $cc = @('cc','-target','x86_64-windows-gnu','-Os','-Wall','-Wextra','-Werror')
+    $focusTest = Join-Path $bin 'focus-test.exe'
+    $focusObject = Join-Path $bin 'focus.obj'
+    $focusDll = Join-Path $bin 'SplitwayFocus.dll'
+    zig.exe @cc -s -o $focusTest (Join-Path $PSScriptRoot 'focus-test.c')
+    if ($LASTEXITCODE) { throw 'Failed to build setup focus tests.' }
+    & $focusTest
+    if ($LASTEXITCODE) { throw 'Setup focus tests failed.' }
+    zig.exe @cc -c -o $focusObject (Join-Path $PSScriptRoot 'focus.c')
+    if ($LASTEXITCODE) { throw 'Failed to compile setup focus module.' }
+    zig.exe cc -target x86_64-windows-gnu -shared -s -nostdlib '-Wl,--entry,DllMain' -o $focusDll $focusObject -luser32 -lkernel32
+    if ($LASTEXITCODE) { throw 'Failed to link setup focus module.' }
+
     npm.cmd --prefix frontend run build
     if ($LASTEXITCODE) { throw "frontend build failed" }
     go build -trimpath "-ldflags=-X main.version=$Version" -o (Join-Path $bin "splitway-svc.exe") ./cmd/vpnsvc
@@ -75,7 +91,7 @@ $msi = Join-Path $bin "Splitway.msi"
 wix build -arch x64 -ext $util -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
     -o $msi (Join-Path $PSScriptRoot "Splitway.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
-wix build -arch x64 -ext $bal -d "Version=$Version" -d "ClientMsi=$msi" `
+wix build -arch x64 -ext $bal -ext $util -d "Version=$Version" -d "ClientMsi=$msi" -d "FocusDll=$focusDll" `
     -o (Join-Path $out "SplitwaySetup.exe") (Join-Path $PSScriptRoot "Bundle.wxs")
 if ($LASTEXITCODE) { throw "wix build (bundle) failed" }
 Remove-Item (Join-Path $out "*.wixpdb") -ErrorAction SilentlyContinue
