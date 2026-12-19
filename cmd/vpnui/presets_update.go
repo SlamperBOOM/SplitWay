@@ -17,6 +17,8 @@ import (
 	"splitway/internal/rules"
 )
 
+const presetUpdateInterval = 24 * time.Hour
+
 type presetIndexEntry struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -103,7 +105,7 @@ func (s *presetUpdateState) refresh(ctx context.Context, source updateSource, no
 		case <-ctx.Done():
 			return PresetUpdates{}
 		}
-	} else if !allowed || (!manual && now.Before(s.attempted.Add(updateInterval))) {
+	} else if !allowed || (!manual && now.Before(s.attempted.Add(presetUpdateInterval))) {
 		s.mu.Unlock()
 	} else {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

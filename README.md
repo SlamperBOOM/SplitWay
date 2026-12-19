@@ -58,15 +58,29 @@ Windows SmartScreen may ask you to confirm because the installer is unsigned.
   Your data stays on this PC by default. To permanently remove profiles, keys, rules,
   settings and logs for everyone on this PC, select **Also delete** before uninstalling.
 
-In **Settings → Updates**, enable **Check for SplitWay updates** to check GitHub for stable
-releases at most once every 24 hours. An offer opens the release in your browser, skips that
-version, or hides the offer until the next successful check. Click a Windows update
-notification to open the release dialog. Use **Check for updates** for a one-time GitHub
-check that includes skipped versions. The result appears under the button. Run the downloaded
-installer when you are ready. **Settings → Notifications → Send notification** lets you
-check Windows delivery independently of release checks.
+In **Settings → Updates**, turn on **Check for SplitWay updates** to check GitHub for stable
+releases. The first check runs when the client can reach its service. After a successful
+response the next check is due in six hours, including when you skip a version. A network
+failure triggers a retry after 15 minutes, then once an hour. A longer GitHub rate limit
+takes precedence. Restarting SplitWay or opening its window keeps the same schedule.
+**Check for updates** runs a one-time check even when automatic checks are off. It includes
+skipped versions and leaves the schedule unchanged.
 
-**Check for rule preset updates** controls automatic checks. In **Rules → Preset catalog**,
+Install the first version with a trusted update key manually. With a trusted key and a signed
+release, choose **Download update** or enable **Download updates in the background**.
+Background downloads are off by default and require automatic checks. The client requests
+the signed manifest and full installer from GitHub without sending VPN profiles or rules.
+It checks the Ed25519 signature, version, file size and SHA-256 before marking the installer
+ready. If the key or release files are missing, use **Open on GitHub** to view the release.
+
+**Installation interrupts the VPN.** Select **Install…** and confirm **Install and restart
+SplitWay** when ready. Windows may ask for administrator approval. Closing the window or
+quitting from the tray never starts setup. If you cancel the Windows prompt, keep using
+the current version. If verification fails, retry the download. After setup the client
+checks both the UI and service versions. If the client fails to reopen, start SplitWay
+from the Start menu or run the official installer to repair the installation.
+
+**Check for rule preset updates** uses a separate 24-hour interval. In **Rules → Preset catalog**,
 **Check for preset updates** checks all local presets immediately, even when automatic
 checks are off. **Update preset** saves a selected version locally. Review changes for
 each connected policy and choose **Update policies** to apply them together. Cancel
@@ -128,7 +142,7 @@ Zig. If WiX needs to be installed, the script can use an existing .NET SDK with 
 runtime. Missing tools go into a temporary directory that the script removes after the build.
 The script installs the frontend packages, fetches the pinned engines,
 and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
-Pass a version as the first argument to stamp both executables, the MSI, and the installer bundle.
+Pass a version as the first argument to stamp the UI, service, update helper, MSI, and the installer bundle.
 
 Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
 license notices.
@@ -167,11 +181,15 @@ The manual [installer workflow](.github/workflows/installer.yml) runs its own ch
 on the selected release revision. It records module matches separately from reachable
 vulnerabilities. A failed symbol scan, scanner error or failed check blocks packaging.
 The installer uses the exact Go patch version from [go.mod](go.mod) and checks the compiler
-metadata of both executables before WiX runs.
+metadata of the UI, service and update helper before WiX runs.
 
 Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions. Leave `tag`
 empty to get `SplitwaySetup.exe` as a workflow artifact, available for one day. Enter a tag such
-as `v1.0.0` to build that version and attach the installer to a draft GitHub release.
+as `v1.0.0` on the default branch to prepare a draft with the installer, `update.json`
+and `update.json.sig`. Protect the `release` environment and configure its
+`SPLITWAY_UPDATE_SEED` secret (a Base64-encoded 32-byte Ed25519 seed). Pin the matching
+Base64 public key in [manifest.go](internal/selfupdate/manifest.go) before building the
+first trusted client. A missing or mismatched key blocks draft creation.
 
 ## Service commands
 

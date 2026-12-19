@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
+<title>Обновления SplitWay · Интерактивное демо</title>
+<style>
+  * { box-sizing: border-box }
+  :root { color-scheme: light; --fg:#191e1b; --dim:#59635f; --rule:#d8deda; --accent:#096842; --soft:#e0f3e8; --paper:#fff; --ground:#f0f3f1; }
+  body { margin:0; color:var(--fg); background:var(--ground); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+  button,select { color:inherit; font:inherit; cursor:pointer; border:0; background:none }
+  button:focus-visible,select:focus-visible { outline:3px solid #228660; outline-offset:2px }
+  header,.brand,.controls,button,.tip,.offline { display:flex; align-items:center }
+  header { gap:16px; background:var(--paper); border-bottom:1px solid var(--rule); padding:15px 26px; min-height:72px }
+  .brand { gap:13px }
+  .brand>svg { width:38px; height:38px }
+  h1 { font-size:19px; line-height:1.2; margin:0; letter-spacing:-.4px; font-weight:650 }
+  .sub { margin:3px 0 0; color:var(--dim); font-size:13px }
+  .controls { gap:20px; margin-left:auto }
+  .offline { gap:7px; color:var(--accent); font-weight:600; font-size:13px }
+  .offline:before { content:""; width:7px; height:7px; background:currentColor; border-radius:50% }
+  button { padding:9px 12px; gap:10px; text-align:left; font-weight:500; line-height:1.4; border-radius:8px; transition:background .12s }
+  button:hover { background:var(--ground) }
+  button svg,.tip svg,.symbol { display:block; flex:none; width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+  #reset,select { background:var(--paper); border:1px solid var(--rule); border-radius:8px; font-weight:550; min-height:39px }
+  #reset:hover { background:var(--ground) }
+  .layout { display:grid; grid-template-columns:244px minmax(0,1fr); height:calc(100dvh - var(--top,78px)); min-height:550px }
+  nav { padding:18px 13px 22px; background:var(--paper); border-right:1px solid var(--rule); overflow-y:auto }
+  nav h2 { font-size:11px; color:var(--dim); letter-spacing:1.2px; text-transform:uppercase; font-weight:650; margin:12px 12px 8px }
+  nav button { width:100%; min-height:42px; margin-top:3px }
+  nav button svg { color:var(--dim) }
+  nav button[aria-pressed=true] { background:var(--soft); color:var(--accent); font-weight:650 }
+  nav button[aria-pressed=true] svg { color:inherit }
+  nav button+h2 { border-top:1px solid var(--rule); margin-top:21px; padding-top:21px }
+  select { display:none; padding:6px 10px; width:100%; min-width:0 }
+  main { overflow:hidden; display:flex; flex-direction:column; padding:0 clamp(16px,2.1vw,36px) 24px; width:100%; max-width:1370px; margin:auto; height:100% }
+  .tip { gap:12px; min-height:66px; padding:13px 0; line-height:1.5 }
+  .tip svg { color:var(--accent); width:21px; height:21px }
+  #stage { position:relative; flex:1; overflow:hidden; border-radius:11px; box-shadow:0 12px 30px #15271d12,0 2px 6px #15271d0d; outline:1px solid #1721191a; background:var(--paper) }
+  iframe { border:0; display:block; transform-origin:top left; position:absolute; inset:0 }
+  dialog { color:var(--fg); background:var(--paper); max-width:min(420px,92vw); border:none; box-shadow:0 18px 62px #1115; border-radius:14px; padding:25px }
+  dialog::backdrop { background:#15171a80 }
+  dialog h2 { font-size:20px; margin:0 0 10px }
+  dialog p { color:var(--dim); line-height:1.55 }
+  dialog button { margin:20px 0 0 auto; padding:9px 19px; background:var(--accent); color:var(--paper); font-weight:650 }
+  dialog button:hover { background:var(--fg) }
+  @media (prefers-color-scheme:dark) {
+    :root { color-scheme:dark; --fg:#edf3ee; --dim:#b1bdb5; --paper:#1d2121; --rule:#383f3d; --ground:#121615; --soft:#183c2b; --accent:#72d79a }
+    #stage { outline:1px solid var(--rule) }
+  }
+  @media (max-width:1070px), (max-height:680px) {
+    .layout { display:flex; min-height:490px }
+    nav { display:none }
+    main { padding:14px 18px 18px }
+    select { display:block; max-width:280px }
+    .tip { min-height:52px; padding:8px 0 }
+    .controls { flex:1; justify-content:flex-end; gap:10px }
+    header { padding:10px 18px; min-height:66px }
+    .offline { display:none }
+  }
+  @media (max-width:810px) {
+    header { flex-wrap:wrap; gap:10px; padding:12px }
+    .controls { flex:0 0 100%; justify-content:space-between }
+    select { max-width:none; flex:1 }
+    h1 { font-size:17px }
+    .sub { font-size:12px }
+    main { padding:0 10px 10px }
+    .tip { font-size:13px }
+    .layout { min-height:380px }
+    #reset { white-space:nowrap }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <!--app-icon-->
+    <div><h1>Обновления SplitWay</h1><p class="sub">Демо с тестовыми данными. Файлы не скачиваются, система не меняется.</p></div>
+  </div>
+  <div class="controls">
+    <select aria-label="Сценарий"></select>
+    <div class="offline">Работает офлайн</div>
+    <button id="reset" title="Запустить выбранный сценарий заново">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.4 7M4 4v6h6"/></svg>Сначала
+    </button>
+  </div>
+</header>
+<div class="layout">
+  <nav aria-label="Сценарии"></nav>
+  <main>
+    <div class="tip">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5M12 8h.01"/></svg>
+      <span id="hint" role="status"></span>
+    </div>
+    <div id="stage"><iframe title="Тестовое окно SplitWay" sandbox="allow-scripts"></iframe></div>
+  </main>
+</div>
+<dialog aria-labelledby="external-title">
+  <h2 id="external-title"></h2>
+  <p id="external-text"></p>
+  <button type="button" autofocus>Вернуться в SplitWay</button>
+</dialog>
+<script>
+  const bundle = /*app-bundle*/null;
+  const scenes = [
+    ["Новая версия", "updates=1&package=1&slow=1&state=Connected",
+     "Нажмите «Подробнее…», затем «Скачать обновление». Во время загрузки её можно отменить.",
+     "M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
+    ["Фоновая загрузка", "updates=1&package=1&slow=1&autoDownload=1",
+     "Загрузка уже началась. Можно пользоваться приложением или отменить загрузку.",
+     "M6 17a4 4 0 1 1 0-8 6 6 0 0 1 11.6-1A4.5 4.5 0 0 1 18 17M12 11v10m-3-3 3 3 3-3"],
+    ["Готово к установке", "updates=1&package=ready&releaseToast=1",
+     "Нажмите «Установить…», чтобы увидеть предупреждение об отключении VPN. Установку можно отложить.",
+     "M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9M8 12l3 3 5-6"],
+    ["Настройки", "updates=1&package=1&slow=1&tab=settings",
+     "Включите «Скачивать обновления в фоне» или нажмите «Проверить обновления» для ручной проверки.",
+     "M4 7h3m4 0h9M4 17h9m4 0h3M7 5h4v4H7zM13 15h4v4h-4z"],
+    ["Нет обновлений", "updates=current&tab=settings",
+     "Нажмите «Проверить обновления». У клиента уже последняя стабильная версия.",
+     "M20 6v5h-5M4 18v-5h5M4.6 9a8 8 0 0 1 15-1l.4 3M4 13l.4 3a8 8 0 0 0 15-1"],
+    ["Сбой загрузки", "updates=1&package=retry&releaseToast=1",
+     "Нажмите «Скачать обновление». Первая попытка завершится ошибкой, повторная пройдёт успешно.",
+     "M12 3 2 21h20L12 3Zm0 6v5m0 3h.01"],
+    ["Отмена UAC", "updates=1&package=ready&install=cancel&releaseToast=1",
+     "Подтвердите установку. Демо покажет результат отказа в правах администратора без системного окна Windows.",
+     "M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6l-8-3Zm-3 6 6 6m-6 0 6-6"],
+    ["Сбой установки", "updates=1&package=ready&install=fail&releaseToast=1",
+     "Подтвердите установку, чтобы увидеть ошибку установщика. Со второй попытки обновление установится.",
+     "M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9M9 9l6 6m-6 0 6-6"],
+    ["Перезагрузка Windows", "updates=1&package=ready&install=reboot&releaseToast=1",
+     "Подтвердите установку. Появится сообщение о необходимости перезагрузить Windows. Компьютер останется включён.",
+     "M12 2v10M7 5a9 9 0 1 0 10 0"],
+    ["Релиз без подписи", "updates=1",
+     "В этом выпуске нет подписанных данных. Можно посмотреть сведения о версии или пропустить её.",
+     "M10 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5M14 3h7v7m0-7L10 14"],
+    ["Ошибка проверки", "updates=error&tab=settings",
+     "Нажмите «Проверить обновления», чтобы увидеть, как выглядит ошибка связи с GitHub.",
+     "M3 3l18 18M2 9a16 16 0 0 1 4-2m4-1a16 16 0 0 1 12 3M5 13a11 11 0 0 1 6-2m5 1 3 1M9 17a5 5 0 0 1 6 0m-3 3h.01"]
+  ];
+  const tips = {
+    skip: "Вы пропустили эту версию. Её можно снова найти в «Настройках» кнопкой «Проверить обновления».",
+    later: "Обновление отложено. Чтобы вернуться к нему, откройте «Настройки» и нажмите «Проверить обновления».",
+    downloading: "Если закрыть окно обновления крестиком, загрузка продолжится в фоне. Её можно отменить.",
+    cancelled: "Загрузка отменена. Нажмите «Повторить», чтобы начать заново.",
+    failed: "Скачивание прервалось. Нажмите «Повторить», чтобы довести загрузку до конца.",
+    ready: "Пакет готов. Если окно закрыто, нажмите «Подробнее…». Можно выбрать «Установить…» или «Позже».",
+    installing: "Идёт имитация установки. Файлы на компьютере не меняются.",
+    installed: "Обновление завершено. Теперь ручная проверка не найдёт новых версий. Кнопка «Сначала» сбросит демо.",
+    installCancelled: "Пользователь отклонил запрос Windows. Старая версия доступна. Можно повторить попытку.",
+    installFailed: "Установка не удалась. Нажмите «Повторить» и ещё раз подтвердите установку.",
+    reboot: "Это сообщение о перезагрузке. В демо можно сразу перейти к другому сценарию."
+  };
+  const nav = document.querySelector("nav"), select = document.querySelector("select");
+  const stage = document.querySelector("#stage"), hint = document.querySelector("#hint");
+  const external = document.querySelector("dialog");
+  let frame = document.querySelector("iframe"), current = 0;
+  scenes.forEach(([name, , , path], index) => {
+    if (index === 0 || index === 5) {
+      const title = document.createElement("h2");
+      title.textContent = index === 0 ? "Сценарии" : "Особые случаи";
+      nav.append(title);
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
+    button.append(name);
+    button.onclick = () => play(index);
+    nav.append(button);
+    select.add(new Option(name, String(index)));
+  });
+  function fit() {
+    document.documentElement.style.setProperty("--top", document.querySelector("header").offsetHeight + "px");
+    const scale = Math.min(1, stage.clientWidth / 790);
+    frame.style.width = Math.ceil(stage.clientWidth / scale) + "px";
+    frame.style.height = Math.ceil(stage.clientHeight / scale) + "px";
+    frame.style.transform = "scale(" + scale + ")";
+  }
+  function play(index) {
+    current = index;
+    select.selectedIndex = index;
+    nav.querySelectorAll("button").forEach((b, n) => b.setAttribute("aria-pressed", n === index));
+    const [, options, text] = scenes[index];
+    hint.textContent = text;
+    const query = new URLSearchParams("lang=ru&presetAuto=0&subs=0&" + options);
+    if (!query.has("state")) query.set("state", "Disconnected");
+    // A fresh frame discards listeners, timers, previous answers and mock settings.
+    const next = document.createElement("iframe");
+    next.title = frame.title;
+    next.setAttribute("sandbox", "allow-scripts");
+    next.srcdoc = '<!doctype html><html lang="ru" data-scene="' + query.toString().replaceAll("&", "&amp;") +
+      '"><head><meta charset="utf-8"></head><body>' + bundle + '</body></html>';
+    frame.replaceWith(next);
+    frame = next;
+    fit();
+  }
+  select.onchange = () => play(select.selectedIndex);
+  document.getElementById("reset").onclick = () => play(current);
+  external.querySelector("button").onclick = () => external.close();
+  window.addEventListener("message", e => {
+    if (e.source !== frame.contentWindow || typeof e.data !== "string") return;
+    if (e.data === "release" || e.data === "repository") {
+      const release = e.data === "release";
+      document.getElementById("external-title").textContent = release ? "Тестовый выпуск SplitWay 2.0.0" : "Репозиторий SplitWay";
+      document.getElementById("external-text").textContent = release
+        ? "В приложении эта кнопка откроет страницу выпуска на GitHub. Демо работает локально, поэтому перехода на сайт не будет."
+        : "В приложении эта кнопка откроет репозиторий на GitHub. Демо работает локально.";
+      external.showModal();
+    }
+    if (!e.data.startsWith("phase:")) return;
+    const phase = e.data.slice(6);
+    if (phase === "downloading" && scenes[current][1].includes("autoDownload=1")) return;
+    if (tips[phase] && hint.textContent !== tips[phase]) hint.textContent = tips[phase];
+  });
+  new ResizeObserver(fit).observe(stage);
+  play(0);
+</script>
+</body>
+</html>

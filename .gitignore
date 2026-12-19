@@ -17,6 +17,10 @@ build/bin/
 # Local lab material (client configs, secrets) never lives in the repo
 CustomVPNClient-lab/
 
+# Local release signing key
+/.secrets/
+SPLITWAY_UPDATE_SEED*
+
 # Logs and env
 *.log
 .env*

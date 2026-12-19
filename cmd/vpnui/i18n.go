@@ -30,6 +30,7 @@ var trEN = map[string]string{
 	"tray.quit":            "Quit",
 	"tray.failed":          "%s failed",
 	"update.available":     "SplitWay %s is available",
+	"update.ready":         "SplitWay %s is ready to install",
 
 	"note.sample":           "Notification check",
 	"note.sampleBody":       "SplitWay notifications work.",
@@ -91,6 +92,7 @@ var trRU = map[string]string{
 	"tray.quit":            "Выход",
 	"tray.failed":          "Не удалось: %s",
 	"update.available":     "Вышел SplitWay %s",
+	"update.ready":         "Можно установить SplitWay %s",
 
 	"note.sample":           "Проверка уведомлений",
 	"note.sampleBody":       "Уведомления SplitWay работают.",

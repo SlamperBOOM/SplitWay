@@ -186,8 +186,10 @@ func TestRestoreReplace(t *testing.T) {
 	dst := newRepos(t)
 	old := sampleProfile(t, dst, "awg31-amnezia.conf", "Old.conf")
 
-	p.Settings.UpdateCheck, p.Settings.PresetUpdates = "on", true
+	p.Settings.UpdateCheck, p.Settings.PresetUpdates, p.Settings.AutoDownload = "on", true, true
 	p.Settings.LastUpdateCheck, p.Settings.SkippedVersion = "2026-12-10T00:00:00Z", "3.0.0"
+	p.Settings.LastUpdateSuccess, p.Settings.UpdateFailureCount = "2026-12-09T00:00:00Z", 1
+	p.Settings.UpdateRetryAfter = "2026-12-10T01:00:00Z"
 	got, err := dst.Restore(p, Replace)
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +209,8 @@ func TestRestoreReplace(t *testing.T) {
 		t.Errorf("%d secret blobs, want 2", n)
 	}
 	s, _ := dst.Settings.Get()
-	if s.UpdateCheck != "unset" || s.PresetUpdates || s.LastUpdateCheck != "" || s.SkippedVersion != "" {
+	if s.UpdateCheck != "unset" || s.AutoDownload || s.PresetUpdates || s.LastUpdateCheck != "" || s.SkippedVersion != "" ||
+		s.LastUpdateSuccess != "" || s.UpdateFailureCount != 0 || s.UpdateRetryAfter != "" {
 		t.Errorf("backup changed local update settings: %+v", s)
 	}
 	if s.Language != "ru" || s.KeepRunning || s.LastProfileID != byName(t, dst, "Work").ID {
@@ -355,6 +358,9 @@ func TestRestoreRestartPreservesLocalPreferences(t *testing.T) {
 	local, err := dst.Settings.Update(func(s *store.Settings) error {
 		s.SkippedVersion, s.LastUpdateCheck = "1.2.3", "2026-12-10T00:00:00Z"
 		s.PresetUpdates, s.UpdateCheck, s.StartWithWindows = true, "on", true
+		s.AutoDownload = true
+		s.LastUpdateSuccess, s.UpdateFailureCount = "2026-12-09T00:00:00Z", 2
+		s.UpdateRetryAfter = "2026-12-10T01:00:00Z"
 		return nil
 	})
 	if err != nil {
@@ -367,11 +373,19 @@ func TestRestoreRestartPreservesLocalPreferences(t *testing.T) {
 	if _, err := dst.Restore(incoming, Replace); err != nil {
 		t.Fatal(err)
 	}
-	after, err := reopen(t, dst).Collect("test")
+	restarted := reopen(t, dst)
+	local.LastProfileID, local.MuteNotifications = "", true
+	if got, err := restarted.Settings.Get(); err != nil || got != local {
+		t.Fatalf("restore changed local preferences on restart: %+v, %v", got, err)
+	}
+	after, err := restarted.Collect("test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	local.LastProfileID, local.MuteNotifications = "", true
+	// The export carries neither a local retry deadline nor consent to download.
+	local.AutoDownload = false
+	local.LastUpdateCheck, local.LastUpdateSuccess = "", ""
+	local.UpdateFailureCount, local.UpdateRetryAfter = 0, ""
 	if len(after.Lists) != 1 || after.Lists[0].Version == "" || after.Lists[0].Version == incoming.Lists[0].Version {
 		t.Fatal("restored list reused a stale editor revision")
 	}

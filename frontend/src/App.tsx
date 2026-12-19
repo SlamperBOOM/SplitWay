@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic } from "./api";
+import { api, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic, type UpdateAction, type UpdateProgress } from "./api";
 import { idle, SessionFeed } from "./traffic";
 import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
@@ -31,33 +31,135 @@ function rememberIntro() {
   }
 }
 
-function ReleaseActions({ offer, dialog, onDismiss }: { offer: ReleaseOffer; dialog?: boolean; onDismiss?: () => void }) {
+function installResult(progress: UpdateProgress) {
+  const { phase, version } = progress;
+  switch (phase) {
+    case "installed": return t("app.releaseInstalled", { version });
+    case "installFailed": return t("app.releaseInstallFailed", { version });
+    case "installCancelled": return t("app.releaseInstallCancelled", { version });
+    case "reboot": return t("app.releaseReboot", { version });
+  }
+}
+
+function releaseStatus(offer: ReleaseOffer, progress?: UpdateProgress) {
+  const { version } = offer;
+  switch (progress?.phase) {
+    case "checking": return t("app.releaseVerifying");
+    case "downloading": {
+      const percent = progress.total > 0 ? Math.floor(100 * progress.bytes / progress.total) : 0;
+      return t("app.releaseDownloading", { percent });
+    }
+    case "cancelled": return t("app.releaseCancelled");
+    case "failed": return t("app.releaseDownloadFailed");
+    case "ready": return t("app.releaseReady", { version });
+    case "installing": return t("app.releaseInstalling");
+    default: return (progress && installResult(progress)) || t("app.releaseAvailable", { version });
+  }
+}
+
+interface ReleaseProps {
+  offer: ReleaseOffer;
+  progress?: UpdateProgress;
+  onDismiss: () => void;
+  onStart: () => void;
+  openDialog?: () => void; // banner only
+  closeDialog?: () => void;
+}
+
+function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, closeDialog }: ReleaseProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const act = async (choice: "open" | "later" | "skip") => {
-    if (busy) return;
+  const [confirm, setConfirm] = useState(false);
+  const current = offer.downloadable && progress?.version === offer.version ? progress : undefined;
+  const phase = current?.phase;
+  const downloading = phase === "checking" || phase === "downloading";
+  const failed = phase === "failed" || phase === "installFailed";
+  const retry = failed || phase === "cancelled" || phase === "installCancelled";
+  const confirming = !!closeDialog && confirm && phase === "ready";
+  const locked = phase === "installing" || phase === "installed" || phase === "reboot";
+
+  const act = async (choice: "open" | "later" | "skip" | UpdateAction) => {
+    if (busy || (choice === "install" && !confirming)) return;
     setBusy(true);
     setError(undefined);
     try {
       if (choice === "open") await api.openRelease(offer.version);
-      else {
+      else if (choice === "later" || choice === "skip") {
         await api.dismissRelease(offer.version, choice === "skip");
-        onDismiss?.();
+        onDismiss();
+      } else {
+        setConfirm(false);
+        await api.updateAction(offer.version, choice);
+        if (choice === "download") onStart();
       }
     } catch (e) {
-      setError(choice === "open" ? t("app.releaseOpenFailed") : message(e));
+      if (choice === "open") setError(t("app.releaseOpenFailed"));
+      else if (choice === "later" || choice === "skip") setError(message(e));
+      else setError(t("app.releaseActionFailed"));
     } finally {
       setBusy(false);
     }
   };
 
-  return (
+  function primaryAction() {
+    if (downloading) return (
+      <button type="button" className="secondary" aria-disabled={busy} onClick={() => void act("cancel")}>
+        {t("app.releaseCancelDownload")}
+      </button>
+    );
+    if (!offer.downloadable || locked) return null;
+    if (openDialog) return (
+      <button type="button" aria-haspopup="dialog" disabled={busy} onClick={openDialog}>{t("app.releaseDetails")}</button>
+    );
+    if (confirming) return (
+      <button type="button" key="confirm" aria-describedby="install-warning" disabled={busy} onClick={() => void act("install")}>
+        {t("app.releaseInstall")}
+      </button>
+    );
+    if (phase === "ready") return (
+      <button type="button" key="review" disabled={busy} onClick={() => setConfirm(true)}>{t("app.releasePrepareInstall")}</button>
+    );
+    return (
+      <button type="button" key="download" disabled={busy} onClick={() => void act("download")}>
+        {t(retry ? "app.releaseRetry" : "app.releaseDownload")}
+      </button>
+    );
+  }
+
+  const status = releaseStatus(offer, current);
+  const actions = (
     <>
       {error && <span className="release-error" role="alert">{error}</span>}
-      <button type="button" className="link" aria-disabled={busy} autoFocus={dialog} onClick={() => void act("later")}>{t("app.releaseLater")}</button>
-      <button type="button" className="link" aria-disabled={busy} onClick={() => void act("skip")}>{t("app.releaseSkip")}</button>
-      <button type="button" aria-disabled={busy} onClick={() => void act("open")}>{t("app.releaseOpen")}</button>
+      {!downloading && phase !== "installing" && (
+        <button type="button" className="link" aria-disabled={busy} autoFocus={!!closeDialog}
+          key={confirming ? "defer" : "later"} onClick={() => void act("later")}>
+          {t(locked ? "common.dismiss" : "app.releaseLater")}
+        </button>
+      )}
+      {!confirming && !locked && !downloading && <>
+        <button type="button" className="link" aria-disabled={busy} onClick={() => void act("skip")}>{t("app.releaseSkip")}</button>
+        <button type="button" className={offer.downloadable ? "link" : undefined} aria-disabled={busy} onClick={() => void act("open")}>
+          {t("app.releaseOpen")}
+        </button>
+      </>}
+      {primaryAction()}
     </>
+  );
+
+  if (closeDialog) return (
+    <Window title={t("settings.updates")} width={580} onClose={closeDialog} foot={<><span className="grow" />{actions}</>}>
+      <div role="status" className={failed ? "release-error" : undefined}>{status}</div>
+      {current?.phase === "downloading" && current.total > 0 && (
+        <progress className="release-progress" value={current.bytes} max={current.total} aria-label={status} />
+      )}
+      {confirming && <p id="install-warning" className="banner warn" role="alert">{t("app.releaseInstallWarning")}</p>}
+    </Window>
+  );
+  return (
+    <div className={`banner ${failed ? "error" : "done"} service-banner release-banner`}>
+      <span role="status">{status}</span>
+      {actions}
+    </div>
   );
 }
 
@@ -76,6 +178,8 @@ export function App() {
   const [expand, setExpand] = useState<string>(); // a profile Rules asked Profiles to open
   const [release, setRelease] = useState<ReleaseOffer | null>(null);
   const [releaseDialog, setReleaseDialog] = useState<ReleaseOffer>();
+  const [progress, setProgress] = useState<UpdateProgress>();
+  const [transfer, setTransfer] = useState<ReleaseOffer>();
   const [backupRevision, setBackupRevision] = useState(0);
   const [guide, setGuide] = useState<"auto" | "help" | "intro" | null>(initialGuide);
   const [loaded, setLoaded] = useState(false);
@@ -126,7 +230,23 @@ export function App() {
       lastLink = l;
       setLink(l);
     };
-    const refreshRelease = () => void api.release().then(setRelease, () => undefined);
+    let releaseRevision = 0;
+    let progressRevision = 0;
+    let initialRelease = true;
+    const refreshRelease = () => {
+      const id = ++releaseRevision;
+      const before = progressRevision;
+      // A verified package can be restored before this WebView subscribes.
+      void Promise.all([api.release(), api.updateProgress().catch(() => undefined)]).then(([offer, next]) => {
+        if (!active || id !== releaseRevision) return;
+        setRelease(offer);
+        // Startup can also report the result of an install without an offer.
+        if (before === progressRevision && next?.phase && (initialRelease || next.version === offer?.version)) {
+          setProgress(next);
+        }
+        initialRelease = false;
+      }, () => undefined);
+    };
     const showActivatedRelease = () => void api.takeReleaseActivation().then((offer) => {
       if (offer) setReleaseDialog(offer);
     }, () => undefined);
@@ -142,6 +262,10 @@ export function App() {
       on<Operation>("session.operation", updateOperation),
       on("release.changed", refreshRelease),
       on("release.opened", showActivatedRelease),
+      on<UpdateProgress>("release.progress", (next) => {
+        ++progressRevision;
+        setProgress(next);
+      }),
       on<Link>("service.link", updateLink),
       on<SessionState>("session.state", (e) => {
         if (lastLink && !lastLink.up) return;
@@ -230,6 +354,19 @@ export function App() {
     }
   };
 
+  // A manual download can outlive its dialog even with automatic checks off.
+  const banner = transfer && transfer.version === progress?.version ? transfer : link.up ? release : null;
+  const result = progress && installResult(progress);
+  const releaseProps = (offer: ReleaseOffer) => ({
+    offer, progress,
+    onStart: () => setTransfer(offer),
+    onDismiss: () => {
+      setTransfer((old) => old?.version === offer.version ? undefined : old);
+      setReleaseDialog((old) => old?.version === offer.version ? undefined : old);
+      if (result && progress?.version === offer.version) setProgress(undefined);
+    },
+  });
+
   const panel = (id: Tab, body: ReactNode) => (
     <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} hidden={tab !== id} className={`panel panel-${id}`}>
       {body}
@@ -284,11 +421,14 @@ export function App() {
             {startError && <span className="muted">{startError}</span>}
           </div>
         )}
-        {link.up && release && (
-          <div className="banner done service-banner release-banner" role="status">
-            <span>{t("app.releaseAvailable", { version: release.version })}</span>
-            <ReleaseActions key={release.version} offer={release} />
+        {result && progress && banner?.version !== progress.version && releaseDialog?.version !== progress.version && (
+          <div className={`banner ${progress.phase === "installFailed" ? "error" : "done"} service-banner`} role="status">
+            <span>{result}</span>
+            <button type="button" className="link" onClick={() => setProgress(undefined)}>{t("common.dismiss")}</button>
           </div>
+        )}
+        {banner && (
+          <ReleaseActions key={banner.version} {...releaseProps(banner)} openDialog={() => setReleaseDialog(banner)} />
         )}
         {link.up && clip && (
           <div className={`banner ${clip.kind === "error" ? "error" : clip.kind === "done" ? "done" : "warn"} service-banner`} role="status">
@@ -362,7 +502,7 @@ export function App() {
             )}
             {panel(
               "settings",
-              <Settings onChanged={() => {
+              <Settings onRelease={setReleaseDialog} onChanged={() => {
                 setBackupRevision((revision) => revision + 1);
                 void refresh();
               }} />,
@@ -380,13 +520,7 @@ export function App() {
         />
       )}
       {!showGuide && !add && releaseDialog && (
-        <Window title={t("settings.updates")} width={490} onClose={() => setReleaseDialog(undefined)}
-          foot={<>
-            <span className="grow" />
-            <ReleaseActions key={releaseDialog.version} dialog offer={releaseDialog} onDismiss={() => setReleaseDialog(undefined)} />
-          </>}>
-          <p>{t("app.releaseAvailable", { version: releaseDialog.version })}</p>
-        </Window>
+        <ReleaseActions key={releaseDialog.version} {...releaseProps(releaseDialog)} closeDialog={() => setReleaseDialog(undefined)} />
       )}
     </>
   );

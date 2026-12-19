@@ -69,6 +69,9 @@ try {
     if ($LASTEXITCODE) { throw "go build splitway-svc failed" }
     go build -trimpath "-ldflags=-H=windowsgui -X main.clientVersion=$Version" -o (Join-Path $bin "splitway-ui.exe") ./cmd/vpnui
     if ($LASTEXITCODE) { throw "go build splitway-ui failed" }
+    go build -trimpath "-ldflags=-H=windowsgui -X main.clientVersion=$Version" -o (Join-Path $bin "splitway-update.exe") ./cmd/updatehelper
+    if ($LASTEXITCODE) { throw "go build splitway-update failed" }
+    Assert-ReleaseBinary (Join-Path $bin 'splitway-update.exe')
     Assert-ReleaseBinary (Join-Path $bin 'splitway-svc.exe')
     Assert-ReleaseBinary (Join-Path $bin 'splitway-ui.exe')
 } finally {

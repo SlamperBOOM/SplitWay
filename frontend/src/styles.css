@@ -207,6 +207,12 @@ main {
   font-weight: 600;
   flex: 1 1 160px;
 }
+.release-progress {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--ink);
+}
 .release-error {
   flex-basis: 100%;
   color: var(--err-text);

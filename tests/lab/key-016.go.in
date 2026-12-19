@@ -1,0 +1,18 @@
+// Used only inside the throwaway host build. Only the public pin goes to stdout.
+package main
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"fmt"
+	"os"
+)
+
+func main() {
+	seed, err := base64.StdEncoding.Strict().DecodeString(os.Getenv("SPLITWAY_UPDATE_SEED"))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		os.Exit(1)
+	}
+	key := ed25519.NewKeyFromSeed(seed)
+	fmt.Println(base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)))
+}

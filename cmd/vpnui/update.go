@@ -2,193 +2,62 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"regexp"
-	"slices"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"splitway/internal/ipc"
+	"splitway/internal/selfupdate"
 	"splitway/internal/store"
 )
 
+// The WebView identifies a known offer by version. It cannot supply a URL,
+// file name, digest, installer arguments or a local path.
 const (
-	releaseEndpoint = "https://api.github.com/repos/SlamperBOOM/SplitWay/releases/latest"
-	presetEndpoint  = "https://raw.githubusercontent.com/SlamperBOOM/SplitWay/master/rules/presets/"
-	updateInterval  = 24 * time.Hour
-	maxUpdateBytes  = 1 << 20
+	releaseProgressEvent = "release.progress"
+	actionDownload       = "download"
+	actionCancel         = "cancel"
+	actionInstall        = "install"
 )
 
-type updateSource struct {
-	release, presets string
-	client           *http.Client
+func (v *VPN) UpdateProgress() UpdateProgress { return v.release.download.snapshot() }
+
+func (v *VPN) emitUpdateProgress() {
+	v.app.Event.Emit(releaseProgressEvent, v.UpdateProgress())
 }
 
-var githubUpdates = newUpdateSource(releaseEndpoint, presetEndpoint)
-
-func newUpdateSource(release, presets string) updateSource {
-	return updateSource{release, presets, &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			origin := via[0].URL
-			if len(via) >= 5 || req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host || req.URL.User != nil {
-				return fmt.Errorf("unexpected update redirect")
-			}
-			return nil
-		},
-	}}
-}
-
-func (s updateSource) get(ctx context.Context, address string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-	if err != nil {
-		return nil, err
-	}
-	res, err := s.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("update source: %s", res.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxUpdateBytes+1))
-	if len(b) > maxUpdateBytes {
-		return nil, fmt.Errorf("update response too large")
-	}
-	return b, err
-}
-
-const (
-	repositoryURL         = "https://github.com/SlamperBOOM/SplitWay"
-	releasePage           = repositoryURL + "/releases/tag/"
-	releaseNotificationID = "cvpn-update"
-)
-
-var stableVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
-
-type ReleaseOffer struct {
-	Version string `json:"version"`
-	URL     string `json:"url"`
-}
-
-func newerVersion(a, b string) bool {
-	return slices.CompareFunc(strings.Split(a, "."), strings.Split(b, "."), func(x, y string) int {
-		if len(x) != len(y) {
-			return len(x) - len(y)
+// UpdateAction accepts just an action and the version shown in the UI.
+func (v *VPN) UpdateAction(version, action string) error {
+	switch action {
+	case actionCancel:
+		v.release.download.stop(version)
+	case actionInstall:
+		gui := installedUI()
+		if gui == "" || v.windowActive == nil || !v.windowActive() || !v.release.download.startInstall(version) {
+			return fmt.Errorf("update not ready for installation")
 		}
-		return strings.Compare(x, y)
-	}) > 0
-}
-
-func offerForVersion(current, version string) *ReleaseOffer {
-	current, _, _ = strings.Cut(current, "-")
-	if !stableVersion.MatchString(current) || !stableVersion.MatchString(version) || !newerVersion(version, current) {
-		return nil
+		v.emitUpdateProgress()
+		go func() {
+			code := runUpdateHelper(gui, clientVersion, version)
+			v.release.download.installResult(version, code)
+			v.emitUpdateProgress()
+		}()
+	case actionDownload:
+		src, err := releasePackages()
+		if err != nil {
+			return fmt.Errorf("update cache unavailable")
+		}
+		ctx, err := v.release.beginDownload(context.Background(), version)
+		if err != nil {
+			return err
+		}
+		go v.release.download.run(ctx, src, clientVersion, version, v.emitUpdateProgress)
+	default:
+		return fmt.Errorf("unknown update action")
 	}
-	return &ReleaseOffer{Version: version, URL: releasePage + "v" + version}
-}
-
-func (s updateSource) latestRelease(ctx context.Context, current, skipped string) (*ReleaseOffer, error) {
-	current, _, _ = strings.Cut(current, "-")
-	if !stableVersion.MatchString(current) {
-		return nil, nil
-	}
-	b, err := s.get(ctx, s.release)
-	if err != nil {
-		return nil, err
-	}
-	var release struct {
-		Tag        string `json:"tag_name"`
-		Page       string `json:"html_url"`
-		Draft      *bool
-		Prerelease *bool
-	}
-	if err := json.Unmarshal(b, &release); err != nil {
-		return nil, err
-	}
-	version, ok := strings.CutPrefix(release.Tag, "v")
-	if !ok || !stableVersion.MatchString(version) || release.Draft == nil || release.Prerelease == nil {
-		return nil, fmt.Errorf("invalid release metadata")
-	}
-	if *release.Draft || *release.Prerelease {
-		return nil, nil
-	}
-	if !strings.EqualFold(release.Page, releasePage+release.Tag) {
-		return nil, fmt.Errorf("unexpected release page")
-	}
-	if stableVersion.MatchString(skipped) && !newerVersion(version, skipped) {
-		return nil, nil
-	}
-	return offerForVersion(current, version), nil
-}
-
-type releaseState struct {
-	request    sync.Mutex
-	mu         sync.Mutex
-	activation *ReleaseOffer
-	opened     *ReleaseOffer // most recent toast delivered to the dialog, even after "Later"
-	cancel     context.CancelFunc
-	offer      *ReleaseOffer
-	notified   map[string]bool
-	sending    bool
-}
-
-func (r *releaseState) check(ctx context.Context, source updateSource, current string, now time.Time,
-	load func() (store.Settings, error), stamp func(string) (store.Settings, error)) bool {
-	if !r.request.TryLock() {
-		return false
-	}
-	defer r.request.Unlock()
-	r.mu.Lock()
-	ctx, cancel := context.WithCancel(ctx)
-	r.cancel = cancel
-	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		cancel()
-		r.cancel = nil
-	}()
-	set, err := load()
-	last, _ := time.Parse(time.RFC3339, set.LastUpdateCheck)
-	if err != nil || set.UpdateCheck != "on" || now.Before(last.Add(updateInterval)) || ctx.Err() != nil {
-		return false
-	}
-	set, err = stamp(now.UTC().Format(time.RFC3339Nano))
-	if err != nil || set.UpdateCheck != "on" || ctx.Err() != nil {
-		return false
-	}
-	offer, err := source.latestRelease(ctx, current, set.SkippedVersion)
-	if err != nil {
-		return false
-	}
-	set, err = load()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err != nil || set.UpdateCheck != "on" || ctx.Err() != nil {
-		return false
-	}
-	if offer != nil && stableVersion.MatchString(set.SkippedVersion) && !newerVersion(offer.Version, set.SkippedVersion) {
-		offer = nil
-	}
-	r.offer = offer
-	return true
-}
-
-func (r *releaseState) stop() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.cancel != nil {
-		r.cancel()
-	}
-	r.offer = nil
+	return nil
 }
 
 // Release returns the validated offer for a newly opened window.
@@ -201,9 +70,10 @@ func (v *VPN) Release() *ReleaseOffer {
 // DismissRelease hides an offer, optionally recording the skipped version.
 func (v *VPN) DismissRelease(version string, skip bool) error {
 	v.release.mu.Lock()
-	offer, opened := v.release.offer, v.release.opened
+	offer, opened, manual := v.release.offer, v.release.opened, v.release.manual
 	v.release.mu.Unlock()
-	if (offer == nil || offer.Version != version) && (opened == nil || opened.Version != version) {
+	if (offer == nil || offer.Version != version) && (opened == nil || opened.Version != version) &&
+		(manual == nil || manual.Version != version) {
 		return nil
 	}
 	if skip {
@@ -211,13 +81,19 @@ func (v *VPN) DismissRelease(version string, skip bool) error {
 		if err != nil {
 			return err
 		}
-		if !stableVersion.MatchString(set.SkippedVersion) || newerVersion(version, set.SkippedVersion) {
+		if !selfupdate.Stable(set.SkippedVersion) || selfupdate.Newer(version, set.SkippedVersion) {
 			if _, err := v.SetSettings(ipc.SettingsParams{SkippedVersion: &version}); err != nil {
 				return err
 			}
 		}
 	}
 	v.release.mu.Lock()
+	if skip {
+		v.release.download.stop(version)
+	}
+	if v.release.manual == manual && manual != nil && manual.Version == version {
+		v.release.manual = nil
+	}
 	if current := v.release.offer; current != nil && current.Version == version {
 		v.release.offer = nil
 	}
@@ -248,12 +124,49 @@ func (v *VPN) checkRelease(ctx context.Context) {
 	if !v.Snapshot().Link.Up {
 		return
 	}
-	stamp := func(at string) (store.Settings, error) {
-		return v.SetSettings(ipc.SettingsParams{LastUpdateCheck: &at})
+	// Patch only local scheduling state. Concurrent changes to user preferences
+	// must survive a slow GitHub response.
+	save := func(set store.Settings) (store.Settings, error) {
+		return v.SetSettings(ipc.SettingsParams{
+			LastUpdateCheck: &set.LastUpdateCheck, LastUpdateSuccess: &set.LastUpdateSuccess,
+			UpdateFailureCount: &set.UpdateFailureCount, UpdateRetryAfter: &set.UpdateRetryAfter,
+		})
 	}
-	if v.release.check(ctx, githubUpdates, clientVersion, time.Now(), v.GetSettings, stamp) {
+	if v.release.check(ctx, githubUpdates, clientVersion, time.Now, v.GetSettings, save) {
 		v.app.Event.Emit("release.changed")
 	}
+	v.prepareRelease(ctx)
+}
+
+func (v *VPN) prepareRelease(ctx context.Context) {
+	s := v.Snapshot()
+	if ctx.Err() != nil || !s.Link.Up || s.Settings.UpdateCheck != "on" {
+		return
+	}
+	if autoEnabled(s.Settings) {
+		src, err := releasePackages()
+		if err == nil {
+			if v.release.restoreDownload(ctx, src, clientVersion, s.Settings) {
+				v.emitUpdateProgress()
+				v.app.Event.Emit("release.changed")
+			}
+			if child, version, ok := v.release.startAutomatic(ctx, v.Snapshot().Settings); ok {
+				go func() {
+					if !autoEnabled(v.Snapshot().Settings) {
+						v.release.download.stopAutomatic()
+					}
+					v.release.download.run(child, src, clientVersion, version, v.emitUpdateProgress)
+					// The offer may have changed while the old transfer was stopping.
+					v.prepareRelease(ctx)
+				}()
+				return
+			}
+		}
+	}
+	v.notifyRelease(ctx)
+}
+
+func (v *VPN) notifyRelease(ctx context.Context) {
 	// A failed local send can retry on the next tick without another request to GitHub.
 	// "Later", skipping a version or turning checks off removes the pending offer.
 	s := v.Snapshot()
@@ -263,7 +176,23 @@ func (v *VPN) checkRelease(ctx context.Context) {
 	r := &v.release
 	r.mu.Lock()
 	offer := r.offer
-	if offer == nil || r.sending || r.notified[offer.Version] {
+	if offer == nil || r.sending {
+		r.mu.Unlock()
+		return
+	}
+	key, title := offer.Version, "update.available"
+	progress := r.download.snapshot()
+	if progress.Version == offer.Version {
+		switch progress.Phase {
+		case updateChecking, updateDownloading, updateInstalling, updateCancelled, "installed":
+			r.mu.Unlock()
+			return
+		case updateReady:
+			key += ":ready"
+			title = "update.ready"
+		}
+	}
+	if r.notified[key] {
 		r.mu.Unlock()
 		return
 	}
@@ -271,7 +200,7 @@ func (v *VPN) checkRelease(ctx context.Context) {
 	r.mu.Unlock()
 	err := v.sendNotification(notifications.NotificationOptions{
 		ID:    releaseNotificationID,
-		Title: tr(uiLang(s.Settings.Language), "update.available", offer.Version),
+		Title: tr(uiLang(s.Settings.Language), title, offer.Version),
 		Data:  map[string]any{"version": offer.Version},
 	})
 	r.mu.Lock()
@@ -281,25 +210,20 @@ func (v *VPN) checkRelease(ctx context.Context) {
 		if r.notified == nil {
 			r.notified = make(map[string]bool)
 		}
-		r.notified[offer.Version] = true
+		r.notified[key] = true
 	}
-}
-
-func (r *releaseState) checkManually(ctx context.Context, source updateSource, current string) (*ReleaseOffer, error) {
-	if !r.request.TryLock() {
-		return nil, ipc.Errorf("UPDATE_CHECK_BUSY", "An update check is already running. Try again shortly.")
-	}
-	defer r.request.Unlock()
-	offer, err := source.latestRelease(ctx, current, "")
-	if err != nil {
-		return nil, ipc.Errorf("UPDATE_CHECK_FAILED", "Could not check for updates.")
-	}
-	return offer, nil
 }
 
 // CheckReleaseNow is a one-off check initiated in Settings.
 func (v *VPN) CheckReleaseNow() (*ReleaseOffer, error) {
-	return v.release.checkManually(context.Background(), githubUpdates, clientVersion)
+	offer, err := v.release.checkManually(context.Background(), githubUpdates, clientVersion)
+	if errors.Is(err, errCheckBusy) {
+		return nil, ipc.Errorf("UPDATE_CHECK_BUSY", "An update check is already running. Try again shortly.")
+	}
+	if err != nil {
+		return nil, ipc.Errorf("UPDATE_CHECK_FAILED", "Could not check for updates.")
+	}
+	return offer, nil
 }
 
 func (r *releaseState) activateNotification(result notifications.NotificationResult, current string) bool {
@@ -313,6 +237,13 @@ func (r *releaseState) activateNotification(result notifications.NotificationRes
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The toast carries no authority to authorize a download.
+	for _, known := range []*ReleaseOffer{r.offer, r.manual, r.opened} {
+		if known != nil && known.Version == version && known.Downloadable {
+			offer.Downloadable = true
+			break
+		}
+	}
 	r.activation = offer
 	return true
 }

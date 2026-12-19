@@ -175,7 +175,7 @@ function RestoreBackup({ onClose, onDone }: { onClose: () => void; onDone: (note
   );
 }
 
-function ManualReleaseCheck() {
+function ManualReleaseCheck({ onRelease }: { onRelease: (offer: ReleaseOffer) => void }) {
   const [offer, setOffer] = useState<ReleaseOffer | null>();
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string>();
@@ -186,7 +186,9 @@ function ManualReleaseCheck() {
     setError(undefined);
     setOffer(undefined);
     try {
-      setOffer(await api.checkReleaseNow());
+      const next = await api.checkReleaseNow();
+      setOffer(next);
+      if (next?.downloadable) onRelease(next);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -243,7 +245,7 @@ function SampleNotification() {
   );
 }
 
-export function Settings({ onChanged }: { onChanged: () => void }) {
+export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRelease: (offer: ReleaseOffer) => void }) {
   const [settings, setSettings] = useState<SettingsData>();
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -342,7 +344,12 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
             aria-describedby="set-app-updates-hint" checked={settings.updateCheck === "on"}
             onChange={(e) => void save({ updateCheck: e.target.checked ? "on" : "off" })} />
         )} />
-        <Row id="set-check-release" title={t("settings.release")} hint={t("settings.checkReleaseHint")} control={<ManualReleaseCheck />} />
+        <Row id="set-auto-download" title={t("settings.autoDownload")} hint={t("settings.autoDownloadHint")} control={settings && (
+          <input id="set-auto-download" type="checkbox" role="switch" className="switch"
+            aria-describedby="set-auto-download-hint" disabled={settings.updateCheck !== "on"}
+            checked={settings.autoDownload === true} onChange={(e) => void save({ autoDownload: e.target.checked })} />
+        )} />
+        <Row id="set-check-release" title={t("settings.release")} hint={t("settings.checkReleaseHint")} control={<ManualReleaseCheck onRelease={onRelease} />} />
         <Row id="set-preset-updates" title={t("settings.presetUpdates")} hint={t("settings.presetUpdatesHint")}
           control={toggle("set-preset-updates", "presetUpdates")} />
       </section>

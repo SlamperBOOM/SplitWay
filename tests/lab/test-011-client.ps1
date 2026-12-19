@@ -18,6 +18,23 @@ function Expect-Rejection([scriptblock]$Action) {
 }
 if ((Get-Verdict @()) -ne 2 -or (Get-Verdict @(0,0)) -ne 0 -or (Get-Verdict @(0,2)) -ne 2 -or
     (Get-Verdict @(2,1)) -ne 1) { throw 'verdict precedence' }
+# Run only parameter binding and kit selection. No paths or guest operations.
+$cut = $ast.Extent.Text.IndexOf('if (!$VM -or $LabRoot -match')
+if ($cut -le 0) { throw 'kit selection missing' }
+$selectKit = [scriptblock]::Create($ast.Extent.Text.Substring(0,$cut) + 'return "$kitFolder/$kitVersion"')
+$ret = @{VM=$true;LabRoot='fixture';UseInstalled=$true}
+$parentId = '20261219T010203456Z-01234567'
+$update = @{Update016=$true;RoutesOnly=$true;TraceTun=$true}
+if ((& $selectKit @ret @update -Run016Id $parentId) -ne '016/1.3.161' -or
+    (& $selectKit @ret -Sharing015 -InputKind Subscription) -ne '015-r3/1.2.16' -or
+    (& $selectKit @ret) -ne '011-client-1.0.12/1.0.12') { throw 'wrong kit selected' }
+Expect-Rejection { & $selectKit @ret @update }
+Expect-Rejection { & $selectKit @ret @update -Run016Id '..\fixture' }
+Expect-Rejection { & $selectKit @ret @update -Run016Id $parentId -Sharing015 -InputKind Subscription }
+Expect-Rejection { & $selectKit @ret -Run016Id $parentId }
+Expect-Rejection { & $selectKit @ret -Update016 -Run016Id $parentId -RoutesOnly }
+Expect-Rejection { & $selectKit @update -Run016Id $parentId -LabRoot fixture -InstallerPath fixture }
+
 $samples = [ordered]@{
     HTTP_401='the server answered HTTP 401'
     HTTP_403='the server answered HTTP 403'

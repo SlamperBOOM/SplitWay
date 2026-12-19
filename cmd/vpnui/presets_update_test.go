@@ -65,13 +65,17 @@ func TestPresetUpdates(t *testing.T) {
 		t.Fatalf("first: %+v", got)
 	}
 	version, fileVersion = "3", "3"
-	now = now.Add(time.Hour)
+	now = now.Add(24*time.Hour - time.Nanosecond)
 	if got := check(&state, true); got.Available["demo"] != "2" || requests != 2 {
 		t.Fatalf("cache: %+v, requests=%d", got, requests)
 	}
 	known[0].Version = "2"
 	if got := check(&state, true); len(got.Available) != 0 {
 		t.Fatalf("saved candidate: %+v", got)
+	}
+	now = now.Add(time.Nanosecond)
+	if got := check(&state, true); got.Available["demo"] != "3" || requests != 4 {
+		t.Fatalf("expected preset refresh at 24h: %+v, requests=%d", got, requests)
 	}
 	var restarted presetUpdateState
 	if got := check(&restarted, true); got.Available["demo"] != "3" {
@@ -106,7 +110,7 @@ func TestPresetUpdates(t *testing.T) {
 	if got := check(&presetUpdateState{}, true); got.Checked {
 		t.Fatalf("invalid index: %+v", got)
 	}
-	now = now.Add(updateInterval)
+	now = now.Add(24 * time.Hour)
 	if got := check(&removed, true); !got.Checked || len(got.Published) != 0 {
 		t.Fatalf("last valid index lost: %+v", got)
 	}

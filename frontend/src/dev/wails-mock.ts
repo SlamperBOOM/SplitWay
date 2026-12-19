@@ -5,10 +5,14 @@
 // &tab=profiles|rules|settings &rules=0 (empty lists) &many=1 (1200 rules) &lang=ru|en
 // &updates=1|withdrawn|error|file-error|current for release and preset checks.
 // &presetAuto=0 disables the automatic preset check while keeping manual checks available.
+// &updates=1&package=1 enables the download flow. Use package=fail to simulate a failed download.
+// &package=retry fails the first completed download. &slow=1 gives time to cancel.
+// &install=cancel|fail|reboot changes the first installation result only.
+// &autoDownload=1 opts in to background downloads. Use package=ready for an already verified update.
 // &releaseToast=1 opens the release dialog as after a Windows notification click.
 // &do=step;step… after load, for screenshots: click:<button name>, fill:<field name>=<text>,
 // focus:<field name>, scroll:<px>|end. A name is an aria-label, placeholder or text, matched by prefix.
-import type { ImportResult, Subscription } from "../api";
+import type { ImportResult, Subscription, UpdateAction, UpdateProgress } from "../api";
 const q = new URLSearchParams(location.search);
 let state = q.get("state") ?? "Connected";
 const long = q.get("long") === "1";
@@ -206,7 +210,65 @@ const presets = [
 ];
 const presetRules = direct;
 const updates = q.get("updates");
-const demoRelease = { version: "2.0.0", url: "https://github.com/SlamperBOOM/SplitWay/releases/tag/v2.0.0" };
+const demoRelease = { downloadable: q.has("package"), version: "2.0.0", url: "https://github.com/SlamperBOOM/SplitWay/releases/tag/v2.0.0" };
+let update: UpdateProgress = { version: demoRelease.version, phase: "", bytes: 0, total: 100 };
+let downloadTimer: number | undefined;
+let failNextDownload = q.get("package") === "retry";
+let installResult = q.get("install");
+let installed = false;
+const slowDownload = q.get("slow") === "1";
+function showUpdate(phase: UpdateProgress["phase"], bytes = 0) {
+  update = { ...update, phase, bytes };
+  emit("release.progress", update);
+}
+let background = false;
+
+function startDownload(automatic: boolean) {
+  if (update.phase === "checking" || update.phase === "downloading" || update.phase === "installing") {
+    throw new Error("Update already in progress");
+  }
+  background = automatic;
+  showUpdate("checking");
+  downloadTimer = window.setInterval(() => {
+    if (update.bytes < 100) return showUpdate("downloading", update.bytes + (slowDownload ? 5 : 10));
+    clearInterval(downloadTimer);
+    background = false;
+    const failed = failNextDownload || q.get("package") === "fail";
+    failNextDownload = false;
+    showUpdate(failed ? "failed" : "ready", 100);
+  }, slowDownload ? 400 : 300);
+}
+
+function finishInstall() {
+  const result = installResult;
+  installResult = null;
+  if (result === "cancel") return showUpdate("installCancelled");
+  if (result === "fail") return showUpdate("installFailed");
+  if (result === "reboot") return showUpdate("reboot");
+  installed = true;
+  releaseVisible = false;
+  settings.skippedVersion = "";
+  state = "Disconnected";
+  emit("session.state", { state });
+  showUpdate("installed", 100);
+  emit("release.changed", null);
+}
+
+function cancelDownload() {
+  if (update.phase !== "checking" && update.phase !== "downloading") return;
+  clearInterval(downloadTimer);
+  background = false;
+  showUpdate("cancelled");
+}
+
+function syncDownload() {
+  if (settings.updateCheck !== "on" || !settings.autoDownload || !releaseVisible || settings.skippedVersion === demoRelease.version) {
+    if (background) cancelDownload();
+    return;
+  }
+  if (demoRelease.downloadable && !update.phase) startDownload(true);
+}
+
 let activatedRelease = q.get("releaseToast") === "1" ? demoRelease : null;
 const updatedPreset = presets[0];
 if (updates) {
@@ -273,8 +335,8 @@ async function command(kind: string, profile?: string) {
 }
 
 const handlers: Record<string, (...a: any[]) => unknown> = {
-  AppVersion: () => "1.0.0-dev",
-  OpenRepository: () => null,
+  AppVersion: () => installed ? demoRelease.version : "1.0.0-dev",
+  OpenRepository: () => emit("mock.repository", null),
   Link: () =>
     q.get("link") === "down"
       ? { up: false, reason: "SERVICE_NOT_RUNNING" }
@@ -390,6 +452,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   GetSettings: () => ({ ...settings }),
   SetSettings: (change: Record<string, unknown>) => {
     Object.assign(settings, change);
+    if ("updateCheck" in change || "autoDownload" in change) syncDownload();
     if ("updateCheck" in change) emit("release.changed", null);
     return { ...settings };
   },
@@ -449,17 +512,31 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   Release: () => releaseVisible && settings.updateCheck === "on" ? demoRelease : null,
   CheckReleaseNow: () => {
     if (updates === "error") throw new Error("UPDATE_CHECK_FAILED: Could not check for updates.");
-    return updates && updates !== "current" ? demoRelease : null;
+    return !installed && updates && updates !== "current" ? demoRelease : null;
+  },
+  UpdateProgress: () => update,
+  UpdateAction: (version: string, action: UpdateAction) => {
+    if (installed || !demoRelease.downloadable || version !== demoRelease.version) throw new Error("Update unavailable");
+    if (action === "download") startDownload(false);
+    else if (action === "cancel") cancelDownload();
+    else if (action === "install" && update.phase === "ready") {
+      showUpdate("installing", 100);
+      setTimeout(finishInstall, 1200);
+    }
   },
   TakeReleaseActivation: () => {
     const offer = activatedRelease;
     activatedRelease = null;
     return offer;
   },
-  OpenRelease: () => null,
+  OpenRelease: () => emit("mock.release", demoRelease.version),
   DismissRelease: (version: string, skip: boolean) => {
-    if (skip) settings.skippedVersion = version;
+    if (skip) {
+      settings.skippedVersion = version;
+      cancelDownload();
+    }
     releaseVisible = false;
+    if (!installed && update.phase !== "reboot") emit("mock.dismiss", skip);
     emit("release.changed", null);
   },
   ListPresets: () => presets.map((preset) => ({ ...preset })),
@@ -564,7 +641,21 @@ if (steps.length)
 // Screenshots should not catch anything mid-animation.
 if (checks.length || steps.length) document.head.insertAdjacentHTML("beforeend", "<style>*{animation:none!important}</style>");
 
-const settings = { startWithWindows: true, connectOnStart: false, muteNotifications: false, language: q.get("lang") ?? "system", updateCheck: updates ? "on" : "unset", skippedVersion: "", lastUpdateCheck: "", presetUpdates: !!updates && q.get("presetAuto") !== "0", keepRunning: false };
+const settings = {
+  startWithWindows: true,
+  connectOnStart: false,
+  muteNotifications: false,
+  language: q.get("lang") ?? "system",
+  updateCheck: updates ? "on" : "unset",
+  autoDownload: q.get("autoDownload") === "1",
+  skippedVersion: "",
+  lastUpdateCheck: "",
+  lastUpdateSuccess: "",
+  updateFailureCount: 0,
+  updateRetryAfter: "",
+  presetUpdates: !!updates && q.get("presetAuto") !== "0",
+  keepRunning: false,
+};
 
 export const Call = {
   ByName: async (name: string, ...args: unknown[]) => {
@@ -578,6 +669,9 @@ const listeners = new Map<string, Set<(e: { data: unknown }) => void>>();
 function emit(name: string, data: unknown) {
   listeners.get(name)?.forEach((fn) => fn({ data }));
 }
+
+if (q.get("package") === "ready") showUpdate("ready", 100);
+syncDownload();
 
 // A connected mock feeds session.traffic like the service, once a second, after a burst that fills the
 // speed chart's five minutes at once (?traffic=0 starts it empty).

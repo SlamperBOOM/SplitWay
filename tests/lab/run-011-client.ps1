@@ -3,6 +3,8 @@
 param(
     [switch]$VM,
     [switch]$Sharing015,
+    [Parameter(ParameterSetName='Retest')][switch]$Update016,
+    [Parameter(ParameterSetName='Retest')][ValidatePattern('\A(?:[0-9]{8}T[0-9]{9}Z-[0-9a-f]{8,32}|[0-9a-f]{32})\z')][string]$Run016Id,
     [Parameter(ParameterSetName='Retest')][switch]$StartIfStopped,
     [Parameter(Mandatory)][string]$LabRoot,
     [Parameter(Mandatory,ParameterSetName='Install')][string]$InstallerPath,
@@ -25,6 +27,13 @@ if ($Sharing015) {
     $RoutesOnly = $true
     $TraceTun = $true
 }
+if ($Update016) {
+    if ($Sharing015 -or !$UseInstalled -or !$RoutesOnly -or !$TraceTun -or !$Run016Id) {
+        throw '016 requires -UseInstalled -RoutesOnly -TraceTun and a parent run ID'
+    }
+    $kitFolder = '016'
+    $kitVersion = '1.3.161'
+} elseif ($Run016Id) { throw 'Use -Run016Id only on 016 retests' }
 if (!$VM -or $LabRoot -match '["\r\n]' -or $LabRoot -notmatch '^\\\\tsclient\\[A-Za-z]\\' -or
     [IO.Path]::GetFullPath("$LabRoot\run\$kitFolder") -ne $PSScriptRoot) { throw 'Use -VM and staged UNC paths' }
 
@@ -36,6 +45,13 @@ if ($RouteProtocol -and (!$RoutesOnly -or $InputKind -ne 'Subscription')) {
 
 $id = [datetime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ') + '-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $out = [IO.Path]::Combine($PSScriptRoot,'runs',$id)
+if ($Update016) {
+    # Never reuse the parent ID for local temporary storage or capture ownership.
+    $out = [IO.Path]::Combine($PSScriptRoot,'runs',$Run016Id,'routes')
+    if (![IO.Directory]::Exists([IO.Path]::GetDirectoryName($out)) -or [IO.Directory]::Exists($out)) {
+        throw 'Expected a fresh routes folder in an existing 016 run'
+    }
+}
 [void][IO.Directory]::CreateDirectory($out)
 $protocols = @('vless','vmess','trojan','shadowsocks','hysteria2')
 $report = [ordered]@{
@@ -50,6 +66,11 @@ if ($RoutesOnly) {
     $report.policyMode = 'whitelist'
     if ($RouteProtocol) { $report.routeProtocol = $RouteProtocol.ToLowerInvariant() }
     $report.excluded += @('Live policy edit','Reconnect','Switch profile')
+}
+if ($Update016) {
+    $report.run = $Run016Id
+    $report.suite = '016-routes'
+    $report.revision = 1
 }
 $logMark = $null
 if ($Sharing015) {
@@ -124,6 +145,7 @@ function Open-Channel {
     $writer.AutoFlush = $true
     $script:reader = [IO.StreamReader]::new($pipe,$utf8,$false,1024,$true)
     $clientVersion = if ($Sharing015) { '1.2.16-lab.015' } else { '1.0.12-lab.011' }
+    if ($Update016) { $clientVersion = "$kitVersion-lab.016" }
     $hello = Invoke-Rpc 'hello' @{clientVersion=$clientVersion}
     if ($hello.protocol -ne 1 -or $hello.serviceVersion -notmatch '^[a-zA-Z0-9._+-]{1,60}$') { throw 'HELLO' }
     if ($expectedVersion -and $hello.serviceVersion -ne $expectedVersion) { throw 'VERSION' }
@@ -477,7 +499,7 @@ function Complete-Observation([hashtable]$ProbePorts,[switch]$Connected,[string]
         $observation.physicalIndex = [int]$physicalIndex
         $observation.counts = Measure-Routes ([IO.File]::ReadAllBytes($pcap)) $physical $tun '1.1.1.1' $control.destination $ProbePorts -Connected:$Connected
         $observation.status = Get-ObservationStatus $observation.counts
-        if ($Connected -and $Sharing015) {
+        if ($Connected -and ($Sharing015 -or $Update016)) {
             $observation.etl = Get-EtlTunEvidence $etl $tun '1.1.1.1' $control.destination $ProbePorts
         }
     } catch { $observation.status='unreadable' }
@@ -690,9 +712,10 @@ function Assert-Guest {
     $script:servicePid = [int]$svc.ProcessId
     $exe = (Get-CimInstance Win32_Process -Filter "ProcessId=$servicePid" -OperationTimeoutSec 10).ExecutablePath
     if ([IO.Path]::GetFileName($exe) -ne 'splitway-svc.exe' -or $svc.PathName -ne ('"{0}" run' -f $exe)) { throw 'PATH' }
-    if ($Sharing015 -and $exe -ne "$env:ProgramFiles\Splitway\splitway-svc.exe") { throw 'PATH' }
+    if (($Sharing015 -or $Update016) -and $exe -ne "$env:ProgramFiles\Splitway\splitway-svc.exe") { throw 'PATH' }
     $folder = [IO.Path]::GetDirectoryName($exe)
     $files = @{serviceSha256=$exe;uiSha256="$folder\splitway-ui.exe";coreSha256="$folder\engines\sing-box\splitway-core.exe"}
+    if ($Update016) { $files.helperSha256 = "$folder\splitway-update.exe" }
     foreach ($key in $files.Keys) {
         $digest = (Get-FileHash -LiteralPath $files[$key] -Algorithm SHA256).Hash
         if (!$digest -or $meta.$key -ne $digest) { throw 'BUILD' }
@@ -745,6 +768,10 @@ try {
         . "$PSScriptRoot\checks-015.ps1"
         . "$PSScriptRoot\etl-015.ps1"
         [IO.File]::WriteAllText("$out\start.log",'015-sharing')
+    }
+    if ($Update016) {
+        [IO.File]::WriteAllText("$out\start.log",'016-routes')
+        . "$PSScriptRoot\etl-015.ps1"
     }
     Assert-Guest
     $stage = 'service'
@@ -883,7 +910,7 @@ try {
         quietIntervals=$quiet;priorUp=$before.bytesUp-$idleStart.bytesUp;priorDown=$before.bytesDown-$idleStart.bytesDown}
 
     $stage = 'interfaces'
-    $code = if ($Sharing015) {
+    $code = if ($Sharing015 -or $Update016) {
         Get-VerifiedRouteVerdict $baselineRoute.counts $activeRoute.counts $activeRoute.sockets $activeRoute.etl
     } else { Get-RouteVerdict $baselineRoute.counts $activeRoute.counts $activeRoute.sockets }
     Record-Step $stage $code @{before=$baselineRoute;active=$activeRoute}

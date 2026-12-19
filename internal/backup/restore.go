@@ -89,6 +89,10 @@ func (r Repos) Collect(clientVersion string) (Payload, error) {
 	if err != nil {
 		return Payload{}, err
 	}
+	// Download consent and release check timing belong to this installation.
+	set.AutoDownload = false
+	set.LastUpdateCheck, set.LastUpdateSuccess = "", ""
+	set.UpdateFailureCount, set.UpdateRetryAfter = 0, ""
 	out := Payload{CreatedAt: time.Now().UTC(), ClientVersion: clientVersion, Policies: pols, Lists: ls, Settings: set}
 	for _, p := range ps {
 		e := ProfileEntry{Profile: p}

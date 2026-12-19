@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test:traffic": "node --test traffic.test.mjs",
     "test:rules": "node --test ruleEdits.test.mjs",
-    "mock": "vite --mode mock"
+    "mock": "vite --mode mock",
+    "demo:updates": "node demo-updates.mjs"
   },
   "dependencies": {
     "@wailsio/runtime": "3.1.0",

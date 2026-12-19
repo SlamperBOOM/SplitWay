@@ -12,15 +12,19 @@ import (
 // (FR-024). The feature 003 fields are optional in the stored document; Get fills their
 // defaults (contracts/ipc-additions.md), so settingsVersion stays 1.
 type Settings struct {
-	StartWithWindows  bool   `json:"startWithWindows"`
-	ConnectOnStart    bool   `json:"connectOnStart"`
-	LastProfileID     string `json:"lastProfileId,omitempty"`
-	MuteNotifications bool   `json:"muteNotifications"`
-	Language          string `json:"language"`        // "system", "en" or "ru"
-	UpdateCheck       string `json:"updateCheck"`     // "unset" (not asked yet), "on" or "off"
-	SkippedVersion    string `json:"skippedVersion"`  // empty or X.Y.Z
-	LastUpdateCheck   string `json:"lastUpdateCheck"` // empty or RFC 3339
-	PresetUpdates     bool   `json:"presetUpdates"`
+	StartWithWindows   bool   `json:"startWithWindows"`
+	ConnectOnStart     bool   `json:"connectOnStart"`
+	LastProfileID      string `json:"lastProfileId,omitempty"`
+	MuteNotifications  bool   `json:"muteNotifications"`
+	Language           string `json:"language"`           // "system", "en" or "ru"
+	UpdateCheck        string `json:"updateCheck"`        // "unset" (not asked yet), "on" or "off"
+	AutoDownload       bool   `json:"autoDownload"`       // local opt-in, effective only when updateCheck is on
+	SkippedVersion     string `json:"skippedVersion"`     // empty or X.Y.Z
+	LastUpdateCheck    string `json:"lastUpdateCheck"`    // empty or RFC 3339
+	LastUpdateSuccess  string `json:"lastUpdateSuccess"`  // empty on legacy clients, even with LastUpdateCheck
+	UpdateFailureCount int    `json:"updateFailureCount"` // 2 means two or more consecutive failures
+	UpdateRetryAfter   string `json:"updateRetryAfter"`   // UTC deadline supplied by GitHub
+	PresetUpdates      bool   `json:"presetUpdates"`
 	// KeepRunning: Quit leaves the service and the connection running, and the service starts
 	// with Windows. Off: Quit disconnects and stops the service, the GUI starts it again, and
 	// the service starts only on demand.
@@ -33,7 +37,19 @@ var (
 	semver       = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 )
 
-// Validate checks the values of the feature 003 fields.
+func validUpdateTime(value string) bool {
+	if value == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return false
+	}
+	_, offset := t.Zone()
+	return offset == 0
+}
+
+// Validate checks stored preferences and the local release check schedule.
 func (s Settings) Validate() error {
 	switch {
 	case !slices.Contains(Languages, s.Language):
@@ -42,6 +58,12 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("updateCheck must be one of %v", UpdateChecks)
 	case s.SkippedVersion != "" && !semver.MatchString(s.SkippedVersion):
 		return fmt.Errorf("skippedVersion %q is not a version X.Y.Z", s.SkippedVersion)
+	case !validUpdateTime(s.LastUpdateSuccess):
+		return fmt.Errorf("lastUpdateSuccess must be empty or an RFC 3339 time in UTC")
+	case !validUpdateTime(s.UpdateRetryAfter):
+		return fmt.Errorf("updateRetryAfter must be empty or an RFC 3339 time in UTC")
+	case s.UpdateFailureCount < 0 || s.UpdateFailureCount > 2:
+		return fmt.Errorf("updateFailureCount must be 0, 1 or 2")
 	}
 	if s.LastUpdateCheck != "" {
 		if _, err := time.Parse(time.RFC3339, s.LastUpdateCheck); err != nil {

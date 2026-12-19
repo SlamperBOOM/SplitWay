@@ -248,6 +248,118 @@ Read the stage logs, including skipped checks and cleanup. Report what passed,
 what failed and what remains unverified. Keep the run IDs distinct when a focused
 rerun supplements an earlier run.
 
+## Test a self-update (016)
+
+On the Windows host, use 64-bit Windows PowerShell 5.1 with Git on PATH and
+internet access for build dependencies. Run [prepare-016.ps1](prepare-016.ps1)
+from any directory. Add `-CheckOnly` to test the scripts and source selection
+without building. The default command builds both WiX bundles.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File 'D:\Projects\Vibecoded\SplitWay\tests\lab\prepare-016.ps1'
+```
+
+Preparation tests the update code, creates a temporary signing key, pins the
+public key in a temporary source tree and signs the 1.3.161 manifest. The test
+client reads release responses from local files and records update phases in its
+cache. Keep these builds in the lab. They cannot authenticate production updates.
+Preparation preserves previous reports and replaces the named kit files only
+after the build and offline verification succeed. Wait for `Ready`.
+
+### Try the desktop update yourself
+
+Use a clean standalone Windows 11 x64 Hyper-V guest with the host D drive
+redirected. Leave VPN off on both machines. In elevated Windows PowerShell
+5.1, under the account running Explorer, run the command below. This mode
+needs no profile, subscription, internet access or packet capture. Keep
+the drive connected for the report.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab\run\016\run-016.ps1' -VM -LabRoot '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab' -InstallerPath '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab\run\016\A\SplitwaySetup.exe' -Demo
+```
+
+1. The script installs 1.3.160, sets the language to Russian and opens the
+   standard desktop client. Skip the welcome screen and wait for the 1.3.161
+   banner. Leave the offer open.
+2. To download manually, leave background downloads off and choose Details
+   and then Download update in the banner. To test a background download,
+   enable it in Settings under Updates. SplitWay reads the signed release,
+   downloads the installer and verifies it. The lab feed
+   tries a guest file symlink to the installer on the redirected drive so
+   you can see the transfer. If unavailable, it uses the checked local copy,
+   which may finish quickly. On a transfer error wait for the console to
+   announce the local copy, then retry in the app.
+3. In Details choose Install and confirm the restart. To test cancellation,
+   decline the Windows UAC prompt and check that 1.3.160 stays open.
+   Choose Retry, confirm installation again and approve UAC. The installed
+   helper runs the verified local bundle. Look for version 1.3.161 in the
+   reopened window.
+
+The script observes the original client for up to 30 minutes. On upgrade it
+checks the new window, startup result, installed files, service and shortcuts.
+The `016-demo` report under `run\016\runs\<id>` records observed phases.
+A timeout or closing the client before installation leaves the observation
+incomplete. The app, settings, cache and lab feed stay in the guest.
+Do not combine `-Demo` with `-Interactive`.
+
+#### Repeat the demo after uninstalling SplitWay
+
+Uninstall SplitWay in the disposable guest and wait for setup to exit.
+Repeat the same command. If you have removed the lab feed or changed kits,
+append `-Repeat` to `-Demo`. This explicitly allows preserving leftover
+folders even when the previous feed cannot be identified. The runner
+still rejects a running client, registered product, service, shortcuts,
+nonempty installation folder or linked data directory.
+
+After verifying the kit, the runner renames any remaining directories in
+place. It appends `.lab016-<id>` to each name and records the suffix and
+folder labels in the report. The next download starts with an empty cache.
+
+- `FEED` is `%ProgramFiles%\SplitwayLab016`.
+- `CACHE` is `%LOCALAPPDATA%\Splitway\updates`.
+- `DATA` is `%ProgramData%\Splitway`. It can contain profiles and settings.
+
+The previous data stays in the guest. Restore the clean snapshot after
+testing. The acceptance modes still require a fresh snapshot for each run.
+
+### Run the acceptance checks
+
+Use a **clean** Windows 11 x64 Hyper-V snapshot outside a domain, with the
+host D drive redirected, an IPv4 default route, VPN off on both machines and
+`pktmon` idle. In the lab root provide one test HTTPS URL in
+`subscription-url.txt`, or remove that file to use the first link in
+`proxy-links.txt`. Run the following in elevated Windows PowerShell 5.1 under the
+same account as the standard Explorer desktop.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab\run\016\run-016.ps1' -VM -LabRoot '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab' -InstallerPath '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab\run\016\A\SplitwaySetup.exe'
+```
+
+- [The runner](run-016.ps1) installs 1.3.160, sets up a synthetic profile and
+  rule, then watches the standard desktop client download 1.3.161. It checks
+  the cached bytes against the signed kit. [The offline probe](driver-016.go.in)
+  corrupts private copies and exercises cancellation and failure codes with a
+  callback that never executes an installer.
+- In unattended mode the elevated runner starts the verified downloaded EXE
+  and reopens the GUI through Explorer. It verifies the new GUI's startup
+  result, service identity, shortcuts, saved data and schedule. It also checks
+  that Burn rejects a real downgrade and that 1.3.161 still works.
+- To test the actual helper and UAC instead, append `-Interactive` on a fresh
+  snapshot. Follow the prompts in the console. Confirm the update
+  in the client, decline UAC, then retry and approve it. Record what you saw
+  separately. Unattended mode only simulates the cancellation result.
+- The [route test](run-011-client.ps1) temporarily connects the lab profile,
+  changes routes and captures packets for direct and tunneled IPv4 HTTPS.
+  The scripts remove their fixtures and captures. The installed client,
+  service logs and last profile reference may remain. Restore the snapshot
+  before the next run.
+
+Review `run\016\runs\<id>\report.json`, the stage logs and
+`routes\report.json` in the same run. Exit codes are 0 for pass, 1 for
+failure and 2 for incomplete evidence. If a timeout or loss of capture
+ownership is reported, check the guest for an active setup, VPN or packet
+capture before resetting it.
+
 ## Portable core regression tests (008)
 
 On the host, run the relevant 008 fixture scripts individually with Windows

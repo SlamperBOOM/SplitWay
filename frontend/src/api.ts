@@ -190,6 +190,17 @@ export interface PresetPreview {
 export interface ReleaseOffer {
   version: string;
   url: string;
+  downloadable: boolean;
+}
+
+export type UpdateAction = "download" | "cancel" | "install";
+
+export interface UpdateProgress {
+  version: string;
+  phase: "" | "checking" | "downloading" | "ready" | "installing" | "failed" | "cancelled"
+    | "installFailed" | "installCancelled" | "reboot" | "installed";
+  bytes: number;
+  total: number;
 }
 
 export interface Settings {
@@ -198,8 +209,12 @@ export interface Settings {
   muteNotifications: boolean;
   language: "system" | "en" | "ru";
   updateCheck: "unset" | "on" | "off";
+  autoDownload: boolean;
   skippedVersion: string; // "" or X.Y.Z
   lastUpdateCheck: string; // "" or RFC 3339
+  lastUpdateSuccess: string; // "" or RFC 3339 UTC
+  updateFailureCount: number; // 2 means two or more consecutive failures
+  updateRetryAfter: string; // GitHub rate limit, "" or RFC 3339 UTC
   presetUpdates: boolean;
   keepRunning: boolean; // Quit leaves the service and the VPN running
 }
@@ -267,6 +282,8 @@ export const api = {
   openTextFile: () => call<string>("OpenTextFile"),
   saveTextFile: (content: string, filename: string) => call<boolean>("SaveTextFile", content, filename),
   release: () => call<ReleaseOffer | null>("Release"),
+  updateProgress: () => call<UpdateProgress>("UpdateProgress"),
+  updateAction: (version: string, action: UpdateAction) => call<void>("UpdateAction", version, action),
   checkReleaseNow: () => call<ReleaseOffer | null>("CheckReleaseNow"),
   takeReleaseActivation: () => call<ReleaseOffer | null>("TakeReleaseActivation"),
   openRelease: (version: string) => call<void>("OpenRelease", version),
@@ -291,7 +308,7 @@ export const api = {
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.operation" | "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened", fn: (data: T) => void): () => void {
+export function on<T>(name: "session.operation" | "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened" | "release.progress", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

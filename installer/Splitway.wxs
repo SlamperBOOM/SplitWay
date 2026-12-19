@@ -51,6 +51,9 @@
           <Shortcut Id="GuiShortcut" Directory="ProgramMenuFolder" Name="Splitway" WorkingDirectory="INSTALLFOLDER" Advertise="yes" Icon="AppIcon.ico" />
         </File>
       </Component>
+      <Component>
+        <File Id="UpdateHelperExe" Source="$(var.BinDir)\splitway-update.exe" KeyPath="yes" />
+      </Component>
       <!-- On the public desktop when the install page's checkbox is ticked (DESKTOPSHORTCUT, from
            the bundle). A component needs a key path; a file shortcut cannot be one. -->
       <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT = 1">

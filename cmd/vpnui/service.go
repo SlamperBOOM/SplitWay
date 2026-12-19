@@ -71,6 +71,13 @@ type VPN struct {
 // ServiceStartup keeps a pipe connection open in the background.
 func (v *VPN) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	v.app = application.Get()
+	if v.UpdateProgress().Phase == updateInstalling {
+		time.AfterFunc(startWait, func() {
+			if ctx.Err() == nil && v.release.download.verifyStartup(clientVersion, "") {
+				v.emitUpdateProgress()
+			}
+		})
+	}
 	// With keepRunning off the service starts on demand: the GUI starts it (no UAC prompt, see
 	// windows.GrantGUIControl). Already running is not an error.
 	go func() {
@@ -183,6 +190,9 @@ func (v *VPN) dialService(ctx context.Context, servicePID func() (uint32, error)
 	if err := c.Call(dctx, "hello", ipc.HelloParams{ClientVersion: clientVersion}, &hello); err != nil {
 		_ = c.Close()
 		return nil, err
+	}
+	if v.release.download.verifyStartup(clientVersion, hello.ServiceVersion) {
+		v.emitUpdateProgress()
 	}
 	return c, nil
 }

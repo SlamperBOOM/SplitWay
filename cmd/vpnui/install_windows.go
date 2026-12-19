@@ -1,0 +1,119 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+
+	"splitway/internal/selfupdate"
+)
+
+func (d *downloadState) startInstall(version string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.progress.Version != version || d.progress.Phase != updateReady {
+		return false
+	}
+	d.progress.Phase = updateInstalling
+	return true
+}
+
+func (d *downloadState) installResult(version string, code int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.progress = UpdateProgress{Version: version, Phase: "installFailed"}
+	switch code {
+	case selfupdate.Cancelled:
+		d.progress.Phase = "installCancelled"
+	case selfupdate.Reboot:
+		d.progress.Phase = "reboot"
+	case selfupdate.Success:
+		d.progress.Phase = updateInstalling
+		d.pendingStartup = true
+	}
+}
+
+// A command line result is informational only. It never authorizes installation.
+func (d *downloadState) receiveResult(args []string) {
+	if len(args) != 3 || args[0] != selfupdate.ResultFlag || !selfupdate.Stable(args[1]) {
+		return
+	}
+	code, err := strconv.Atoi(args[2])
+	if err == nil {
+		d.installResult(args[1], code)
+	}
+}
+
+func (d *downloadState) verifyStartup(ui, svc string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.pendingStartup {
+		return false
+	}
+	d.pendingStartup = false
+	d.progress.Phase = "installFailed"
+	if ui == d.progress.Version && svc == ui {
+		d.progress.Phase = "installed"
+	}
+	return true
+}
+
+// Copy the installed helper out of MSI's way, then hash the locked copy
+// against the installed file before starting it with the GUI's own token.
+func runUpdateHelper(gui, current, version string) int {
+	cache, err := selfupdate.CacheDir()
+	if err != nil || !selfupdate.Newer(version, current) || gui == "" {
+		return selfupdate.Failed
+	}
+	stage := filepath.Join(cache, version)
+	dir, err := os.OpenRoot(stage)
+	if err != nil {
+		return selfupdate.Failed
+	}
+	defer dir.Close()
+	src, err := os.Open(filepath.Join(filepath.Dir(gui), selfupdate.Helper))
+	if err != nil {
+		return selfupdate.Failed
+	}
+	if err := dir.Remove(selfupdate.Helper); err != nil && !os.IsNotExist(err) {
+		_ = src.Close()
+		return selfupdate.Failed
+	}
+	out, err := dir.OpenFile(selfupdate.Helper, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		_ = src.Close()
+		return selfupdate.Failed
+	}
+	defer dir.Remove(selfupdate.Helper)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), src)
+	if errors.Join(err, out.Close(), src.Close()) != nil || n == 0 {
+		return selfupdate.Failed
+	}
+	path := filepath.Join(stage, selfupdate.Helper)
+	locked, err := selfupdate.LockExecutable(path)
+	if err != nil {
+		return selfupdate.Failed
+	}
+	defer locked.Close()
+	got := sha256.New()
+	if copied, err := io.Copy(got, io.LimitReader(locked, n+1)); err != nil || copied != n || !bytes.Equal(h.Sum(nil), got.Sum(nil)) {
+		return selfupdate.Failed
+	}
+	cmd := exec.Command(path, version)
+	cmd.Dir = stage
+	if cmd.Start() != nil {
+		return selfupdate.Failed
+	}
+	// The MSI normally ends this process. If it did not, keep this GUI alive.
+	_ = cmd.Wait()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() == selfupdate.Success {
+		return selfupdate.Failed
+	}
+	return cmd.ProcessState.ExitCode()
+}

@@ -26,6 +26,7 @@ func main() {
 	// Register the notification service before starting the pipe listener and update checks.
 	notifier := notifications.New()
 	vpn := &VPN{pipe: ipc.PipeName, submitNotice: notifier.SendNotification}
+	vpn.release.download.receiveResult(os.Args[1:])
 	app := application.New(application.Options{
 		Name:        "Splitway",
 		Description: "VPN client with split tunneling",
@@ -113,6 +114,15 @@ func main() {
 	draw(Snapshot{Link: Link{Up: true}}) // "Disconnected" until the service answers
 	vpn.OnChange(func(prev, next Snapshot) {
 		draw(next)
+		if prev.Settings.AutoDownload != next.Settings.AutoDownload {
+			if !vpn.Snapshot().Settings.AutoDownload {
+				vpn.release.mu.Lock()
+				vpn.release.disableAutoLocked()
+				vpn.release.mu.Unlock()
+			} else if prev.Settings.UpdateCheck == next.Settings.UpdateCheck {
+				go vpn.prepareRelease(context.Background())
+			}
+		}
 		if prev.Settings.UpdateCheck != next.Settings.UpdateCheck {
 			if vpn.Snapshot().Settings.UpdateCheck == "on" {
 				go vpn.checkRelease(context.Background())
@@ -132,6 +142,8 @@ func main() {
 // quit ends the GUI. With "keep the VPN running after Quit" on, the service and its connection
 // stay; off, the service is stopped (it disconnects first) and the next GUI start starts it.
 func quit(app *application.App, vpn *VPN) {
+	vpn.release.download.shutdown()
+	vpn.release.stop()
 	// Asked now, not taken from the cache: the setting may have changed outside this window (lab
 	// run: set over the pipe, Quit then stopped the service the setting said to keep).
 	s, err := vpn.GetSettings()

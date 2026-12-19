@@ -127,21 +127,53 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # Reject untrusted refs before requesting access to the release environment.
+      - name: Require the default branch for signing
+        if: >-
+          inputs.tag != '' &&
+          (github.repository != 'SlamperBOOM/SplitWay' ||
+           github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
+        shell: pwsh
+        run: throw 'Only the default branch of SlamperBOOM/SplitWay can sign releases.'
+
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
     needs: build
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build release signer
+        run: go build -o "$RUNNER_TEMP/signrelease" ./tools/signrelease
+
       - uses: actions/download-artifact@v8
         with:
           name: installers-Windows
           path: dist
+
+      - name: Sign the final installer manifest
+        env:
+          SPLITWAY_UPDATE_SEED: ${{ secrets.SPLITWAY_UPDATE_SEED }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          "$RUNNER_TEMP/signrelease" -tag "$RELEASE_TAG" -dir dist
 
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: gh release create "$RELEASE_TAG" dist/SplitwaySetup.exe --draft --title "$RELEASE_TAG" --generate-notes --target "$GITHUB_SHA"
+        run: >-
+          gh release create "$RELEASE_TAG"
+          dist/SplitwaySetup.exe dist/update.json dist/update.json.sig
+          --draft --title "$RELEASE_TAG" --generate-notes --target "$GITHUB_SHA"
