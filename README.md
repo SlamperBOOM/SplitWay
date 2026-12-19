@@ -1,4 +1,4 @@
-# Splitway
+![Splitway](docs/splitway-banner.png)
 
 A Windows 11 VPN client for your own server or VPN provider. Choose which domains, IP ranges,
 and applications go through the VPN, and see why a target is routed that way.
