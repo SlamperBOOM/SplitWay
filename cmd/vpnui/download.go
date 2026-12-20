@@ -115,7 +115,7 @@ func (s packageSource) open(ctx context.Context, version, file string) (io.ReadC
 		return nil, errors.New("update request failed")
 	}
 	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
+		_ = res.Body.Close()
 		return nil, errors.New("release asset unavailable")
 	}
 	return res.Body, nil
@@ -236,13 +236,15 @@ func (s packageSource) download(ctx context.Context, dir *os.Root, m selfupdate.
 	if err != nil {
 		return err
 	}
-	defer dir.Remove(part)
 	progress(0, m.Size)
 	err = checkPackage(ctx, body, f, m, progress)
-	if err = errors.Join(err, f.Close(), ctx.Err()); err != nil {
-		return err
+	if err = errors.Join(err, f.Close(), ctx.Err()); err == nil {
+		err = dir.Rename(part, selfupdate.Installer)
 	}
-	return dir.Rename(part, selfupdate.Installer)
+	if err != nil {
+		return errors.Join(err, dir.Remove(part))
+	}
+	return nil
 }
 
 func checkPackage(ctx context.Context, r io.Reader, dst io.Writer, m selfupdate.Manifest, progress func(int64, int64)) error {

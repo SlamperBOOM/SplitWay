@@ -2,11 +2,11 @@
 package main
 
 import (
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -24,15 +24,20 @@ func update(args []string) int {
 	if len(args) != 1 || !selfupdate.Newer(args[0], clientVersion) {
 		return selfupdate.Failed
 	}
-	var elevation uint32
+	// TOKEN_ELEVATION holds one DWORD. Reject short reads and query failures.
+	var elevation [4]byte
 	var size uint32
 	if windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevation,
-		(*byte)(unsafe.Pointer(&elevation)), 4, &size) != nil || elevation != 0 {
+		&elevation[0], uint32(len(elevation)), &size) != nil || size != uint32(len(elevation)) || elevation != [4]byte{} {
 		return selfupdate.Failed
 	}
 	// Only the installed GUI can start this helper. Hold its process handle
 	// to distinguish an MSI shutdown from a rejected UAC prompt.
-	parent, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(os.Getppid()))
+	pid := os.Getppid()
+	if pid <= 0 || pid > math.MaxUint32 {
+		return selfupdate.Failed
+	}
+	parent, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return selfupdate.Failed
 	}
@@ -63,7 +68,8 @@ func update(args []string) int {
 	if ipc.InstalledUIPath(gui) == "" {
 		return selfupdate.Failed
 	}
-	cmd := exec.Command(gui, selfupdate.ResultFlag, args[0], strconv.Itoa(result))
+	// InstalledUIPath rechecked the fixed Program Files executable. Newer validates the version.
+	cmd := exec.Command(gui, selfupdate.ResultFlag, args[0], strconv.Itoa(result)) // #nosec G204 G702
 	cmd.Dir = filepath.Dir(gui)
 	if cmd.Start() != nil {
 		return selfupdate.Failed
@@ -73,7 +79,7 @@ func update(args []string) int {
 }
 
 func runBundle(path string) int {
-	cmd := exec.Command(path, "/passive", "/norestart")
+	cmd := exec.Command(path, "/passive", "/norestart") // #nosec G702 -- verifiedLaunch locks the installer and checks its hash against the signed manifest.
 	cmd.Dir = filepath.Dir(path)
 	if cmd.Start() != nil {
 		return -1

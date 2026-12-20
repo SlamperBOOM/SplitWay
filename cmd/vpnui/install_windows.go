@@ -89,7 +89,8 @@ func runUpdateHelper(gui, current, version string) int {
 		_ = src.Close()
 		return selfupdate.Failed
 	}
-	defer dir.Remove(selfupdate.Helper)
+	// Cleanup must not mask the install result. The next attempt retries removal.
+	defer func() { _ = dir.Remove(selfupdate.Helper) }()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), src)
 	if errors.Join(err, out.Close(), src.Close()) != nil || n == 0 {
@@ -105,7 +106,7 @@ func runUpdateHelper(gui, current, version string) int {
 	if copied, err := io.Copy(got, io.LimitReader(locked, n+1)); err != nil || copied != n || !bytes.Equal(h.Sum(nil), got.Sum(nil)) {
 		return selfupdate.Failed
 	}
-	cmd := exec.Command(path, version)
+	cmd := exec.Command(path, version) // #nosec G204 -- locked copy matches the installed helper's hash above.
 	cmd.Dir = stage
 	if cmd.Start() != nil {
 		return selfupdate.Failed
