@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	win "golang.org/x/sys/windows"
 
 	"splitway/internal/backup"
@@ -47,7 +46,7 @@ const startWait = 30 * time.Second
 // does nothing privileged: every action is a typed request to vpnsvc (Constitution V).
 type VPN struct {
 	release       releaseState
-	submitNotice  func(notifications.NotificationOptions) error
+	notices       notificationCenter
 	windowActive  func() bool
 	presetUpdates presetUpdateState
 	app           *application.App
@@ -147,7 +146,6 @@ func (v *VPN) loop(ctx context.Context) {
 		v.setLink(Link{Up: true})
 		go v.initialRefresh(ctx, c)
 		for e := range c.Events() { // closed when the service goes away
-			v.app.Event.Emit(e.Name, e.Data) // json.RawMessage: forwarded to the frontend as is
 			v.event(e.Name, e.Data)
 		}
 		v.mu.Lock()
@@ -208,8 +206,8 @@ func reason(err error) string {
 }
 
 func (v *VPN) setLink(l Link) {
-	if v.Snapshot().Link != l && v.app != nil {
-		v.app.Event.Emit("service.link", l)
+	if v.Snapshot().Link != l {
+		v.notices.linkChanged(l)
 	}
 	v.change(func(s *Snapshot) {
 		s.Link = l

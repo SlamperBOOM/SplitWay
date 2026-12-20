@@ -8,19 +8,20 @@ import (
 
 // SettingsParams are the params of settings.set; an omitted field keeps its value.
 type SettingsParams struct {
-	StartWithWindows   *bool   `json:"startWithWindows,omitempty"`
-	ConnectOnStart     *bool   `json:"connectOnStart,omitempty"`
-	MuteNotifications  *bool   `json:"muteNotifications,omitempty"`
-	Language           *string `json:"language,omitempty"`
-	UpdateCheck        *string `json:"updateCheck,omitempty"`
-	AutoDownload       *bool   `json:"autoDownload,omitempty"`
-	SkippedVersion     *string `json:"skippedVersion,omitempty"`
-	LastUpdateCheck    *string `json:"lastUpdateCheck,omitempty"`
-	LastUpdateSuccess  *string `json:"lastUpdateSuccess,omitempty"`
-	UpdateFailureCount *int    `json:"updateFailureCount,omitempty"`
-	UpdateRetryAfter   *string `json:"updateRetryAfter,omitempty"`
-	PresetUpdates      *bool   `json:"presetUpdates,omitempty"`
-	KeepRunning        *bool   `json:"keepRunning,omitempty"`
+	StartWithWindows      *bool                     `json:"startWithWindows,omitempty"`
+	ConnectOnStart        *bool                     `json:"connectOnStart,omitempty"`
+	MuteNotifications     *bool                     `json:"muteNotifications,omitempty"`
+	DisabledNotifications *store.NotificationFilter `json:"disabledNotifications,omitempty"`
+	Language              *string                   `json:"language,omitempty"`
+	UpdateCheck           *string                   `json:"updateCheck,omitempty"`
+	AutoDownload          *bool                     `json:"autoDownload,omitempty"`
+	SkippedVersion        *string                   `json:"skippedVersion,omitempty"`
+	LastUpdateCheck       *string                   `json:"lastUpdateCheck,omitempty"`
+	LastUpdateSuccess     *string                   `json:"lastUpdateSuccess,omitempty"`
+	UpdateFailureCount    *int                      `json:"updateFailureCount,omitempty"`
+	UpdateRetryAfter      *string                   `json:"updateRetryAfter,omitempty"`
+	PresetUpdates         *bool                     `json:"presetUpdates,omitempty"`
+	KeepRunning           *bool                     `json:"keepRunning,omitempty"`
 }
 
 // Validate checks the given values against the defaults, so a bad value is BAD_REQUEST.
@@ -45,6 +46,9 @@ func (p *SettingsParams) apply(s *store.Settings) {
 	}
 	set(&s.ConnectOnStart, p.ConnectOnStart)
 	set(&s.MuteNotifications, p.MuteNotifications)
+	if p.DisabledNotifications != nil {
+		s.DisabledNotifications = *p.DisabledNotifications
+	}
 	set(&s.PresetUpdates, p.PresetUpdates)
 	set(&s.AutoDownload, p.AutoDownload)
 	str(&s.Language, p.Language)

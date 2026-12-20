@@ -78,7 +78,7 @@ func TestCommandTimeout(t *testing.T) {
 func TestTrayDuringDisconnect(t *testing.T) {
 	v := &VPN{snap: syncedSnapshot(session.Connected)}
 	v.OnChange(func(prev, next Snapshot) {
-		if _, ok := notification(prev, next, "en"); ok {
+		if _, ok := capturedNotification(prev, next); ok {
 			t.Error("operation alone sent a notification")
 		}
 	})

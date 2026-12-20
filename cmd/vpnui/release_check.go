@@ -73,9 +73,8 @@ func (s updateSource) get(ctx context.Context, address string) ([]byte, error) {
 }
 
 const (
-	repositoryURL         = "https://github.com/SlamperBOOM/SplitWay"
-	releasePage           = repositoryURL + "/releases/tag/"
-	releaseNotificationID = "cvpn-update"
+	repositoryURL = "https://github.com/SlamperBOOM/SplitWay"
+	releasePage   = repositoryURL + "/releases/tag/"
 )
 
 type ReleaseOffer struct {
@@ -142,8 +141,6 @@ type releaseState struct {
 	opened        *ReleaseOffer // most recent toast delivered to the dialog, even after "Later"
 	cancel        context.CancelFunc
 	offer         *ReleaseOffer
-	notified      map[string]bool
-	sending       bool
 }
 
 func (r *releaseState) beginDownload(ctx context.Context, version string) (context.Context, error) {

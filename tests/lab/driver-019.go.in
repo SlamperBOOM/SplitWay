@@ -1,0 +1,302 @@
+// Lab-only main, built over cmd/vpnui/main.go with -overlay. The VPN service,
+// startup handlers and network are never started. Only canned inputs are used.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"runtime"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+
+	"splitway/internal/ipc"
+	"splitway/internal/session"
+	"splitway/internal/store"
+)
+
+type check019 struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+}
+
+type evidence019 struct {
+	NativeStage string                              `json:"nativeStage,omitempty"`
+	NativeCode  string                              `json:"nativeCode,omitempty"`
+	Version     string                              `json:"version"`
+	Mode        string                              `json:"mode"`
+	ID          string                              `json:"id"`
+	Checks      []check019                          `json:"checks"`
+	Submitted   int                                 `json:"submitted"`
+	Attempts    int                                 `json:"attempts"`
+	Fixture     []notifications.NotificationOptions `json:"fixture,omitempty"`
+}
+
+func main() {
+	// No command-line paths or notification text. The runner owns a fresh cwd.
+	if len(os.Args) != 2 || os.Args[1] != "-fixture" && os.Args[1] != "-desktop" {
+		os.Exit(1)
+	}
+	out := &evidence019{Version: clientVersion, Mode: os.Args[1]}
+	ok := run019(out)
+	data, err := json.Marshal(out)
+	if err != nil || os.WriteFile("evidence.json", data, 0600) != nil || !ok {
+		os.Exit(1)
+	}
+}
+
+// Wails initializes the main thread as STA before main. Both modes must
+// use that same apartment. go-toast owns WinRT on a separate thread.
+// S_FALSE means this thread is already initialized in the requested mode.
+// Balance our own successful call, including S_FALSE, before returning.
+func run019(out *evidence019) bool {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
+	if err != nil && !errors.Is(err, syscall.Errno(1)) {
+		return out.native("com", err)
+	}
+	defer windows.CoUninitialize()
+	out.check("com", true)
+	if out.Mode == "-desktop" {
+		out.ID = os.Getenv("SPLITWAY_LAB019_ID")
+		return regexp.MustCompile(`^Splitway\.Lab019\.[a-f0-9]{32}$`).MatchString(out.ID) && desktop019(out)
+	}
+	return exercise019(out, func(n notifications.NotificationOptions) error {
+		out.Fixture = append(out.Fixture, n)
+		return nil
+	})
+}
+
+// Retain only a numeric Windows error, never a command, profile or toast body.
+func (e *evidence019) native(name string, err error) bool {
+	if err != nil && e.NativeStage == "" {
+		e.NativeStage = name
+		var errno syscall.Errno
+		var oleErr interface{ Code() uintptr }
+		switch {
+		case errors.As(err, &errno):
+			e.NativeCode = fmt.Sprintf("0x%08X", uint32(errno))
+		case errors.As(err, &oleErr):
+			e.NativeCode = fmt.Sprintf("0x%08X", uint32(oleErr.Code()))
+		}
+	}
+	return e.check(name, err == nil)
+}
+
+func (e *evidence019) check(name string, ok bool) bool {
+	e.Checks = append(e.Checks, check019{name, ok})
+	return ok
+}
+
+func desktop019(out *evidence019) bool {
+	// Require a unique, pre-registered test identity from the VM runner.
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Classes\AppUserModelId\`+out.ID, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	guid, _, err := key.GetStringValue("CustomActivator")
+	key.Close()
+	if err != nil || guid != os.Getenv("SPLITWAY_LAB019_GUID") || len(guid) != 38 {
+		return false
+	}
+	application.New(application.Options{Name: out.ID})
+	ns := notifications.New()
+	if !out.native("startup", ns.ServiceStartup(context.Background(), application.ServiceOptions{})) {
+		return false
+	}
+	done := make(chan bool, 1)
+	go func() {
+		// go-toast initializes WinRT on first use. All subsequent sends use
+		// that same OS thread, distinct from the COM registration thread.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		done <- exercise019(out, func(n notifications.NotificationOptions) error {
+			if out.Submitted > 0 {
+				time.Sleep(1400 * time.Millisecond)
+			}
+			err := ns.SendNotification(n)
+			if err != nil {
+				out.native("submit", err)
+			}
+			return err
+		})
+	}()
+	ok := <-done
+	return out.native("shutdown", ns.ServiceShutdown()) && ok
+}
+
+func exercise019(out *evidence019, submit func(notifications.NotificationOptions) error) bool {
+	repo := &store.SettingsRepo{Store: store.New("settings")}
+	router := ipc.NewRouter()
+	unexpected := func(bool) error { return errors.New("unexpected startup setting") }
+	ipc.RegisterSettings(router, repo, unexpected, unexpected)
+	patch := func(params string) bool {
+		reply := router.Dispatch(context.Background(), []byte(`{"v":1,"id":"lab","method":"settings.set","params":`+params+`}`))
+		return reply.Error == nil
+	}
+	// Reopen on disk rather than assuming a successful write changed preferences.
+	reload := func() (store.Settings, error) { return (&store.SettingsRepo{Store: store.New("settings")}).Get() }
+	if !patch(`{"language":"en","updateCheck":"on"}`) {
+		return out.check("legacy", false)
+	}
+	set, err := reload()
+	if !out.check("legacy", err == nil && set.Language == "en" && !set.MuteNotifications && set.DisabledNotifications == (store.NotificationFilter{})) {
+		return false
+	}
+
+	active, blocked := false, false
+	var ui []string
+	var tags []string
+	sender := windowsNotifications{
+		blocked: func() bool { return blocked || out.Mode == "-desktop" && notificationsDisabled() },
+		submit: func(n notifications.NotificationOptions) error {
+			out.Attempts++
+			tag := n.ID
+			if tag == releaseNotificationID {
+				if n.Data["version"] != "1.1.0" || len(n.Data) != 1 {
+					return errors.New("invalid update payload")
+				}
+			}
+			if err := submit(n); err != nil {
+				return err
+			}
+			tags = append(tags, tag)
+			out.Submitted++
+			return nil
+		},
+	}
+	v := &VPN{snap: Snapshot{Settings: set, Link: Link{Up: true}, synced: true}}
+	v.notices = notificationCenter{
+		snapshot: v.Snapshot, windowActive: func() bool { return active }, system: sender.send,
+		ui: func(name string, _ ...any) { ui = append(ui, name) },
+	}
+	v.OnChange(v.notices.sessionChanged)
+	change := func(params string) bool {
+		if !patch(params) {
+			return false
+		}
+		next, e := reload()
+		if e != nil {
+			return false
+		}
+		v.change(func(s *Snapshot) { s.Settings = next })
+		return true
+	}
+	state := func(s session.State, profile string) {
+		event := session.StateEvent{State: s, ProfileID: profile}
+		if s == session.Failed {
+			event.Error = &session.ErrorInfo{Code: "AUTH_FAILED", Message: "test"}
+		}
+		data, _ := json.Marshal(event)
+		v.event("session.state", data)
+	}
+	sample := func(code string) bool {
+		e := v.notices.sample(v.Snapshot().Settings)
+		if code == "" {
+			return e == nil
+		}
+		var ie *ipc.Error
+		return errors.As(e, &ie) && ie.Code == code
+	}
+	if !out.check("control", sample("") && out.Submitted == 1) {
+		return false
+	}
+	state(session.Disconnected, "p1")
+	if !out.check("baseline", out.Attempts == 1 && slices.Equal(ui, []string{"session.state"})) {
+		return false
+	}
+	if !out.check("persist", change(`{"disabledNotifications":["connected"]}`) && v.Snapshot().Settings.DisabledNotifications[store.NotifyConnected]) {
+		return false
+	}
+	state(session.Connected, "p1")
+	if !out.check("filtered", out.Attempts == 1 && v.Snapshot().Status.State == session.Connected && len(ui) == 2) {
+		return false
+	}
+	state(session.Failed, "p1")
+	state(session.Failed, "p1")
+	if !out.check("failure", out.Submitted == 2 && out.Attempts == 2 && len(ui) == 4 && v.Snapshot().Status.LastError != nil) {
+		return false
+	}
+	if !out.check("reset", change(`{"disabledNotifications":[]}`) && v.Snapshot().Settings.UpdateCheck == "on" && v.Snapshot().Settings.DisabledNotifications == (store.NotificationFilter{})) {
+		return false
+	}
+	active = true
+	state(session.Connecting, "p1")
+	state(session.Connected, "p1")
+	state(session.Disconnected, "p1")
+	active = false
+	if !out.check("focus", out.Attempts == 2 && len(ui) == 7) {
+		return false
+	}
+	state(session.Connected, "p1")
+	state(session.Connected, "p1")
+	state(session.Disconnected, "p1")
+	if !out.check("background", out.Attempts == 4 && out.Submitted == 4 && len(ui) == 10) {
+		return false
+	}
+	if !change(`{"disabledNotifications":["error","failover","update","disconnected","connected"]}`) {
+		return false
+	}
+	state(session.Connected, "p1")
+	state(session.Disconnected, "p1")
+	state(session.Connected, "p1")
+	state(session.Reconnecting, "p1")
+	state(session.Reconnecting, "p2")
+	v.notices.trayFailed("Test", errors.New("test"))
+	v.release.offer = offerForVersion("1.0.0", "1.1.0")
+	v.notices.releaseChanged()
+	v.notifyRelease(context.Background())
+	if !out.check("all-filtered", out.Attempts == 4 && v.Release() != nil && len(ui) == 16 && ui[15] == "release.changed") {
+		return false
+	}
+	// Isolate the master switch from category filters and check that the UI
+	// still receives state while every automatic notification is muted.
+	if !change(`{"muteNotifications":true,"disabledNotifications":[]}`) {
+		return false
+	}
+	state(session.Failed, "p2")
+	state(session.Reconnecting, "p2")
+	v.notifyRelease(context.Background())
+	if !out.check("master", sample("NOTIFICATIONS_MUTED") && out.Attempts == 4 && len(ui) == 18 && ui[17] == "session.state") {
+		return false
+	}
+	if !change(`{"muteNotifications":false,"language":"ru","disabledNotifications":["connected","disconnected","error","failover","update"]}`) {
+		return false
+	}
+	blocked = true
+	if !out.check("blocked", sample("NOTIFICATIONS_BLOCKED") && out.Attempts == 4) {
+		return false
+	}
+	blocked = false
+	if !out.check("manual", sample("") && out.Submitted == 5) {
+		return false
+	}
+	if !change(`{"disabledNotifications":[],"language":"en"}`) {
+		return false
+	}
+	state(session.Reconnecting, "p3")
+	if !out.check("failover", out.Submitted == 6) {
+		return false
+	}
+	v.notifyRelease(context.Background())
+	v.notifyRelease(context.Background())
+	if !out.check("available", out.Submitted == 7 && v.Release() != nil) {
+		return false
+	}
+	v.release.download.progress = UpdateProgress{Phase: updateReady, Version: "1.1.0"}
+	v.emitUpdateProgress()
+	v.notifyRelease(context.Background())
+	v.notifyRelease(context.Background())
+	return out.check("ready", out.Submitted == 8 && out.Attempts == 8 && ui[len(ui)-1] == "release.progress" &&
+		slices.Equal(tags, []string{"splitway-sample", "cvpn-state", "cvpn-state", "cvpn-state", "splitway-sample", "cvpn-state", "cvpn-update", "cvpn-update"}))
+}

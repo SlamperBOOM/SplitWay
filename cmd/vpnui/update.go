@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
-
 	"splitway/internal/ipc"
 	"splitway/internal/selfupdate"
 	"splitway/internal/store"
@@ -16,16 +14,15 @@ import (
 // The WebView identifies a known offer by version. It cannot supply a URL,
 // file name, digest, installer arguments or a local path.
 const (
-	releaseProgressEvent = "release.progress"
-	actionDownload       = "download"
-	actionCancel         = "cancel"
-	actionInstall        = "install"
+	actionDownload = "download"
+	actionCancel   = "cancel"
+	actionInstall  = "install"
 )
 
 func (v *VPN) UpdateProgress() UpdateProgress { return v.release.download.snapshot() }
 
 func (v *VPN) emitUpdateProgress() {
-	v.app.Event.Emit(releaseProgressEvent, v.UpdateProgress())
+	v.notices.releaseProgress(v.UpdateProgress())
 }
 
 // UpdateAction accepts just an action and the version shown in the UI.
@@ -101,7 +98,7 @@ func (v *VPN) DismissRelease(version string, skip bool) error {
 		v.release.opened = nil
 	}
 	v.release.mu.Unlock()
-	v.app.Event.Emit("release.changed")
+	v.notices.releaseChanged()
 	return nil
 }
 
@@ -133,7 +130,7 @@ func (v *VPN) checkRelease(ctx context.Context) {
 		})
 	}
 	if v.release.check(ctx, githubUpdates, clientVersion, time.Now, v.GetSettings, save) {
-		v.app.Event.Emit("release.changed")
+		v.notices.releaseChanged()
 	}
 	v.prepareRelease(ctx)
 }
@@ -148,7 +145,7 @@ func (v *VPN) prepareRelease(ctx context.Context) {
 		if err == nil {
 			if v.release.restoreDownload(ctx, src, clientVersion, s.Settings) {
 				v.emitUpdateProgress()
-				v.app.Event.Emit("release.changed")
+				v.notices.releaseChanged()
 			}
 			if child, version, ok := v.release.startAutomatic(ctx, v.Snapshot().Settings); ok {
 				go func() {
@@ -166,52 +163,17 @@ func (v *VPN) prepareRelease(ctx context.Context) {
 	v.notifyRelease(ctx)
 }
 
+// Report the current offer even on ticks that did not fetch a new version.
 func (v *VPN) notifyRelease(ctx context.Context) {
-	// A failed local send can retry on the next tick without another request to GitHub.
-	// "Later", skipping a version or turning checks off removes the pending offer.
-	s := v.Snapshot()
-	if ctx.Err() != nil || !s.Link.Up || s.Settings.UpdateCheck != "on" || s.Settings.MuteNotifications {
-		return
-	}
-	r := &v.release
-	r.mu.Lock()
-	offer := r.offer
-	if offer == nil || r.sending {
-		r.mu.Unlock()
-		return
-	}
-	key, title := offer.Version, "update.available"
-	progress := r.download.snapshot()
-	if progress.Version == offer.Version {
-		switch progress.Phase {
-		case updateChecking, updateDownloading, updateInstalling, updateCancelled, "installed":
-			r.mu.Unlock()
-			return
-		case updateReady:
-			key += ":ready"
-			title = "update.ready"
+	v.notices.releaseStatus(func() (string, UpdateProgress) {
+		r := &v.release
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.offer == nil || ctx.Err() != nil {
+			return "", UpdateProgress{}
 		}
-	}
-	if r.notified[key] {
-		r.mu.Unlock()
-		return
-	}
-	r.sending = true
-	r.mu.Unlock()
-	err := v.sendNotification(notifications.NotificationOptions{
-		ID:    releaseNotificationID,
-		Title: tr(uiLang(s.Settings.Language), title, offer.Version),
-		Data:  map[string]any{"version": offer.Version},
+		return r.offer.Version, r.download.snapshot()
 	})
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sending = false
-	if err == nil {
-		if r.notified == nil {
-			r.notified = make(map[string]bool)
-		}
-		r.notified[key] = true
-	}
 }
 
 // CheckReleaseNow is a one-off check initiated in Settings.
@@ -226,11 +188,7 @@ func (v *VPN) CheckReleaseNow() (*ReleaseOffer, error) {
 	return offer, nil
 }
 
-func (r *releaseState) activateNotification(result notifications.NotificationResult, current string) bool {
-	if result.Error != nil || result.Response.ID != releaseNotificationID {
-		return false
-	}
-	version, _ := result.Response.UserInfo["version"].(string)
+func (r *releaseState) activateVersion(version, current string) bool {
 	offer := offerForVersion(current, version)
 	if offer == nil {
 		return false

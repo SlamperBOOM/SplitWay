@@ -2,8 +2,10 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -134,4 +136,68 @@ func TestIPCLogsExport(t *testing.T) {
 	if err := call(t, serve(t, r), "logs.export", nil, &res); err != nil || res.Content != "=== vpnsvc.log ===\nline\n" {
 		t.Fatalf("logs.export = %+v, %v", res, err)
 	}
+}
+
+func TestNotificationPreferences(t *testing.T) {
+	dir := t.TempDir()
+	repo := &store.SettingsRepo{Store: store.New(dir)}
+	router := ipc.NewRouter()
+	unexpected := func(bool) error {
+		t.Fatal("notification change touched Windows startup settings")
+		return nil
+	}
+	ipc.RegisterSettings(router, repo, unexpected, unexpected)
+	set := func(params string) ipc.Response {
+		return router.Dispatch(t.Context(), []byte(`{"v":1,"id":"1","method":"settings.set","params":`+params+`}`))
+	}
+	assertSaved := func(want ...string) {
+		t.Helper()
+		restarted := &store.SettingsRepo{Store: store.New(dir)}
+		s, err := restarted.Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields struct {
+			Disabled []string `json:"disabledNotifications"`
+		}
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(fields.Disabled, want) || !s.MuteNotifications || s.Language != "ru" || s.UpdateCheck != "on" {
+			t.Fatalf("after restart: %s, want disabled categories %v with other settings intact", data, want)
+		}
+	}
+
+	// A pre-019 document keeps the global mute and has no category exclusions.
+	if err := repo.Store.Save("settings", 1, map[string]any{
+		"muteNotifications": true, "language": "ru", "updateCheck": "on",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertSaved()
+	if resp := set(`{"disabledNotifications":["connected","disconnected","error","failover","update"]}`); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	assertSaved("connected", "disconnected", "error", "failover", "update")
+	if resp := set(`{"disabledNotifications":["connected"]}`); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	if resp := set(`{"connectOnStart":true}`); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	for _, bad := range []string{`["unknown"]`, `["error","error"]`, `[""]`, `[1]`, `"update"`} {
+		resp := set(`{"startWithWindows":true,"disabledNotifications":` + bad + `}`)
+		if resp.Error == nil || resp.Error.Code != ipc.CodeBadRequest {
+			t.Errorf("accepted invalid categories %s: %+v", bad, resp)
+		}
+	}
+	assertSaved("connected")
+	if resp := set(`{"disabledNotifications":[]}`); resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	assertSaved()
 }

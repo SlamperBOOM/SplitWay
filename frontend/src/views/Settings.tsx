@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, message, type ReleaseOffer, type Settings as SettingsData } from "../api";
+import { api, message, notificationCategories, type ReleaseOffer, type Settings as SettingsData } from "../api";
 import { setLanguage, t, type Language } from "../i18n";
 import { Window } from "./Window";
 
@@ -217,7 +217,7 @@ function ManualReleaseCheck({ onRelease }: { onRelease: (offer: ReleaseOffer) =>
   );
 }
 
-function SampleNotification() {
+function SampleNotification({ saving }: { saving: boolean }) {
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState<string>();
   const send = async () => {
@@ -233,30 +233,38 @@ function SampleNotification() {
     }
   };
   return (
-    <div className="notification-sample">
-      <button type="button" className="secondary" disabled={state === "sending"} onClick={() => void send()}>
+    <>
+      <button id="set-notify-sample" type="button" className="secondary" aria-describedby="set-sample-status"
+        disabled={saving || state === "sending"} onClick={() => void send()}>
         {t("settings.sendSample")}
       </button>
-      <span className="action-status" role="status">
-        {state === "sent" && t("settings.sampleSent")}
+      <span id="set-sample-status" className="action-status" role="status">
+        {!error && t(state === "sent" ? "settings.sampleSent" : "settings.sampleHint")}
         {error && <span className="field-error">{error}</span>}
       </span>
-    </div>
+    </>
   );
 }
 
 export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRelease: (offer: ReleaseOffer) => void }) {
   const [settings, setSettings] = useState<SettingsData>();
+  const [saving, setSaving] = useState(false);
+  const disabledNotifications = settings?.disabledNotifications ?? [];
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [backupNote, setBackupNote] = useState<string>();
   const [backup, setBackup] = useState<"save" | "restore">();
 
-  useEffect(() => {
+  const loadSettings = () => {
     api.getSettings().then(setSettings, (e) => setError(message(e)));
-  }, []);
+  };
+  useEffect(loadSettings, []);
 
+  // Keep the last confirmed values until the service accepts the patch.
+  // A second category edit must use the list returned by the first one.
   const save = async (change: Partial<SettingsData>) => {
+    if (saving) return;
+    setSaving(true);
     setError(undefined);
     try {
       const saved = await api.setSettings(change);
@@ -264,6 +272,8 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
       setLanguage(saved.language); // the tray follows through the GUI's status cache
     } catch (e) {
       setError(message(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -286,13 +296,19 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         role="switch"
         className="switch"
         aria-describedby={`${id}-hint`}
+        disabled={saving}
         checked={settings[key] !== invert}
         onChange={(e) => void save({ [key]: e.target.checked !== invert })}
       />
     );
 
   const done = (text: string) => {
-    if (backup === "restore") onChanged();
+    if (backup === "restore") {
+      // Replacing a backup can change the entire list of disabled categories.
+      setSettings(undefined);
+      loadSettings();
+      onChanged();
+    }
     setBackup(undefined);
     setBackupNote(text);
   };
@@ -318,15 +334,13 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         <Row id="set-autostart" title={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")} control={toggle("set-autostart", "startWithWindows")} />
         <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
         <Row id="set-keep" title={t("settings.keepRunning")} hint={t("settings.keepRunningHint")} control={toggle("set-keep", "keepRunning")} />
-        <Row id="set-notes" title={t("settings.notifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
-        {settings && !settings.muteNotifications && <SampleNotification />}
         <Row
           id="set-lang"
           title={t("settings.language")}
           hint={t("settings.languageHint")}
           control={
             settings && (
-              <select id="set-lang" aria-describedby="set-lang-hint" value={settings.language} onChange={(e) => void save({ language: e.target.value as Language })}>
+              <select id="set-lang" disabled={saving} aria-describedby="set-lang-hint" value={settings.language} onChange={(e) => void save({ language: e.target.value as Language })}>
                 <option value="system">{t("settings.langSystem")}</option>
                 {/* Each language names itself, so it can be found from either one. */}
                 <option value="en">English</option>
@@ -337,16 +351,46 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         />
       </section>
 
+      <section className="set-group" aria-labelledby="set-notifications">
+        <h2 id="set-notifications">{t("settings.notifications")}</h2>
+        <Row id="set-notes" title={t("settings.showNotifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
+        {settings && notificationCategories.map((category) => {
+          const id = `set-notify-${category}`;
+          return (
+            <Row key={category} id={id} title={t(`settings.notify.${category}`)} hint={t(`settings.notify.${category}.hint`)}
+              control={
+                <input id={id} type="checkbox" role="switch" className="switch" aria-describedby={`${id}-hint`}
+                  disabled={saving || settings.muteNotifications} checked={!disabledNotifications.includes(category)}
+                  onChange={(e) => void save({
+                    disabledNotifications: e.target.checked
+                      ? disabledNotifications.filter((item) => item !== category)
+                      : [...disabledNotifications, category],
+                  })} />
+              }
+            />
+          );
+        })}
+        {settings && (
+          <div className="notification-sample">
+            <button id="set-notify-reset" type="button" className="secondary"
+              disabled={saving || disabledNotifications.length === 0} onClick={() => void save({ disabledNotifications: [] })}>
+              {t("settings.resetNotifications")}
+            </button>
+            {!settings.muteNotifications && <SampleNotification saving={saving} />}
+          </div>
+        )}
+      </section>
+
       <section className="set-group" aria-labelledby="set-updates">
         <h2 id="set-updates">{t("settings.updates")}</h2>
         <Row id="set-app-updates" title={t("settings.appUpdates")} hint={t("settings.appUpdatesHint")} control={settings && (
           <input id="set-app-updates" type="checkbox" role="switch" className="switch"
-            aria-describedby="set-app-updates-hint" checked={settings.updateCheck === "on"}
+            aria-describedby="set-app-updates-hint" disabled={saving} checked={settings.updateCheck === "on"}
             onChange={(e) => void save({ updateCheck: e.target.checked ? "on" : "off" })} />
         )} />
         <Row id="set-auto-download" title={t("settings.autoDownload")} hint={t("settings.autoDownloadHint")} control={settings && (
           <input id="set-auto-download" type="checkbox" role="switch" className="switch"
-            aria-describedby="set-auto-download-hint" disabled={settings.updateCheck !== "on"}
+            aria-describedby="set-auto-download-hint" disabled={saving || settings.updateCheck !== "on"}
             checked={settings.autoDownload === true} onChange={(e) => void save({ autoDownload: e.target.checked })} />
         )} />
         <Row id="set-check-release" title={t("settings.release")} hint={t("settings.checkReleaseHint")} control={<ManualReleaseCheck onRelease={onRelease} />} />
@@ -371,7 +415,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
           title={t("settings.backupImport")}
           hint={t("settings.backupImportHint")}
           control={
-            <button id="set-restore" className="secondary" aria-describedby="set-restore-hint" onClick={() => setBackup("restore")}>
+            <button id="set-restore" disabled={saving || !settings} className="secondary" aria-describedby="set-restore-hint" onClick={() => setBackup("restore")}>
               {t("settings.backupOpen")}
             </button>
           }

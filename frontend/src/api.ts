@@ -203,10 +203,14 @@ export interface UpdateProgress {
   total: number;
 }
 
+export const notificationCategories = ["connected", "disconnected", "error", "failover", "update"] as const;
+export type NotificationCategory = (typeof notificationCategories)[number];
+
 export interface Settings {
   startWithWindows: boolean;
   connectOnStart: boolean;
   muteNotifications: boolean;
+  disabledNotifications?: NotificationCategory[];
   language: "system" | "en" | "ru";
   updateCheck: "unset" | "on" | "off";
   autoDownload: boolean;

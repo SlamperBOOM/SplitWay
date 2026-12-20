@@ -25,7 +25,7 @@ func main() {
 	var window *application.WebviewWindow
 	// Register the notification service before starting the pipe listener and update checks.
 	notifier := notifications.New()
-	vpn := &VPN{pipe: ipc.PipeName, submitNotice: notifier.SendNotification}
+	vpn := &VPN{pipe: ipc.PipeName}
 	vpn.release.download.receiveResult(os.Args[1:])
 	app := application.New(application.Options{
 		Name:        "Splitway",
@@ -64,6 +64,12 @@ func main() {
 			return window.IsVisible() && !window.IsMinimised() && window.IsFocused()
 		})
 	}
+	vpn.notices = notificationCenter{
+		snapshot:     vpn.Snapshot,
+		windowActive: vpn.windowActive,
+		system:       windowsNotifications{blocked: notificationsDisabled, submit: notifier.SendNotification}.send,
+		ui:           func(name string, data ...any) { app.Event.Emit(name, data...) },
+	}
 	// Closing the window keeps the app in the tray.
 	window.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		window.Hide()
@@ -79,7 +85,7 @@ func main() {
 				window.UnMinimise()
 			}
 			window.Show().Focus()
-			app.Event.Emit("release.opened")
+			vpn.notices.releaseOpened()
 		}()
 	})
 
@@ -100,7 +106,7 @@ func main() {
 			quit(app, vpn)
 		}
 		if err != nil {
-			vpn.note(Note{Title: tr(uiLang(vpn.Snapshot().Settings.Language), "tray.failed", it.Label), Body: err.Error()})
+			vpn.notices.trayFailed(it.Label, err)
 		}
 	}
 
@@ -128,11 +134,11 @@ func main() {
 				go vpn.checkRelease(context.Background())
 			} else {
 				vpn.release.stop()
-				app.Event.Emit("release.changed")
+				vpn.notices.releaseChanged()
 			}
 		}
 	})
-	vpn.OnChange(vpn.notifyChange)
+	vpn.OnChange(vpn.notices.sessionChanged)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

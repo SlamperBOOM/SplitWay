@@ -57,8 +57,8 @@ func (v *VPN) change(f func(*Snapshot)) {
 	if reflect.DeepEqual(prev, next) {
 		return
 	}
-	if prev.Operation != next.Operation && v.app != nil {
-		v.app.Event.Emit("session.operation", next.Operation)
+	if prev.Operation != next.Operation {
+		v.notices.operationChanged(next.Operation)
 	}
 	for _, l := range ls {
 		l(prev, next)
@@ -67,6 +67,7 @@ func (v *VPN) change(f func(*Snapshot)) {
 
 // event keeps the snapshot in step with a service event.
 func (v *VPN) event(name string, data json.RawMessage) {
+	v.notices.serviceEvent(name, data)
 	switch name {
 	case "session.state":
 		var ev session.StateEvent

@@ -248,6 +248,42 @@ Read the stage logs, including skipped checks and cleanup. Report what passed,
 what failed and what remains unverified. Keep the run IDs distinct when a focused
 rerun supplements an earlier run.
 
+## Test notification preferences (019)
+
+On the Windows host, [test-019-core.ps1](test-019-core.ps1) runs the Go tests for
+notification routing, settings, release activation and backup. It needs cached Go
+modules. Use `-Offline` with the prepared vendor tree in `tools/lab/015-go`.
+
+To rebuild the standalone probe, choose a new lab root on a redirected drive.
+Run these commands from the SplitWay checkout in Windows PowerShell 5.1.
+
+```powershell
+$kit = 'D:\Lab\run\019'
+.\tests\lab\prepare-019.ps1 -OutputDirectory $kit
+.\tests\lab\test-019.ps1 -ProbeDirectory $kit
+```
+
+[Preparation](prepare-019.ps1) also accepts `-Offline`. It builds the regular
+GUI package with a [test entry point](driver-019.go.in) via Go's overlay,
+writes hashes and prints the guest command. The [host checks](test-019.ps1)
+exercise the probe with a recording sender and reject incorrect or missing
+history. The probe EXE may also stay in the host build folder. Stage the two
+scripts and `build.json` together and pass the EXE's redirected path in `-ProbePath`.
+
+Use a clean standalone Windows 11 x64 Hyper-V snapshot with notifications
+enabled, no SplitWay installation and the host drive redirected. Keep VPN off
+on both machines. Run the printed command in a non-elevated Windows PowerShell
+5.1 console as the signed-in Explorer user. No credentials or profiles are needed.
+
+The [guest runner](run-019.ps1) verifies the local copy, uses a temporary app ID
+and compares eight entries in Windows notification history with their expected
+titles, activation data and the probe's counters. It checks callbacks to the UI
+even when delivery is muted. It clears the test history and removes its temporary
+registration and files. Only the report and stage logs should remain under
+`run\019\runs\<id>\`. Exit codes are 0 for pass, 1 for failure and 2 for missing
+observations. The probe simulates events, focus and denied permission. It does
+not verify VPN connectivity, banner visibility, sound or a physical click.
+
 ## Test a self-update (016)
 
 On the Windows host, use 64-bit Windows PowerShell 5.1 with Git on PATH and

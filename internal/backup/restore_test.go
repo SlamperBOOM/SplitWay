@@ -370,11 +370,13 @@ func TestRestoreRestartPreservesLocalPreferences(t *testing.T) {
 	incoming.Settings.KeepRunning = false
 	incoming.Settings.LastProfileID = "deleted" // an old UI hint can outlive a profile
 	incoming.Settings.MuteNotifications = true
+	incoming.Settings.DisabledNotifications[store.NotifyConnected] = true
 	if _, err := dst.Restore(incoming, Replace); err != nil {
 		t.Fatal(err)
 	}
 	restarted := reopen(t, dst)
 	local.LastProfileID, local.MuteNotifications = "", true
+	local.DisabledNotifications[store.NotifyConnected] = true
 	if got, err := restarted.Settings.Get(); err != nil || got != local {
 		t.Fatalf("restore changed local preferences on restart: %+v, %v", got, err)
 	}
