@@ -30,6 +30,7 @@ var TunPrefix6 = netip.MustParsePrefix(tunIPv6).Masked()
 
 // Input is everything the compiler needs for one connection.
 type Input struct {
+	StartupLog bool // emit the process-local readiness message
 	ProxyStats bool // request the private stats pipe for proxy exits only
 	Exit       engine.Exit
 	Plan       policy.Plan
@@ -185,6 +186,10 @@ func Compile(in Input) ([]byte, error) {
 		}},
 		Outbounds: []any{vpn, outbound{Type: "direct", Tag: "bypass"}},
 		Route:     routeCfg{Rules: rs, Final: "vpn", AutoDetectInterface: true},
+	}
+	// Only the Windows supervisor waits for the child's startup message.
+	if in.StartupLog {
+		c.Log.Level = "info"
 	}
 	if in.ProxyStats && len(x.Outbound) > 0 {
 		c.Experimental = json.RawMessage(proxyStatsConfig)

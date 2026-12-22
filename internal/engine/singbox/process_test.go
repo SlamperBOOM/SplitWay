@@ -22,8 +22,37 @@ import (
 var fakeBin string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "late-config" {
+		time.Sleep(350 * time.Millisecond)
+		if _, err := os.ReadFile(os.Args[2]); err != nil {
+			fmt.Println("FATAL read config secret-value")
+			os.Exit(42)
+		}
+		for range 256 {
+			fmt.Println("startup noise")
+		}
+		fmt.Println("INFO sing-box started (0.35s)")
+		time.Sleep(10 * time.Second)
+		return
+	}
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "core-ok", "core-crash":
+			fmt.Println("INFO sing-box started (0.01s)")
+			if os.Args[1] == "core-crash" {
+				time.Sleep(600 * time.Millisecond)
+				os.Exit(3)
+			}
+			time.Sleep(20 * time.Second)
+			return
+		case "bad-config":
+			fmt.Println("FATAL decode config: secret-value")
+			os.Exit(1)
+		}
+	}
 	// Use a real child and redirected pipes for the stats handshake.
 	if len(os.Args) == 2 && os.Args[1] == "stats-child" {
+		fmt.Println("INFO sing-box started (0.01s)")
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
 			fmt.Println("unrelated log line")
@@ -51,6 +80,9 @@ func supervisor(t *testing.T, mode string, ready func() bool) (*Supervisor, *[]s
 	s.Verify = func(string) error { return nil }
 	s.StartProc = func(_ string, a ...string) (*sidecar.Process, error) {
 		args = a
+		if strings.HasPrefix(mode, "core-") || mode == "bad-config" {
+			return sidecar.StartProcess(os.Args[0], mode)
+		}
 		return sidecar.StartProcess(fakeBin, mode)
 	}
 	s.Ready = ready
@@ -59,7 +91,7 @@ func supervisor(t *testing.T, mode string, ready func() bool) (*Supervisor, *[]s
 
 func TestSupervisorStartStop(t *testing.T) {
 	var up atomic.Bool
-	s, args := supervisor(t, "start-ok", up.Load)
+	s, args := supervisor(t, "core-ok", up.Load)
 	go func() { time.Sleep(150 * time.Millisecond); up.Store(true) }()
 	exited, err := s.Start(context.Background(), []byte(`{"log":{}}`))
 	if err != nil {
@@ -103,14 +135,14 @@ func TestSupervisorFailures(t *testing.T) {
 		}
 	})
 	t.Run("integrity", func(t *testing.T) {
-		s, _ := supervisor(t, "start-ok", func() bool { return true })
+		s, _ := supervisor(t, "core-ok", func() bool { return true })
 		s.Verify = func(string) error { return engine.ErrIntegrity }
 		if _, err := s.Start(context.Background(), []byte(`{}`)); !errors.Is(err, engine.ErrIntegrity) {
 			t.Fatalf("err = %v, want ErrIntegrity", err)
 		}
 	})
 	t.Run("crash after start", func(t *testing.T) {
-		s, _ := supervisor(t, "exit-unexpectedly", func() bool { return true })
+		s, _ := supervisor(t, "core-crash", func() bool { return true })
 		exited, err := s.Start(context.Background(), []byte(`{}`))
 		if err != nil {
 			t.Fatal(err)
@@ -125,7 +157,7 @@ func TestSupervisorFailures(t *testing.T) {
 }
 
 func TestConfigCleanedOnLaunchFailure(t *testing.T) {
-	s, _ := supervisor(t, "start-ok", func() bool { return true })
+	s, _ := supervisor(t, "core-ok", func() bool { return true })
 	s.StartProc = func(string, ...string) (*sidecar.Process, error) { return nil, errors.New("launch failed") }
 	if _, err := s.Start(context.Background(), []byte("{}")); err == nil {
 		t.Fatal("expected failure")
@@ -191,7 +223,7 @@ func TestSupervisorStatsFallback(t *testing.T) {
 		if json.Unmarshal(plain, &expected) != nil || json.Unmarshal(b, &actual) != nil || !reflect.DeepEqual(expected, actual) {
 			t.Fatal("fallback changed more than stats")
 		}
-		return sidecar.StartProcess(fakeBin, "start-ok")
+		return sidecar.StartProcess(os.Args[0], "core-ok")
 	}
 	exited, err := s.Start(t.Context(), raw)
 	if err != nil {
@@ -241,7 +273,17 @@ func TestSupervisorPinnedStats(t *testing.T) {
 	}
 	s := NewSupervisor(pinnedBinary, t.TempDir(), lock)
 	defer s.Stop()
-	cfg := `{"log":{"disabled":true},"outbounds":[{"type":"direct","tag":"vpn"}],"experimental":` + proxyStatsConfig + `}`
+	raw, err := (PolicyFiles{Dir: s.WorkDir, StartupLog: true}).Compile(proxyExit, cases["proxy-blacklist"].Plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compiled struct {
+		Log json.RawMessage `json:"log"`
+	}
+	if err := json.Unmarshal(raw, &compiled); err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"log":` + string(compiled.Log) + `,"outbounds":[{"type":"direct","tag":"vpn"}],"experimental":` + proxyStatsConfig + `}`
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	// This config has no TUN. Wait for the stats server before Start removes the config.
@@ -260,5 +302,51 @@ func TestSupervisorPinnedStats(t *testing.T) {
 		if up, down, err := s.ProxyTraffic(ctx, exited); err != nil || up != 0 || down != 0 {
 			t.Fatalf("idle core: %d %d %v", up, down, err)
 		}
+	}
+}
+
+func TestStaleAliasCannotReleaseConfig(t *testing.T) {
+	s, _ := supervisor(t, "", func() bool { return true })
+	defer s.Stop()
+	s.StartProc = func(string, ...string) (*sidecar.Process, error) {
+		return sidecar.StartStreamingProcess(os.Args[0], "late-config", s.configPath())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if _, err := s.Start(ctx, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < 350*time.Millisecond {
+		t.Fatal("old alias released config before child read it")
+	}
+	if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("config left after startup")
+	}
+}
+
+func TestStartupNeedsBothSignals(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		alias bool
+		want  string
+	}{
+		{"hang", true, "started=false, tun=true"},
+		{"core-ok", false, "started=true, tun=false"},
+		{"bad-config", true, "config decode failed"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			s, _ := supervisor(t, tc.mode, func() bool { return tc.alias })
+			defer s.Stop()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			_, err := s.Start(ctx, []byte("{}"))
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret-value") {
+				t.Fatalf("diagnostic: %v", err)
+			}
+			if _, err := os.Stat(s.configPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("config left after failure")
+			}
+		})
 	}
 }

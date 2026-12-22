@@ -30,6 +30,16 @@ type Process struct {
 // StartProcess launches path with args after the caller verified its hash. Secrets must
 // never be passed in args (rule 5).
 func StartProcess(path string, args ...string) (*Process, error) {
+	return startProcess(false, path, args...)
+}
+
+// StartStreamingProcess is for callers that continuously drain Lines and
+// require delivery of protocol messages even during a burst of output.
+func StartStreamingProcess(path string, args ...string) (*Process, error) {
+	return startProcess(true, path, args...)
+}
+
+func startProcess(stream bool, path string, args ...string) (*Process, error) {
 	cmd := exec.Command(path, args...) // #nosec G204 -- path is a hash-verified pinned binary
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	r, w, err := os.Pipe()
@@ -56,7 +66,13 @@ func StartProcess(path string, args ...string) (*Process, error) {
 		for sc.Scan() {
 			select {
 			case p.lines <- sc.Text():
-			default: // drop lines nobody reads rather than block the engine
+			default:
+				if stream {
+					select {
+					case p.lines <- sc.Text():
+					case <-p.done:
+					}
+				}
 			}
 		}
 		close(p.lines)

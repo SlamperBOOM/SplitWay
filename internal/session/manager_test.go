@@ -382,3 +382,36 @@ func TestColdWhitelistDoesNotUseSystemDNS(t *testing.T) {
 		t.Fatal("name missing from initial plan")
 	}
 }
+
+func TestPlaneExitDuringVerification(t *testing.T) {
+	for _, phase := range []string{"connection", "routes"} {
+		t.Run(phase, func(t *testing.T) {
+			e := newEnv(t, map[string]string{"p": "start-ok"}, false)
+			crash := func(ctx context.Context) error {
+				e.dp.Stop()
+				select {
+				case <-ctx.Done():
+				case <-time.After(time.Second):
+					t.Error("probe was not canceled")
+					return errors.New("probe was not canceled")
+				}
+				return errors.New("misleading route failure")
+			}
+			e.m.d.Verify = func(ctx context.Context, _ engine.Exit) error {
+				if phase == "connection" {
+					return crash(ctx)
+				}
+				return nil
+			}
+			e.m.d.VerifyRoutes = func(ctx context.Context, _ engine.Exit, _ policy.Plan) error { return crash(ctx) }
+			if err := e.m.Connect("p"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitHistory(t, "Failed,Disconnected")
+			if last := e.m.Status().LastError; last == nil || last.Code != CodeVerifyFailed || last.Message != "data plane exited during verification: "+phase {
+				t.Fatalf("error: %+v", last)
+			}
+			e.clean(t)
+		})
+	}
+}

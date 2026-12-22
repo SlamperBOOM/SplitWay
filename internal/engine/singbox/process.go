@@ -28,14 +28,12 @@ type Supervisor struct {
 	mu    sync.Mutex
 	proc  *sidecar.Process
 	stats *statsReader
-	tmu   sync.Mutex // guards tail
-	tail  []string
 }
 
 // NewSupervisor returns a supervisor for the pinned binary.
 func NewSupervisor(bin, workDir string, lock engine.Lock) *Supervisor {
 	return &Supervisor{
-		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary, StartProc: sidecar.StartProcess,
+		Bin: bin, WorkDir: workDir, Verify: lock.VerifyBinary, StartProc: sidecar.StartStreamingProcess,
 		Ready: func() bool { _, err := windows.AliasToLUID(TunName); return err == nil },
 	}
 }
@@ -90,45 +88,68 @@ func (s *Supervisor) launchLocked(ctx context.Context, config []byte, withStats 
 	if withStats {
 		s.stats = newStatsReader(p.Stdin(), p.Done())
 	}
-	s.tmu.Lock()
-	s.tail = nil
-	s.tmu.Unlock()
-	go s.collect(p, s.stats)
+	// The old Wintun alias can survive Kill. Only this child's startup
+	// message proves it has read the config and finished initializing.
+	started := make(chan struct{})
+	result := make(chan string, 1)
+	go collect(p, s.stats, started, result)
 	t := time.NewTicker(100 * time.Millisecond)
 	defer t.Stop()
 	for {
 		select {
 		case <-p.Done():
 			s.proc, s.stats = nil, nil
-			return nil, fmt.Errorf("%w: %s", errEarlyExit, s.lastLines())
+			return nil, fmt.Errorf("%w (%v): %s", errEarlyExit, p.ExitErr(), startupLabel(result))
 		case <-ctx.Done():
 			s.stopLocked()
-			return nil, fmt.Errorf("singbox: TUN not up before deadline: %s", s.lastLines())
+			return nil, fmt.Errorf("singbox: waiting for startup (started=%t, tun=%t): %w", started == nil, s.Ready(), ctx.Err())
+		case <-started:
+			started = nil
 		case <-t.C:
-			if s.Ready() {
-				return p.Done(), nil
+			if started == nil && s.Ready() {
+				select {
+				case <-p.Done():
+					continue
+				default:
+					return p.Done(), nil
+				}
 			}
 		}
 	}
 }
 
-// collect keeps only known, non-sensitive failure labels. The configuration may contain keys.
-func (s *Supervisor) collect(p *sidecar.Process, stats *statsReader) {
+// Never retain arbitrary core output: it can contain addresses or credentials.
+func collect(p *sidecar.Process, stats *statsReader, started chan struct{}, result chan<- string) {
+	label := "no recognized diagnostic"
 	for line := range p.Lines() {
-		if stats != nil && strings.HasPrefix(line, statsPrefix) {
+		switch {
+		case stats != nil && strings.HasPrefix(line, statsPrefix):
 			stats.receive(line)
-			continue
+		case started != nil && strings.Contains(line, "INFO sing-box started (") && strings.HasSuffix(line, "s)"):
+			close(started)
+			started = nil
+		case strings.Contains(line, "AUTH_FAILED"):
+			label = "AUTH_FAILED"
+		case strings.Contains(line, "read config"):
+			label = "config read failed"
+		case strings.Contains(line, "decode config"):
+			label = "config decode failed"
+		case strings.Contains(line, "FATAL") && strings.Contains(line, "tun"):
+			label = "TUN initialization failed"
+		case strings.Contains(line, "FATAL"):
+			label = "core fatal error"
 		}
-		if strings.Contains(line, "AUTH_FAILED") {
-			line = "AUTH_FAILED"
-		} else {
-			continue
-		}
-		s.tmu.Lock()
-		if s.tail = append(s.tail, line); len(s.tail) > 5 {
-			s.tail = s.tail[1:]
-		}
-		s.tmu.Unlock()
+	}
+	result <- label
+}
+
+func startupLabel(result <-chan string) string {
+	// Wait for the pipe reader, bounded in case a descendant holds the pipe.
+	select {
+	case label := <-result:
+		return label
+	case <-time.After(500 * time.Millisecond):
+		return "output drain timeout"
 	}
 }
 
@@ -154,14 +175,7 @@ func (s *Supervisor) ProxyTraffic(ctx context.Context, exited <-chan struct{}) (
 	}
 }
 
-func (s *Supervisor) lastLines() string {
-	time.Sleep(50 * time.Millisecond) // let the final lines after an exit arrive
-	s.tmu.Lock()
-	defer s.tmu.Unlock()
-	return strings.Join(s.tail, " | ")
-}
-
-// Stop kills sing-box; Windows removes its TUN adapter and routes with it (spikes S-2, S-4).
+// Stop waits for sing-box to exit. Windows may remove its adapter later.
 // Idempotent.
 func (s *Supervisor) Stop() {
 	s.mu.Lock()

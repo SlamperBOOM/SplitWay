@@ -905,16 +905,8 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 				return fail(err, CodePolicyApplyFailed)
 			}
 		}
-		if err := m.d.Verify(ctx, x); err != nil {
+		if err := m.verifyPlane(ctx, lv, plan); err != nil {
 			return fail(err, CodeVerifyFailed)
-		}
-		if m.d.VerifyRoutes != nil {
-			if err := m.d.VerifyRoutes(ctx, x, plan); err != nil {
-				return fail(err, CodeVerifyFailed)
-			}
-		}
-		if (*pl).dead() {
-			return fail(errors.New("data plane exited during verification"), CodeVerifyFailed)
 		}
 		lv.plan = plan
 		if pass != 0 {
@@ -942,4 +934,34 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	}
 	lv.reused = previousPlane == *pl
 	return lv, nil
+}
+
+// Cancel outstanding probes when their data plane disappears. A failed
+// route lookup after that point is a consequence of losing the tunnel.
+func (m *Manager) verifyPlane(parent context.Context, lv *live, plan policy.Plan) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	exited := lv.exited
+	go func() {
+		select {
+		case <-exited:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	phase := "connection"
+	err := m.d.Verify(ctx, lv.x)
+	if err == nil && m.d.VerifyRoutes != nil && ctx.Err() == nil {
+		phase = "routes"
+		err = m.d.VerifyRoutes(ctx, lv.x, plan)
+	}
+	select {
+	case <-exited:
+		return errors.New("data plane exited during verification: " + phase)
+	default:
+		if err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
 }
