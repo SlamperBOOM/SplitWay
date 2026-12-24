@@ -3,7 +3,7 @@ import { PresetCatalog, PresetTools, RuleFileTools, presetName, usePresetCatalog
 import { hasRule, ruleKey, RuleEdits } from "../ruleEdits";
 import { ModePlan } from "./ModePlan";
 import { Window } from "./Window";
-import { api, listConflict, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
+import { api, editsLocked, linux, listConflict, message, on, type Applied, type Policy as PolicyT, type PolicyFileExport, type PolicyMode, type Preset, type Profile, type Rule, type RuleKind, type RuleList, type Status } from "../api";
 import { errorText, t, type Key } from "../i18n";
 
 interface Props {
@@ -18,11 +18,12 @@ const kindLabel = (k: RuleKind) => t(`kind.${k}`);
 const ROW_CAP = 300; // rows rendered before "Show all"
 const typeKeys: PolicyMode[] = ["blacklist", "whitelist"];
 
-// What the find-or-add text would add: applications come only from "Application…".
+// Linux also accepts a full executable path typed into the search field.
 type Detected = { kind: RuleKind; value: string } | { error: Key };
 const octets = (v: string) => v.split(".").every((o) => Number(o) <= 255);
 function detect(text: string): Detected {
   let v = text.trim();
+  if (linux && v.startsWith("/")) return { kind: "app", value: v };
   if (v.includes("://")) {
     try {
       v = new URL(v).hostname.replace(/^\[|\]$/g, ""); // a pasted link adds its host
@@ -51,6 +52,8 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   const [lists, setLists] = useState<Record<string, RuleList>>({});
   const [selId, setSelId] = useState<string>();
   const [missing, setMissing] = useState<string[]>([]);
+  const [confirmMissing, setConfirmMissing] = useState(false);
+  const [removingMissing, setRemovingMissing] = useState(false);
   const [query, setQuery] = useState("");
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string>();
@@ -107,6 +110,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   }, [lists]);
   const setList = (l: RuleList) => setLists((m) => ({ ...m, [l.id]: l }));
   const users = policy ? profiles.filter((p) => p.policyId === policy.id) : [];
+  const locked = editsLocked(status);
   const connectedUser = status.state === "Connected" && users.some((p) => p.id === status.profileId);
 
   useEffect(() => {
@@ -135,12 +139,20 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
     setNote(undefined);
   }, [policy?.id]);
 
-  // Flag app rules whose executable is gone (renamed or uninstalled).
+  // Recheck when returning to the Linux editor after restoring an executable.
+  const checkPaths = !linux || visible;
   useEffect(() => {
+    setConfirmMissing(false);
+    setMissing([]);
+    if (!checkPaths) return;
     const apps = list?.rules.filter((r) => r.kind === "app").map((r) => r.value) ?? [];
-    if (apps.length === 0) setMissing([]);
-    else void api.missingPaths(apps).then(setMissing);
-  }, [list]);
+    let current = true;
+    if (apps.length) void api.missingPaths(apps).then(
+      (paths) => { if (current) setMissing(paths); },
+      (err) => { if (current) setError(message(err)); },
+    );
+    return () => { current = false; };
+  }, [list, checkPaths]);
 
   useEffect(() => {
     void api.listPresets().then(setPresets, (e) => setError(message(e)));
@@ -176,7 +188,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   // (including the kind) prevents insertion. Ignore late replies while typing.
   const [preview, setPreview] = useState<{ query: string; candidate: Detected }>();
   useEffect(() => {
-    if (!q) return;
+    if (!q || locked) return;
     const input = detect(q);
     if ("error" in input) {
       setPreview({ query: q, candidate: input });
@@ -184,12 +196,12 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
     }
     let current = true;
     void api.normalizeRule(input).then(
-      (rule) => { if (current) setPreview({ query: q, candidate: rule ?? { error: "find.invalid" } }); },
+      (rule) => { if (current) setPreview({ query: q, candidate: rule ?? { error: input.kind === "app" ? "err.LINUX_APP" : "find.invalid" } }); },
       (err) => { if (current) setError(message(err)); },
     );
     return () => { current = false; };
-  }, [q]);
-  const candidate = q && preview?.query === q ? preview.candidate : undefined;
+  }, [q, locked]);
+  const candidate = !locked && q && preview?.query === q ? preview.candidate : undefined;
   const offer = candidate && ("error" in candidate
     ? (shown.length === 0 ? candidate : undefined)
     : (list && hasRule(list.rules, candidate) ? undefined : candidate));
@@ -227,6 +239,23 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
       if (listConflict(e)) await load();
       setError(message(e));
       return false;
+    }
+  };
+
+  // Linux validates every remaining executable on save. Remove invalid paths
+  // together, checking again in case one was restored during confirmation.
+  const removeMissing = async () => {
+    if (!list || !confirmMissing || locked || removingMissing) return;
+    setRemovingMissing(true);
+    try {
+      const paths = new Set(await api.missingPaths(missing));
+      if (paths.size === 0) setMissing([]);
+      else await saveRules((rows) => rows.filter((r) => r.kind !== "app" || !paths.has(r.value)));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setRemovingMissing(false);
+      setConfirmMissing(false);
     }
   };
 
@@ -323,7 +352,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   };
   // The type switch is one radio group: arrow keys move and throw, as native radios do.
   const typeArrows = (e: KeyboardEvent) => {
-    if (!policy || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+    if (locked || !policy || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
     const next = policy.mode === "blacklist" ? "whitelist" : "blacklist";
     document.getElementById(`type-${next}`)?.focus();
@@ -336,7 +365,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   };
 
   const newButton = (
-    <button id="new-policy" className="secondary" onClick={() => setCreating(true)}>
+    <button id="new-policy" disabled={locked} className="secondary" onClick={() => setCreating(true)}>
       {t("policy.new")}
     </button>
   );
@@ -348,6 +377,15 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
 
   const banners = (
     <>
+      {locked && <div className="banner warn" role="status">{t("err.LINUX_BUSY")}</div>}
+      {linux && list && missing.length > 0 && (
+        <div className="banner warn">
+          <span role="alert">{t("linux.missing", { n: missing.length })}</span>
+          <button type="button" className="secondary" disabled={locked} aria-haspopup="dialog" onClick={() => setConfirmMissing(true)}>
+            {t("linux.removeMissing")}
+          </button>
+        </div>
+      )}
       {warning && (
         <div className="banner warn" role="status">
           <span>{warning}</span>
@@ -369,6 +407,19 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
 
   const windows = (
     <>
+      {linux && confirmMissing && list && missing.length > 0 && !locked && (
+        <Window title={t("linux.removeTitle")} onClose={() => !removingMissing && setConfirmMissing(false)} width={500} foot={
+          <>
+            <button type="button" className="link" autoFocus disabled={removingMissing} onClick={() => setConfirmMissing(false)}>
+              {t("common.cancel")}
+            </button>
+            <button type="button" disabled={removingMissing} onClick={() => void removeMissing()}>{t("policy.remove")}</button>
+          </>
+        }>
+          <p>{t("linux.removeHint", { name: list.name })}</p>
+          <ul style={{ overflowWrap: "anywhere" }}>{missing.map((path) => <li key={path}>{path}</li>)}</ul>
+        </Window>
+      )}
       {pendingExport && (
         <Window title={t("policy.exportTitle")} onClose={cancelExport} width={440} foot={
           <>
@@ -380,7 +431,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
           <p>{t("policy.exportOmissions", { n: pendingExport.file.omittedApps })}</p>
         </Window>
       )}
-      {creating && (
+      {creating && !locked && (
         <Window
           title={t("policy.newTitle")}
           onClose={() => setCreating(false)}
@@ -398,6 +449,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
           }
         >
           <form id="new-policy-form" className="win-form" onSubmit={(e) => void create(e)}>
+            {linux && error && <div role="alert" className="banner error">{error}</div>}
             <label className="field">
               {t("policy.name")}
               <input value={newName} maxLength={64} onChange={(e) => setNewName(e.target.value)} />
@@ -545,7 +597,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
 
       <div className="pol-main">
         <div className="pol-head">
-          {renaming ? (
+          {renaming && !locked ? (
             <form
               className="rename grow"
               onSubmit={(e) => {
@@ -576,11 +628,11 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
               {policy.name}
             </h2>
           )}
-          {!renaming && (
+          {!renaming && !locked && (
             <>
-              <button id="policy-export" className="link" disabled={shareBusy} onClick={() => void exportPolicy(policy)}>
+              {<button id="policy-export" className="link" disabled={shareBusy} onClick={() => void exportPolicy(policy)}>
                 {t("policy.exportFile")}
-              </button>
+              </button>}
               <button
                 id="policy-rename"
                 className="link"
@@ -604,7 +656,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
             </>
           )}
         </div>
-        {confirmDelete && (
+        {confirmDelete && !locked && (
           <div
             className="row-confirm"
             role="alert"
@@ -637,6 +689,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                 id={`type-${m}`}
                 type="button"
                 role="radio"
+                disabled={locked}
                 aria-checked={policy.mode === m}
                 tabIndex={policy.mode === m ? 0 : -1}
                 className={policy.mode === m ? "on" : undefined}
@@ -698,6 +751,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                 </div>
                 <button
                   type="button"
+                  disabled={locked}
                   className="secondary"
                   title={t("policy.appHint")}
                   onClick={() =>
@@ -709,8 +763,10 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                 >
                   {t("find.app")}
                 </button>
-                <PresetTools key={list.id} list={list} which={policy.mode} presets={presets} onApplied={setList} onReload={() => void load()} onError={setError} />
-                <RuleFileTools key={`file-${list.id}`} list={list} onImported={() => void load()} onError={setError} />
+                {<>
+                  <PresetTools key={list.id} list={list} which={policy.mode} presets={presets} onApplied={setList} onReload={() => void load()} onError={setError} />
+                  <RuleFileTools key={`file-${list.id}`} list={list} onImported={() => void load()} onError={setError} />
+                </>}
               </div>
               {/* Shown while the field has focus and holds a domain; the field reads it as its description. */}
               {domainText && (
@@ -799,6 +855,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
                       <td className="r-act">
                         <button
                           className="link quiet"
+                          disabled={locked || (linux && missing.length > 1)}
                           aria-label={t("policy.removeName", { value: r.value })}
                           onClick={() => void saveRules((current) => current.filter((x) => ruleKey(x) !== ruleKey(r)))}
                         >

@@ -1,3 +1,15 @@
+# The Linux entry point uses the same default and MSI version limits.
+function Get-InstallerVersion([string]$Version) {
+    if (!$Version) {
+        $Version = [IO.File]::ReadAllText([IO.Path]::Combine($PSScriptRoot, 'VERSION')).TrimEnd([char]13, [char]10)
+    }
+    if ($Version -cnotmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,4})\z' -or
+        [int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -gt 65535) {
+        throw 'Expected X.Y.Z without leading zeros (maximum 255.255.65535).'
+    }
+    return $Version
+}
+
 # go.mod is the single source of the Windows release toolchain version.
 function Get-ReleaseGoVersion {
     $module = Join-Path (Split-Path $PSScriptRoot -Parent) 'go.mod'

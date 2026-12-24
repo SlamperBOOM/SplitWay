@@ -1,0 +1,12 @@
+[Unit]
+Description=SplitWay VPN control socket
+
+[Socket]
+ListenStream=/run/splitway.sock
+SocketUser=root
+SocketGroup=splitway
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

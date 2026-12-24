@@ -1,0 +1,13 @@
+Package: splitway
+Version: 0.2.0~beta5-1
+Section: net
+Priority: optional
+Architecture: amd64
+Maintainer: SplitWay maintainers <splitway@localhost>
+Depends: adduser, systemd, systemd-resolved, iproute2, nftables, iputils-ping, libsecret-tools, libgtk-4-1, libwebkitgtk-6.0-4, ca-certificates, polkitd,
+ libc6 (>= 2.38), libcap-ng0, liblz4-1, liblzo2-2, libnl-3-200, libnl-genl-3-200, libpkcs11-helper1t64 (>= 1.28), libssl3t64, libsystemd0, librsvg2-common
+Recommends: gnome-keyring
+Description: SplitWay VPN client for Ubuntu
+ Desktop client for WireGuard, AmneziaWG, OpenVPN and proxy share links.
+ Includes split tunneling, encrypted backups and connection protection.
+ Requires a Secret Service keyring and membership in the splitway group.

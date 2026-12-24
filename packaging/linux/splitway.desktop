@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SplitWay
+Comment=VPN client with split tunneling
+Comment[ru]=VPN с раздельной маршрутизацией
+Exec=/usr/bin/splitway
+Icon=com.splitway.SplitWay
+StartupWMClass=com.splitway.SplitWay
+X-GNOME-UsesNotifications=true
+Terminal=false
+Categories=Network;
+StartupNotify=true

@@ -1,4 +1,5 @@
-# Builds installer\out\SplitwaySetup.exe: a Burn bundle around Splitway.msi
+# Builds installer\out\SplitwaySetup-X.Y.Z.exe and its fixed-name copy for updates.
+# The Burn bundle wraps Splitway.msi
 # (service, GUI, and every engine privately: sing-box, OpenVPN files, ovpn-dco, wintun.dll).
 # Every engine file is verified against engines\engines.lock first; a mismatch stops the build.
 # Needs: Go, Node (frontend), Zig 0.15.2 (setup window), WiX 5 (`dotnet tool install -g wix`) with the Bal extension
@@ -6,13 +7,14 @@
 # and the engines fetched with
 # `go run ./tools/fetchengines`.
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = "1.0.0",
+    [ValidateNotNullOrEmpty()][string]$Version,
     [string]$OutputDirectory,
     [string[]]$WixExtensionsDirectory = (Join-Path $env:USERPROFILE '.wix\extensions')
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'toolchain.ps1')
+$Version = Get-InstallerVersion $Version
 $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $PSScriptRoot "out" }
 $bin = Join-Path $out "bin"
 $engines = Join-Path $root "engines"
@@ -45,8 +47,9 @@ try {
     if ($OutputDirectory) {
         # A separate build must not overwrite an existing installer or directory.
         New-Item -ItemType Directory -Path $out | Out-Null
-    } else {
-        Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+    } elseif (Test-Path -LiteralPath $bin) {
+        # Keep previous versioned installers and Linux packages in the output directory.
+        Remove-Item -LiteralPath $bin -Recurse -Force
     }
     New-Item -ItemType Directory -Force $bin | Out-Null
     # Only the bootstrapper loads this DLL. Keep the client MSI independent of it.
@@ -94,9 +97,16 @@ $msi = Join-Path $bin "Splitway.msi"
 wix build -arch x64 -ext $util -d "Version=$Version" -d "BinDir=$bin" -d "EnginesDir=$engines" -d "LicensesDir=$(Join-Path $root 'licenses')" `
     -o $msi (Join-Path $PSScriptRoot "Splitway.wxs")
 if ($LASTEXITCODE) { throw "wix build (msi) failed" }
+$bundle = Join-Path $bin 'SplitwaySetup.exe'
 wix build -arch x64 -ext $bal -ext $util -d "Version=$Version" -d "ClientMsi=$msi" -d "FocusDll=$focusDll" `
-    -o (Join-Path $out "SplitwaySetup.exe") (Join-Path $PSScriptRoot "Bundle.wxs")
+    -o $bundle (Join-Path $PSScriptRoot "Bundle.wxs")
 if ($LASTEXITCODE) { throw "wix build (bundle) failed" }
-Remove-Item (Join-Path $out "*.wixpdb") -ErrorAction SilentlyContinue
-Remove-Item $bin -Recurse -Force
-Write-Host "installer ready: $(Join-Path $out 'SplitwaySetup.exe')"
+if ([Diagnostics.FileVersionInfo]::GetVersionInfo($bundle).ProductVersion -cne $Version) {
+    throw "Expected installer version $Version."
+}
+# The signed manifest and existing Windows clients require SplitwaySetup.exe.
+$versioned = [IO.Path]::Combine($out, "SplitwaySetup-$Version.exe")
+[IO.File]::Copy($bundle, $versioned, $true)
+[IO.File]::Copy($bundle, [IO.Path]::Combine($out, 'SplitwaySetup.exe'), $true)
+Remove-Item -LiteralPath $bin -Recurse -Force
+Write-Host "installer ready: $versioned"

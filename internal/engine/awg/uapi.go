@@ -33,7 +33,7 @@ var uapiKeys = map[string]string{"Jc": "jc", "Jmin": "jmin", "Jmax": "jmax",
 // contract rule 4). Addresses and MTU are not UAPI; the device code applies them. The settings
 // are first re-validated with the importer, so a tampered store cannot inject options.
 func BuildUAPI(s profile.AWGSettings, secrets map[string]string, endpoint netip.AddrPort) (string, error) {
-	if _, err := profile.Parse(iniText(s, secrets), "stored.conf"); err != nil {
+	if _, err := profile.Parse(ProfileText(s, secrets), "stored.conf"); err != nil {
 		return "", fmt.Errorf("amneziawg: stored profile failed validation: %w", err)
 	}
 	var b strings.Builder
@@ -109,8 +109,9 @@ func sortedKeys(obf map[string]string) []string {
 	return keys
 }
 
-// iniText renders the settings back into the importer's INI format, only to re-validate them.
-func iniText(s profile.AWGSettings, secrets map[string]string) string {
+// ProfileText renders the importer’s INI format for a trusted in-memory handoff.
+// As for BuildUAPI, the application owns routing, so the peer covers the whole tunnel.
+func ProfileText(s profile.AWGSettings, secrets map[string]string) string {
 	var b strings.Builder
 	line := func(k, v string) { fmt.Fprintf(&b, "%s = %s\r\n", k, v) }
 
@@ -121,6 +122,13 @@ func iniText(s profile.AWGSettings, secrets map[string]string) string {
 		addrs[i] = a.String()
 	}
 	line("Address", strings.Join(addrs, ", "))
+	if len(s.DNS) > 0 {
+		dns := make([]string, 0, len(s.DNS))
+		for _, ip := range s.DNS {
+			dns = append(dns, ip.String())
+		}
+		line("DNS", strings.Join(dns, ", "))
+	}
 	if s.MTU > 0 {
 		line("MTU", strconv.Itoa(s.MTU))
 	}
@@ -136,7 +144,11 @@ func iniText(s profile.AWGSettings, secrets map[string]string) string {
 	if psk := secrets[profile.SecretPresharedKey]; psk != "" {
 		line("PresharedKey", psk)
 	}
-	line("AllowedIPs", "0.0.0.0/0")
+	if hasIPv6(s) {
+		line("AllowedIPs", "0.0.0.0/0, ::/0")
+	} else {
+		line("AllowedIPs", "0.0.0.0/0")
+	}
 	line("Endpoint", net.JoinHostPort(s.Peer.Endpoint.Host, strconv.Itoa(int(s.Peer.Endpoint.Port))))
 	if s.Peer.PersistentKeepalive != "" {
 		line("PersistentKeepalive", s.Peer.PersistentKeepalive)

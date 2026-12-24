@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ]; then
+    if ! getent group splitway >/dev/null; then
+        addgroup --system splitway
+    fi
+    if ! getent group splitway-engine >/dev/null; then
+        addgroup --system splitway-engine
+    fi
+    # Use the distribution's own confined bwrap on 26.04. Only 24.04 needs
+    # a SplitWay-specific policy. Never edit Ubuntu profiles or sysctls.
+    . /etc/os-release
+    policy=/usr/lib/splitway/splitway-webkit.apparmor
+    link=/etc/apparmor.d/splitway-webkit
+    if [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] && command -v apparmor_parser >/dev/null 2>&1; then
+        if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+            ln -s "$policy" "$link"
+        fi
+        if [ "$(readlink "$link" || true)" != "$policy" ]; then
+            echo "Existing AppArmor policy at $link was left unchanged." >&2
+            exit 1
+        fi
+        if aa-enabled --quiet; then
+            apparmor_parser -r -W "$policy"
+        fi
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl enable --now splitway.socket splitway-update.socket
+    fi
+fi

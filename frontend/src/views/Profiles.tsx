@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { api, formatBytes, message, on, protocolLabel, type Latency, type Policy, type Profile, type ShareAction, type ShareStatus, type Status, type Subscription } from "../api";
+import { api, editsLocked, formatBytes, linux, message, on, protocolLabel, type Latency, type Policy, type Profile, type ShareAction, type ShareStatus, type Status, type Subscription } from "../api";
 import { errorText, language, t } from "../i18n";
 import { AddProfile } from "./AddProfile";
 import { Menu } from "./Menu";
@@ -54,6 +54,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
   const addButton = useRef<HTMLButtonElement>(null);
   const [fresh, setFresh] = useState<string>(); // a just-imported profile, highlighted briefly
   const s = status.state;
+  const locked = editsLocked(status);
 
   const loadSubs = () => api.subscriptions().then(setSubs, (e) => setError(message(e)));
   useEffect(() => {
@@ -330,7 +331,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
                 }}
               >
                 <input aria-label={t("profiles.newName", { name: p.name })} value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoFocus />
-                <button type="submit" disabled={!name.trim()}>
+                <button type="submit" disabled={locked || !name.trim()}>
                   {t("common.save")}
                 </button>
                 <button
@@ -348,7 +349,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               <div className="pd-line">
                 <label>
                   {t("profiles.rules")}
-                  <select value={p.policyId} onChange={(e) => void routeChange(p, () => api.setProfilePolicy(p.id, e.target.value))}>
+                  <select disabled={locked} value={p.policyId} onChange={(e) => void routeChange(p, () => api.setProfilePolicy(p.id, e.target.value))}>
                     <option value="">{t("profiles.noPolicy")}</option>
                     {policies.map((pol) => (
                       <option key={pol.id} value={pol.id}>
@@ -362,8 +363,13 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
                     type="checkbox"
                     role="switch"
                     className="switch"
+                    disabled={locked}
+                    aria-describedby={linux ? `ks-${p.id}` : undefined}
                     checked={p.killSwitch}
-                    onChange={(e) => void routeChange(p, () => api.updateProfile(p.id, p.name, e.target.checked))}
+                    onChange={(e) => {
+                      const enabled = e.currentTarget.checked;
+                      void routeChange(p, () => api.updateProfile(p.id, p.name, enabled));
+                    }}
                   />
                   {t("status.killSwitch")}
                 </label>
@@ -385,6 +391,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
                 {sub && <span className="pd-from">{t("profiles.fromSub", { name: sub.title })}</span>}
               </div>
             )}
+            {linux && editing !== p.id && <p className="plan-note" id={`ks-${p.id}`}>{t(p.killSwitch ? "linux.protected" : "linux.unprotected")}</p>}
             {/* The note has a fixed slot, so the controls never move when it comes or goes. */}
             <div className="pd-foot">
               <p className="pd-note grow" role="status">
@@ -402,6 +409,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
                   )}
                   <button
                     id={`rename-${p.id}`}
+                    disabled={locked}
                     type="button"
                     className="link"
                     aria-label={t("profiles.renameName", { name: p.name })}
@@ -418,7 +426,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
                     type="button"
                     className="link"
                     aria-label={t("profiles.deleteName", { name: p.name })}
-                    disabled={running}
+                    disabled={locked || running}
                     title={running ? t("profiles.disconnectFirst") : undefined}
                     onClick={() => {
                       setEditing(undefined);
@@ -442,6 +450,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               >
                 <span>{t("profiles.confirmDelete", { name: p.name })}</span>
                 <button
+                  disabled={locked}
                   onClick={() =>
                     void run(() => api.deleteProfile(p.id), t("profiles.deleted", { name: p.name })).then((ok) => {
                       setDeleting(undefined);
@@ -598,10 +607,11 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               {measuring ? t("profiles.measuring") : t("profiles.checkLatency")}
             </button>
           )}
-          <button ref={addButton} onClick={() => setAdding(true)}>{t("add.open")}</button>
+          <button ref={addButton} disabled={locked} onClick={() => setAdding(true)}>{t("add.open")}</button>
         </div>
       </div>
 
+      {locked && <p className="screen-note" role="status">{t("err.LINUX_BUSY")}</p>}
       {note && (
         <p className="screen-note" role="status">
           {note}
@@ -620,7 +630,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
         <div className="profiles-empty">
           <h2>{t("common.noProfiles")}</h2>
           <p className="muted">{t("profiles.emptyText")}</p>
-          <button onClick={() => setAdding(true)}>{t("add.open")}</button>
+          <button disabled={locked} onClick={() => setAdding(true)}>{t("add.open")}</button>
         </div>
       ) : (
         <ul className="profile-list">
@@ -645,7 +655,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
       )}
 
       {review && <ShareReview review={review} onCancel={cancelShare} onConfirm={confirmShare} />}
-      {adding && (
+      {adding && !locked && (
         <AddProfile
           onClose={() => setAdding(false)}
           onImported={(p) => imported(p, t("profiles.imported", { name: p.name }))}

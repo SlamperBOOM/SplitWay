@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api, message, type Profile, type Subscription } from "../api";
+import { api, linux, message, type Profile, type Subscription } from "../api";
 import { t } from "../i18n";
 import { Window } from "./Window";
 
@@ -34,7 +34,7 @@ export function AddProfile({ onClose, onImported, onSubscribed }: Props) {
   };
   const importText = (content: string, source: string) => run(async () => onImported(await api.importProfile(content, source)));
   const importFile = (f: File) =>
-    f.size > 1024 * 1024 ? setError(t("profiles.tooLarge")) : void f.text().then((text) => importText(text, f.name));
+    f.size > 1024 * 1024 ? setError(t("profiles.tooLarge")) : void f.text().then((text) => importText(text, f.name), setError);
 
   const tabs = (
     <div
@@ -139,7 +139,7 @@ export function AddProfile({ onClose, onImported, onSubscribed }: Props) {
         )}
         {way === "text" && (
           <>
-            <textarea aria-label={t("profiles.pasteLabel")} placeholder={t("profiles.pastePlaceholder")} value={paste} onChange={(e) => setPaste(e.target.value)} rows={4} />
+            <textarea aria-label={t("profiles.pasteLabel")} placeholder={t("profiles.pastePlaceholder")} value={paste} spellCheck={linux ? false : undefined} onChange={(e) => setPaste(e.target.value)} rows={4} />
             <p className="muted win-hint">{t("add.keysStay")}</p>
           </>
         )}

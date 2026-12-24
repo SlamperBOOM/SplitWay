@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag for a draft release (leave empty for an artifact only)'
+        description: 'Draft release tag vX.Y.Z (leave empty to build both installers using installer/VERSION)'
         type: string
         required: false
 
@@ -14,6 +14,8 @@ permissions:
 jobs:
   checks:
     runs-on: windows-2025
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
@@ -22,7 +24,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Require the default branch for signing
+        if: >-
+          inputs.tag != '' &&
+          (github.repository != 'SlamperBOOM/SplitWay' ||
+           github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
+        shell: pwsh
+        run: throw 'Only the default branch of SlamperBOOM/SplitWay can sign releases.'
+
+      - name: Resolve the installer version and check the release tag
+        id: version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          . ./installer/toolchain.ps1
+          if ($env:RELEASE_TAG) {
+            if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Expected a version tag vX.Y.Z' }
+            $version = Get-InstallerVersion $env:RELEASE_TAG.Substring(1)
+            $existingTag = git tag --list -- $env:RELEASE_TAG
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($existingTag) {
+              $tagCommit = git rev-list -n 1 "refs/tags/$env:RELEASE_TAG"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              if ($tagCommit -ne $env:GITHUB_SHA) { throw 'The release tag points to a different commit' }
+            }
+          } else {
+            $version = Get-InstallerVersion
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-go@v6
         with:
@@ -78,71 +111,103 @@ jobs:
           retention-days: 7
 
   build:
-    if: github.event_name == 'workflow_dispatch'
+    name: Windows installer
     needs: checks
     runs-on: windows-2025
-
+    env:
+      VERSION: ${{ needs.checks.outputs.version }}
+    outputs:
+      sha256: ${{ steps.bundle.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate release tag
-        if: inputs.tag != ''
+      - name: Build and verify Windows installer
+        id: bundle
         shell: pwsh
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          if ($env:RELEASE_TAG -cnotmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a version tag vX.Y.Z' }
-          $existingTag = git tag --list -- $env:RELEASE_TAG
+          .\build-installer.bat $env:VERSION
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($existingTag) {
-            $tagCommit = git rev-list -n 1 "refs/tags/$env:RELEASE_TAG"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            if ($tagCommit -ne $env:GITHUB_SHA) { throw 'The release tag points to a different commit' }
+          $exe = "installer/out/SplitwaySetup-$env:VERSION.exe"
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $env:VERSION) {
+            throw 'Windows installer version mismatch'
           }
-
-      - name: Build installer
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ inputs.tag }}
-        run: |
-          if ($env:RELEASE_TAG) {
-            $version = $env:RELEASE_TAG.Substring(1)
-            .\build-installer.bat $version
-          } else {
-            .\build-installer.bat
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          if ((Get-FileHash -LiteralPath 'installer/out/SplitwaySetup.exe' -Algorithm SHA256).Hash -cne $hash) {
+            throw 'Windows update copy differs from the installer'
           }
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $built = (Get-Item -LiteralPath 'installer/out/SplitwaySetup.exe').VersionInfo.ProductVersion
-          if ($built -notmatch '^\d+\.\d+\.\d+$' -or ($version -and $built -ne $version)) {
-            throw "Unexpected installer version: $built"
-          }
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@v7
         with:
-          name: installers-Windows
-          path: installer/out/SplitwaySetup.exe
+          name: installers-Windows-${{ env.VERSION }}
+          path: installer/out/SplitwaySetup-${{ env.VERSION }}.exe
           if-no-files-found: error
           retention-days: 1
 
-      # Reject untrusted refs before requesting access to the release environment.
-      - name: Require the default branch for signing
-        if: >-
-          inputs.tag != '' &&
-          (github.repository != 'SlamperBOOM/SplitWay' ||
-           github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
-        shell: pwsh
-        run: throw 'Only the default branch of SlamperBOOM/SplitWay can sign releases.'
+  linux:
+    name: Ubuntu amd64 installer
+    needs: checks
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.checks.outputs.version }}
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.23.0'
+          package-manager-cache: false
+
+      - name: Build Linux installer
+        run: bash build-installer.sh "$VERSION"
+
+      - name: Test Linux client, service and update manifests
+        run: |
+          go test -mod=readonly -count=1 -tags purego ./cmd/splitwaylinux ./cmd/splitwayd ./internal/platform/linux ./tools/signrelease
+          go test -mod=readonly -count=1 -tags splitwaylab -run '^TestSignedUpdateEnvelope$' ./cmd/splitwayupdate
+
+      - name: Verify the packaged client
+        id: package
+        run: |
+          deb="installer/out/splitway_${VERSION}_amd64.deb"
+          dpkg-deb --extract "$deb" "$RUNNER_TEMP/package"
+          root="$RUNNER_TEMP/package/usr"
+          for file in bin/splitway lib/splitway/{splitwayd,splitway-update,sing-box,openvpn}; do
+            test -x "$root/$file"
+          done
+          test "$("$root/bin/splitway" --version)" = "$VERSION"
+          digest=$(sha256sum "$deb")
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-Linux-${{ env.VERSION }}
+          path: installer/out/splitway_${{ env.VERSION }}_amd64.deb
+          if-no-files-found: error
+          retention-days: 1
 
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
-    needs: build
-    runs-on: ubuntu-latest
+    needs: [checks, build, linux]
+    runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.checks.outputs.version }}
+      RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,26 +219,46 @@ jobs:
           cache: false
 
       - name: Build release signer
-        run: go build -o "$RUNNER_TEMP/signrelease" ./tools/signrelease
+        run: go build -mod=readonly -o "$RUNNER_TEMP/signrelease" ./tools/signrelease
 
       - uses: actions/download-artifact@v8
         with:
-          name: installers-Windows
+          name: installers-Windows-${{ env.VERSION }}
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: installers-Linux-${{ env.VERSION }}
           path: dist
 
-      - name: Sign the final installer manifest
+      - name: Check both downloads and prepare the Windows update copy
+        env:
+          WINDOWS_SHA256: ${{ needs.build.outputs.sha256 }}
+          LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
+        run: |
+          test "$RELEASE_TAG" = "v$VERSION"
+          exe="dist/SplitwaySetup-$VERSION.exe"
+          deb="dist/splitway_${VERSION}_amd64.deb"
+          printf '%s  %s\n' "$WINDOWS_SHA256" "$exe" "$LINUX_SHA256" "$deb" | sha256sum --check -
+          test "$(dpkg-deb --field "$deb" Package)" = splitway
+          test "$(dpkg-deb --field "$deb" Architecture)" = amd64
+          test "$(dpkg-deb --field "$deb" Version)" = "$VERSION"
+          cp "$exe" dist/SplitwaySetup.exe
+
+      - name: Sign both update manifests
         env:
           SPLITWAY_UPDATE_SEED: ${{ secrets.SPLITWAY_UPDATE_SEED }}
-          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          "$RUNNER_TEMP/signrelease" -tag "$RELEASE_TAG" -dir dist
+          "$RUNNER_TEMP/signrelease" -target windows-amd64 -tag "$RELEASE_TAG" -dir dist
+          "$RUNNER_TEMP/signrelease" -target linux-amd64 -tag "$RELEASE_TAG" -dir dist
 
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.tag }}
         run: >-
           gh release create "$RELEASE_TAG"
-          dist/SplitwaySetup.exe dist/update.json dist/update.json.sig
+          "dist/SplitwaySetup-$VERSION.exe" "dist/splitway_${VERSION}_amd64.deb"
+          "dist/SplitwaySetup.exe#SplitwaySetup.exe (Windows $VERSION auto-update)"
+          dist/update.json dist/update.json.sig
+          dist/update-linux-amd64.json dist/update-linux-amd64.json.sig
           --draft --title "$RELEASE_TAG" --generate-notes --target "$GITHUB_SHA"

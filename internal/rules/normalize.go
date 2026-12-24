@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path"
+	"runtime"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -47,7 +50,13 @@ func Normalize(r Rule) (Rule, error) {
 		}
 		v = p.Masked().String()
 	case App:
-		v, err = normalizeAppPath(v)
+		if IsUnixApp(v) {
+			if v != r.Value || len(v) >= 4096 || path.Clean(v) != v || v == "/" || strings.HasSuffix(v, " (deleted)") || !utf8.ValidString(v) || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+				return r, errors.New("invalid absolute executable path")
+			}
+		} else {
+			v, err = normalizeAppPath(v)
+		}
 	default:
 		return r, fmt.Errorf("unknown rule kind %q", r.Kind)
 	}
@@ -114,6 +123,13 @@ func validLabel(l string) bool {
 		}
 	}
 	return true
+}
+
+// IsUnixApp distinguishes Linux executable paths from legacy Windows paths,
+// including UNC paths starting with two forward slashes. The macOS test host
+// runs the same portable rule compiler as Linux.
+func IsUnixApp(value string) bool {
+	return (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "//")
 }
 
 // normalizeAppPath accepts an absolute drive (C:\...) or UNC (\\server\share\...) path to an

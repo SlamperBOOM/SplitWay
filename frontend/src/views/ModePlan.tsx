@@ -1,4 +1,4 @@
-import type { Mode } from "../api";
+import { type Mode } from "../api";
 import { t } from "../i18n";
 import { clip, NOTE_FONT } from "./TrackPlan";
 

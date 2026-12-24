@@ -1,7 +1,10 @@
+//go:build windows
+
 package singbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -190,4 +193,23 @@ func (s *Supervisor) stopLocked() {
 		s.proc, s.stats = nil, nil
 	}
 	_ = os.Remove(s.configPath())
+}
+
+// withoutStats only strips the exact extension produced by Compile. Preserve
+// opaque outbound options, including numeric values, as raw JSON.
+func withoutStats(raw []byte) []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	ext, err := json.Marshal(fields["experimental"])
+	if err != nil || string(ext) != proxyStatsConfig {
+		return nil
+	}
+	delete(fields, "experimental")
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return nil
+	}
+	return b
 }

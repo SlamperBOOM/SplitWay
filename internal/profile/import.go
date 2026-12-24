@@ -200,6 +200,24 @@ func (r *Repo) Import(content, sourceName string) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
+	return r.storeParsed(parsed)
+}
+
+// ImportNamed imports a validated profile with a safe display name selected
+// by the desktop. Protocol settings and secrets always come from Parse.
+func (r *Repo) ImportNamed(content, sourceName, name string) (Profile, error) {
+	parsed, err := Parse(content, sourceName)
+	if err != nil {
+		return Profile{}, err
+	}
+	if err = ValidateName(name); err != nil {
+		return Profile{}, err
+	}
+	parsed.Name = name
+	return r.storeParsed(parsed)
+}
+
+func (r *Repo) storeParsed(parsed Parsed) (Profile, error) {
 	settings, err := json.Marshal(parsed.Settings)
 	if err != nil {
 		return Profile{}, err

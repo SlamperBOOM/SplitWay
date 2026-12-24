@@ -1,0 +1,14 @@
+[Unit]
+Description=SplitWay signed updates
+
+[Socket]
+ListenStream=/run/splitway-update.sock
+SocketUser=root
+SocketGroup=splitway
+SocketMode=0660
+RemoveOnStop=yes
+Accept=yes
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

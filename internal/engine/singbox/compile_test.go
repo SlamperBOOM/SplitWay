@@ -51,7 +51,7 @@ var proxyExit = func() engine.Exit {
 }()
 
 var cases = map[string]Input{
-	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\Splitway\run`,
+	"proxy-blacklist": {Exit: proxyExit, LocalDNS: addrs("192.168.1.1"), RuleDir: goldenRuleDir,
 		Plan: policy.Plan{Mode: rules.Blacklist, Domains: []string{"bank.example"}, Suffixes: []string{".example.org"}}},
 	"awg-off-local": {Exit: awgExit},
 	// Amnezia servers hand out a resolver and a tunnel address inside a private range; both stay
@@ -61,7 +61,7 @@ var cases = map[string]Input{
 	"ovpn-off-ipv6": {Exit: engine.Exit{Interface: "OpenVPN Data Channel Offload", DNS: addrs("10.8.0.1"),
 		ServerIPs: addrs("203.0.113.5", "2001:db8::5"), HasIPv6: true, Subnets: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/24")}}},
 	// A whitelist naming private ranges pulls them into the tunnel (004 FR-008).
-	"awg-whitelist-private": {Exit: awgExit, LocalDNS: addrs("192.168.1.1"), RuleDir: `C:\ProgramData\Splitway\run`,
+	"awg-whitelist-private": {Exit: awgExit, LocalDNS: addrs("192.168.1.1"), RuleDir: goldenRuleDir,
 		Plan: policy.Plan{Mode: rules.Whitelist, RuleCount: 2, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("192.168.5.7/32")}}},
 }
 
@@ -109,6 +109,11 @@ func TestCompileGolden(t *testing.T) {
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
 			_, got := compile(t, in)
+			// Canonicalize only the test work-directory prefix. Other paths,
+			// application matchers and all network settings stay byte-exact.
+			if filepath.Separator == '/' {
+				got = bytes.ReplaceAll(got, []byte(`"path": "/run/splitway/`), []byte(`"path": "C:\\ProgramData\\Splitway\\run\\`))
+			}
 			path := filepath.Join(goldenDir, name+".json")
 			if *update {
 				_ = os.MkdirAll(goldenDir, 0o750)
@@ -284,7 +289,7 @@ func TestLocalBypassCutOuts(t *testing.T) {
 			if mode != rules.Off {
 				plan.Prefixes = named
 			}
-			c, _ := compile(t, Input{Exit: x, Plan: plan, RuleDir: `C:\ProgramData\Splitway\run`})
+			c, _ := compile(t, Input{Exit: x, Plan: plan, RuleDir: goldenRuleDir})
 			ex := excluded(t, c.Inbounds[0].RouteExcludeAddress)
 			for _, a := range []string{"192.168.1.10", "10.9.0.1", "fe80::1", "fd00::1", "255.255.255.255"} {
 				if !ex.Contains(netip.MustParseAddr(a)) {

@@ -1,6 +1,6 @@
 # Uses installed build tools and downloads missing ones into a temporary directory.
 param(
-    [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
+    [ValidateNotNullOrEmpty()][string]$Version,
     [ValidateNotNullOrEmpty()][string]$OutputDirectory,
     [ValidateNotNullOrEmpty()][string]$GoTestPattern
 )
@@ -44,6 +44,7 @@ function Expand-ToolArchive($Url, $Destination, $Hash, $Algorithm = 'SHA256') {
 
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'toolchain.ps1')
+$PSBoundParameters['Version'] = Get-InstallerVersion $Version
 $toolsDir = Join-Path ([IO.Path]::GetTempPath()) "splitway-build-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $toolsDir | Out-Null
 Push-Location $toolsDir

@@ -142,6 +142,9 @@ func AppScope(path string) (folder string, wholeFolder bool) {
 }
 
 func appMatches(rule, app string) bool {
+	if IsUnixApp(rule) {
+		return rule == app
+	}
 	if strings.EqualFold(rule, app) {
 		return true
 	}

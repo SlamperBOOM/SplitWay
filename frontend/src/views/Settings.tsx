@@ -331,9 +331,9 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
 
       <section className="set-group" aria-labelledby="set-general">
         <h2 id="set-general">{t("settings.general")}</h2>
-        <Row id="set-autostart" title={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")} control={toggle("set-autostart", "startWithWindows")} />
-        <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
-        <Row id="set-keep" title={t("settings.keepRunning")} hint={t("settings.keepRunningHint")} control={toggle("set-keep", "keepRunning")} />
+          <Row id="set-autostart" title={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")} control={toggle("set-autostart", "startWithWindows")} />
+          <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
+          <Row id="set-keep" title={t("settings.keepRunning")} hint={t("settings.keepRunningHint")} control={toggle("set-keep", "keepRunning")} />
         <Row
           id="set-lang"
           title={t("settings.language")}

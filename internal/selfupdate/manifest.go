@@ -53,12 +53,27 @@ type Manifest struct {
 }
 
 func Verify(key ed25519.PublicKey, data, signature []byte, expected string) (Manifest, error) {
+	return verify(key, data, signature, expected, Installer)
+}
+
+// DebianFile covers the target platform with the existing release signature.
+// A valid Windows manifest must never authorize installation of a Debian file.
+func DebianFile(version string) string { return "splitway_" + version + "_amd64.deb" }
+
+const LinuxSocket = "/run/splitway-update.sock"
+const DebianManifest = "update-linux-amd64.json"
+
+func VerifyDebian(key ed25519.PublicKey, data, signature []byte, expected string) (Manifest, error) {
+	return verify(key, data, signature, expected, DebianFile(expected))
+}
+
+func verify(key ed25519.PublicKey, data, signature []byte, expected, file string) (Manifest, error) {
 	if len(key) != ed25519.PublicKeySize || len(data) > MaxManifest || !ed25519.Verify(key, data, signature) {
 		return Manifest{}, errors.New("invalid release signature")
 	}
 	var m Manifest
 	if json.Unmarshal(data, &m) != nil || !Stable(expected) || m.Version != expected ||
-		m.File != Installer || m.Size <= 0 || m.Size > MaxSize || !digest.MatchString(m.SHA256) {
+		m.File != file || m.Size <= 0 || m.Size > MaxSize || !digest.MatchString(m.SHA256) {
 		return Manifest{}, errors.New("invalid release manifest")
 	}
 	return m, nil

@@ -31,6 +31,9 @@ var TunPrefix6 = netip.MustParsePrefix(tunIPv6).Masked()
 // Input is everything the compiler needs for one connection.
 type Input struct {
 	StartupLog bool // emit the process-local readiness message
+	// LiveRules keeps mutable whitelist destinations in watched files.
+	// The Linux service separately protects its physical LAN exceptions.
+	LiveRules  bool
 	ProxyStats bool // request the private stats pipe for proxy exits only
 	Exit       engine.Exit
 	Plan       policy.Plan
@@ -94,13 +97,15 @@ type outbound struct {
 }
 
 type routeRule struct {
-	Action    string   `json:"action"`
-	Protocol  string   `json:"protocol,omitempty"`
-	IPVersion int      `json:"ip_version,omitempty"`
-	RuleSet   []string `json:"rule_set,omitempty"`
-	IPCIDR    []string `json:"ip_cidr,omitempty"`
-	Outbound  string   `json:"outbound,omitempty"`
-	NoDrop    bool     `json:"no_drop,omitempty"`
+	Action           string   `json:"action"`
+	Protocol         string   `json:"protocol,omitempty"`
+	IPVersion        int      `json:"ip_version,omitempty"`
+	RuleSet          []string `json:"rule_set,omitempty"`
+	IPCIDR           []string `json:"ip_cidr,omitempty"`
+	Outbound         string   `json:"outbound,omitempty"`
+	ProcessPathRegex []string `json:"process_path_regex,omitempty"`
+	Invert           bool     `json:"invert,omitempty"`
+	NoDrop           bool     `json:"no_drop,omitempty"`
 }
 
 type ruleSetRef struct {
@@ -152,7 +157,11 @@ func Compile(in Input) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	local, err := policy.LocalBypass(must)
+	captured := must
+	if in.LiveRules {
+		captured = in.Plan.Captured(must)
+	}
+	local, err := policy.LocalBypass(captured)
 	if err != nil {
 		return nil, err
 	}
@@ -197,10 +206,27 @@ func Compile(in Input) ([]byte, error) {
 	// Route exit networks before list-based bypass and before whitelist fallback.
 	// Keep the IPv6 rejection ahead of any rule that could otherwise tunnel it.
 	if in.Plan.Mode != rules.Off {
+		if in.LiveRules {
+			// Reserve the resolver and the exit's subnets statically; the
+			// whitelist itself changes without replacing this configuration.
+			must, err = (policy.Plan{}).Mandatory(x.DNS, x.Subnets)
+			if err != nil {
+				return nil, err
+			}
+		}
 		protectRoutes(&c.Route, must)
 	}
-	if in.Plan.Mode == rules.Whitelist || len(x.Outbound) > 0 {
+	if in.LiveRules || in.Plan.Mode == rules.Whitelist || len(x.Outbound) > 0 {
 		routeResolvers(&c.Route, x.DNS, x.HasIPv6)
+	}
+	// Linux can lose process identity between socket lookup and reading
+	// /proc (e.g. after exit or an in-place upgrade). Never let that flow
+	// reach the unlisted action. Keep protected DNS routes ahead of this.
+	if (in.LiveRules && in.Plan.Mode != rules.Off) || (len(in.Plan.Apps) > 0 && rules.IsUnixApp(in.Plan.Apps[0])) {
+		c.Route.Rules = append(c.Route.Rules,
+			routeRule{Action: "reject", ProcessPathRegex: []string{`^/.`}, Invert: true},
+			routeRule{Action: "reject", ProcessPathRegex: []string{` [(]deleted[)]$`}},
+		)
 	}
 	switch in.Plan.Mode {
 	case rules.Blacklist:
@@ -219,23 +245,4 @@ func Compile(in Input) ([]byte, error) {
 		return nil, err
 	}
 	return append(b, '\n'), nil
-}
-
-// withoutStats only strips the exact extension produced by Compile. Preserve
-// opaque outbound options, including numeric values, as raw JSON.
-func withoutStats(raw []byte) []byte {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return nil
-	}
-	ext, err := json.Marshal(fields["experimental"])
-	if err != nil || string(ext) != proxyStatsConfig {
-		return nil
-	}
-	delete(fields, "experimental")
-	b, err := json.Marshal(fields)
-	if err != nil {
-		return nil
-	}
-	return b
 }

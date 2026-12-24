@@ -1,7 +1,10 @@
-// Typed wrapper over the Go bridge (cmd/vpnui/service.go). Every call is a typed request the
-// privileged service validates; the GUI never touches secrets beyond sending import content.
+// Both desktop entry points expose main.VPN. The URL selects the available UI,
+// never permissions. The service validates requests independently.
 import { Call, Events } from "@wailsio/runtime";
-import { errorText, t } from "./i18n";
+import { errorText, setLinuxStrings, t } from "./i18n";
+
+export const linux = new URLSearchParams(location.search).get("platform") === "linux";
+if (linux) setLinuxStrings();
 
 export type Protocol = "amneziawg" | "openvpn" | "vless" | "vmess" | "trojan" | "shadowsocks" | "hysteria2";
 export const protocolLabel = (p: Profile) =>
@@ -93,6 +96,9 @@ export interface Status extends Traffic {
   attempt: number;
   lastError?: ErrorInfo;
 }
+
+export const editsLocked = (status: Status) =>
+  linux && (status.state === "Connecting" || status.state === "Reconnecting");
 
 export type Mode = "off" | "blacklist" | "whitelist"; // "off" = no policy, for plans
 export type PolicyMode = "blacklist" | "whitelist";
@@ -226,6 +232,7 @@ export interface Settings {
 export interface Link {
   up: boolean;
   reason?: string;
+  blocked?: boolean; // Linux firewall remains active after the tunnel ended.
   starting?: boolean; // the GUI asked Windows to start the service less than 30 s ago
 }
 
@@ -247,6 +254,7 @@ export const api = {
   operation: () => call<Operation>("Operation"),
   connect: (id: string) => call<void>("Connect", id),
   disconnect: () => call<void>("Disconnect"),
+  unlockNetwork: () => call<void>("UnlockNetwork"),
   cancelReconnect: () => call<void>("CancelReconnect"),
   status: () => call<Status>("Status"),
   startService: () => call<void>("StartService"),

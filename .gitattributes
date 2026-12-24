@@ -7,3 +7,6 @@ tests/testdata/golden/**/*.json text eol=lf
 tests/testdata/sharelinks/valid/*.json text eol=lf
 rules/presets/*.txt text eol=lf
 rules/presets/index.json text eol=lf
+packaging/linux/** text eol=lf
+build-installer.sh text eol=lf
+installer/VERSION text eol=lf

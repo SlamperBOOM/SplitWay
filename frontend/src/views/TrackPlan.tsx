@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { t } from "../i18n";
+import { linux } from "../api";
 
 export type TrackLook = "go" | "wait" | "blocked" | "idle" | "ink";
 
@@ -63,7 +64,8 @@ export function TrackPlan({ motion, vpn, direct, pointsTo }: Props) {
   const track = (t: Track, y: number, thrown: boolean) => {
     return (
       <g className={`track look-${t.look}${y === VY && motion ? ` signal ${motion}` : ""}${t.heavy ? " heavy" : ""}`}>
-        <path d={`${curveFrom(y, thrown ? 0 : GAP_T)} L${w - END} ${y}`} />
+        {/* On software-rendered WebKitGTK, continuous SVG redraws can starve GTK idle callbacks. */}
+        <path style={linux && motion ? { animationIterationCount: 1 } : undefined} d={`${curveFrom(y, thrown ? 0 : GAP_T)} L${w - END} ${y}`} />
         <circle className="lamp" cx={w - END + 16} cy={y} r={9} />
         <text className="t-title" x={w - END + 34} y={y - 2}>
           {t.title}

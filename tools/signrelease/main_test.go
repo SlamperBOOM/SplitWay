@@ -10,6 +10,46 @@ import (
 	"splitway/internal/selfupdate"
 )
 
+func TestSignLinuxRelease(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	const version = "1.2.3"
+	const tag = "v" + version
+	raw := []byte("synthetic package")
+	file := selfupdate.DebianFile(version)
+	if err = os.WriteFile(filepath.Join(dir, file), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	seed := base64.StdEncoding.EncodeToString(priv.Seed())
+	if signPackage(dir, tag, "linux-arm64", seed, pub) == nil || signPackage(dir, tag, "windows-amd64", seed, pub) == nil {
+		t.Fatal("wrong platform")
+	}
+	if err = signPackage(dir, tag, "linux-amd64", seed, pub); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile(filepath.Join(dir, selfupdate.DebianManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := os.ReadFile(filepath.Join(dir, selfupdate.DebianManifest+".sig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := selfupdate.VerifyDebian(pub, doc, sig, version)
+	if err != nil || m.File != file || m.Size != int64(len(raw)) {
+		t.Fatal("invalid Linux manifest")
+	}
+	if _, err = selfupdate.Verify(pub, doc, sig, version); err == nil {
+		t.Fatal("Linux metadata accepted for Windows")
+	}
+	if _, err = os.Stat(filepath.Join(dir, "update.json")); !os.IsNotExist(err) {
+		t.Fatal("unexpected Windows metadata")
+	}
+}
+
 func TestSignRelease(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -33,11 +73,11 @@ func TestSignRelease(t *testing.T) {
 		{"v01.2.3", key, pub},
 		{"v1.2.3-beta", key, pub},
 	} {
-		if sign(dir, invalid.tag, invalid.seed, invalid.pin) == nil {
+		if signPackage(dir, invalid.tag, "windows-amd64", invalid.seed, invalid.pin) == nil {
 			t.Fatal("signed invalid release")
 		}
 	}
-	if err := sign(dir, "v1.2.3", key, pub); err != nil {
+	if err := signPackage(dir, "v1.2.3", "windows-amd64", key, pub); err != nil {
 		t.Fatal(err)
 	}
 	read := func(name string) []byte {

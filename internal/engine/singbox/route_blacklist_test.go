@@ -16,8 +16,14 @@ import (
 	"splitway/internal/rules"
 )
 
-// goldenRuleDir is the rule-set directory in golden configs (production: the service work dir).
-const goldenRuleDir = `C:\ProgramData\Splitway\run`
+// Keep the checked-in Windows fixtures, but exercise the same compiler and
+// absolute-path validation on POSIX test hosts.
+var goldenRuleDir = func() string {
+	if filepath.Separator == '\\' {
+		return `C:\ProgramData\Splitway\run`
+	}
+	return "/run/splitway"
+}()
 
 var lanDNS = addrs("192.168.1.1")
 

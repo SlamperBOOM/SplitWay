@@ -100,6 +100,7 @@ func (s *Store) publishRestore(keys *Secrets, added map[string]map[string]string
 		}
 	}
 	stage := New(s.snapshotDir(j.Next))
+	stage.DocumentKey = s.DocumentKey
 	if err := build(stage); err != nil {
 		return err
 	}

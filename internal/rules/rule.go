@@ -29,8 +29,11 @@ type Rule struct {
 }
 
 // Key identifies a rule for duplicate detection: equal keys are equal normalized rules.
-// App paths compare case-insensitively, like Windows paths. Source is not part of it.
+// Windows app paths compare case-insensitively. Source is not part of it.
 func (r Rule) Key() string {
+	if r.Kind == App && IsUnixApp(r.Value) {
+		return string(r.Kind) + ":" + r.Value
+	}
 	return string(r.Kind) + ":" + strings.ToLower(r.Value)
 }
 

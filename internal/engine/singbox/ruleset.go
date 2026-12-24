@@ -24,6 +24,7 @@ type headless struct {
 	IPCIDR           []string `json:"ip_cidr,omitempty"`
 	Domain           []string `json:"domain,omitempty"`
 	DomainSuffix     []string `json:"domain_suffix,omitempty"`
+	ProcessPath      []string `json:"process_path,omitempty"`
 	ProcessPathRegex []string `json:"process_path_regex,omitempty"`
 }
 

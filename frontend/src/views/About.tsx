@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, linux } from "../api";
 import { t } from "../i18n";
 
 const icon = new URL("../../../tools/mkicon/app.svg", import.meta.url).href;
@@ -26,7 +26,7 @@ export function About() {
       <div className="about-brand">
         <img src={icon} width={56} height={56} alt="" />
         <div>
-          <h3>Splitway</h3>
+          <h3>{linux ? "SplitWay" : "Splitway"}</h3>
           <span className="muted" aria-live="polite">
             {version === "" ? t("about.unknownVersion") : t("about.version", { version: version ?? "…" })}
           </span>

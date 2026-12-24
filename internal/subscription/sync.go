@@ -51,6 +51,8 @@ type Service struct {
 	Fetch     func(ctx context.Context, url string) ([]byte, http.Header, error)
 	Connected func() string // the profile of the live session, "" when disconnected
 	Now       func() time.Time
+	// Accept is optional. A platform may require stricter transport settings.
+	Accept func(profile.Parsed) bool
 
 	mu sync.Mutex // the subscriptions document and the profile changes of a refresh
 }
@@ -153,8 +155,24 @@ func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Su
 	}
 	body, h, err := s.Fetch(ctx, secret["url"])
 	var c Content
+	var unavailable []profile.Parsed
 	if err == nil {
 		c, err = Parse(body, h)
+	}
+	if err == nil && s.Accept != nil {
+		usable := make([]profile.Parsed, 0, len(c.Profiles))
+		for _, p := range c.Profiles {
+			if s.Accept(p) {
+				usable = append(usable, p)
+			} else {
+				unavailable = append(unavailable, p)
+				c.Rejected = append(c.Rejected, Rejected{Name: string(p.Protocol), Reason: "unsupported transport or TLS settings"})
+			}
+		}
+		c.Profiles = usable
+		if len(usable) == 0 {
+			err = &FetchError{Reason: ReasonRejected, Msg: "no supported transport or TLS settings"}
+		}
 	}
 
 	s.mu.Lock()
@@ -182,7 +200,7 @@ func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Su
 		cur.LastErrorCode, cur.LastError = fe.Code(), fe.Msg
 		return Subscription{}, errors.Join(fe, s.save(subs))
 	}
-	pending, err := s.apply(id, c.Profiles, approved)
+	pending, err := s.apply(id, c.Profiles, unavailable, approved)
 	if err != nil {
 		cur.LastError = "the profiles could not be stored"
 		var change *profile.TLSChange
@@ -206,7 +224,7 @@ func (s *Service) RefreshConfirmed(ctx context.Context, id, approved string) (Su
 
 // apply matches the subscription's stored profiles with incoming and stores the difference. It
 // returns the profiles kept only because they are connected. Called with s.mu held.
-func (s *Service) apply(id string, incoming []profile.Parsed, approved string) (pending []string, err error) {
+func (s *Service) apply(id string, incoming, unavailable []profile.Parsed, approved string) (pending []string, err error) {
 	ps, err := s.Profiles.List()
 	if err != nil {
 		return nil, err
@@ -237,6 +255,18 @@ func (s *Service) apply(id string, incoming []profile.Parsed, approved string) (
 			update[ids[0]], byKey[k] = in, ids[1:]
 		} else {
 			add = append(add, in)
+		}
+	}
+	// A provider can publish a mixed list. An incompatible replacement
+	// must not delete an existing, usable profile or change its settings.
+	for _, in := range unavailable {
+		settings, err := json.Marshal(in.Settings)
+		if err != nil {
+			return nil, err
+		}
+		k := key(profile.Profile{Protocol: in.Protocol, Settings: settings}, in.Secrets)
+		if ids := byKey[k]; len(ids) > 0 {
+			byKey[k] = ids[1:]
 		}
 	}
 	connected := ""

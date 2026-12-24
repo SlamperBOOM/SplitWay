@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+policy=/usr/lib/splitway/splitway-webkit.apparmor
+link=/etc/apparmor.d/splitway-webkit
+if [ "$1" = remove ] && [ "$(readlink "$link" || true)" = "$policy" ]; then
+    if command -v aa-enabled >/dev/null 2>&1 && aa-enabled --quiet; then
+        apparmor_parser -R "$policy" || true
+    fi
+    unlink "$link"
+fi
+if [ -d /run/systemd/system ]; then
+    case "$1" in
+        remove|deconfigure|upgrade)
+            systemctl stop splitway.socket splitway.service
+            if [ "$1" = remove ]; then
+                systemctl disable --now splitway-update.socket
+                systemctl disable splitway.socket
+                # An explicit uninstall is also an explicit end to protection.
+                # Never remove a table without our output chain.
+                if /usr/sbin/nft -n list table inet splitway_guard 2>/dev/null | grep -Eq '^[[:space:]]*chain owner_[0-9]+ [{]'; then
+                    /usr/sbin/nft delete table inet splitway_guard
+                fi
+            fi
+            ;;
+    esac
+fi

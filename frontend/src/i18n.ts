@@ -15,6 +15,26 @@ export const en = {
   "app.starting": "Starting the VPN service…",
   "app.noRights": "Your account doesn’t have permission to manage the VPN service.",
   "app.serviceDown": "Start the VPN service to connect.",
+  "linux.access": "Ask your administrator to add you to the splitway group. Sign out of your desktop session and sign back in to apply the change.",
+  "linux.socket": "SplitWay cannot reach the VPN service. Ubuntu may ask for permission to start it.",
+  "linux.protected": "If the VPN drops, the kill switch blocks all users until reconnection or manual disconnect.",
+  "linux.unprotected": "If the VPN drops, traffic may go directly.",
+  "linux.blocked": "The kill switch is blocking internet access for all users on this computer. Closing SplitWay keeps the block in place.",
+  "linux.blockedTitle": "Internet access blocked",
+  "linux.unlock": "Remove block",
+  "linux.unlockTitle": "Allow internet access without VPN?",
+  "linux.unlockWarning": "All users and applications on this computer will be able to connect directly. Your profile settings will stay the same.",
+  "linux.missing": "Unavailable applications in this policy: {n}. Restore them or remove their rules before connecting.",
+  "linux.removeMissing": "Remove unavailable apps…",
+  "linux.removeTitle": "Remove application rules?",
+  "linux.removeHint": "These rules will be removed from “{name}”. The files on disk will stay unchanged.",
+  "err.LINUX_BUSY": "Disconnect before editing profiles or rules.",
+  "err.LINUX_SECRET": "Secret Service is locked or unavailable. Unlock your desktop keyring and try again.",
+  "err.LINUX_IN_USE": "Another VPN session is active. End that session before connecting.",
+  "err.LINUX_LOCKED": "The user who started the protected VPN session must remove the block before reconnecting.",
+  "err.LINUX_LAN": "The kill switch blocks direct access to this local address.",
+  "err.LINUX_FIREWALL": "SplitWay could not verify the firewall rules. Check the VPN service before using the network.",
+  "err.LINUX_APP": "Check application rules for unavailable files. Choose an ELF executable under /usr, /opt, /bin or /sbin. Scripts and .desktop launchers are unsupported.",
   "app.startService": "Start service",
   "app.startTimeout": "The service did not start within 30 seconds.",
 
@@ -516,6 +536,26 @@ export const ru: Record<Key, string> = {
   "app.starting": "Запуск службы VPN…",
   "app.noRights": "У вашей учётной записи нет прав на управление службой VPN.",
   "app.serviceDown": "Запустите службу VPN, чтобы подключиться.",
+  "linux.access": "Попросите администратора добавить вашу учётную запись в группу splitway. Затем выйдите из сеанса Linux и войдите снова.",
+  "linux.socket": "SplitWay не может связаться со службой VPN. При запуске службы Ubuntu может запросить пароль администратора.",
+  "linux.protected": "При обрыве VPN защита блокирует интернет у всех пользователей до переподключения или ручного отключения.",
+  "linux.unprotected": "При обрыве VPN трафик может пойти напрямую.",
+  "linux.blocked": "Kill switch заблокировал интернет для всех пользователей компьютера. Если закрыть SplitWay, блокировка сохранится.",
+  "linux.blockedTitle": "Интернет заблокирован",
+  "linux.unlock": "Снять блокировку",
+  "linux.unlockTitle": "Разрешить доступ в интернет без VPN?",
+  "linux.unlockWarning": "Все пользователи и приложения на компьютере смогут выходить в интернет напрямую. Настройки профиля сохранятся.",
+  "linux.missing": "Недоступных программ в этой политике — {n}. Перед подключением восстановите их или удалите правила для них.",
+  "linux.removeMissing": "Убрать недоступные…",
+  "linux.removeTitle": "Удалить правила для программ?",
+  "linux.removeHint": "Из политики «{name}» будут удалены правила для этих программ. Файлы на диске останутся без изменений.",
+  "err.LINUX_BUSY": "Перед изменением профилей или правил отключите VPN.",
+  "err.LINUX_SECRET": "Служба Secret Service заблокирована или недоступна. Разблокируйте связку ключей и повторите попытку.",
+  "err.LINUX_IN_USE": "Другой сеанс VPN уже активен. Завершите его перед подключением.",
+  "err.LINUX_LOCKED": "Снять блокировку может пользователь, который запустил защищённый сеанс VPN. Затем можно подключиться снова.",
+  "err.LINUX_LAN": "Kill switch блокирует прямой доступ к этому локальному адресу.",
+  "err.LINUX_FIREWALL": "SplitWay не удалось проверить правила сетевого фильтра. Перед выходом в сеть проверьте службу VPN.",
+  "err.LINUX_APP": "Проверьте доступность программ в правилах. Выберите исполняемый файл ELF из /usr, /opt, /bin или /sbin. Скрипты и ярлыки .desktop не поддерживаются.",
   "app.startService": "Запустить службу",
   "app.startTimeout": "Служба не запустилась за 30 секунд.",
 
@@ -999,6 +1039,94 @@ export type Language = "system" | "en" | "ru";
 export type Lang = "en" | "ru";
 
 const tables: Record<Lang, Record<Key, string>> = { en, ru };
+let linuxStrings = false;
+
+// Keep the existing screens and translation keys. Both languages must cover
+// the same platform-specific instructions.
+export function setLinuxStrings() {
+  const overrides = {
+    "app.serviceStopped": "Service unavailable",
+    "app.releaseInstallWarning": "Disconnect the VPN first. Ubuntu will ask for permission to install the signed package. Reopen SplitWay after installation.",
+    "app.releaseInstalled": "SplitWay {version} installed. Quit and reopen the app.",
+    "about.description": "VPN client for Linux. Choose which sites and applications use the VPN and which connect directly.",
+    "help.trouble1": "Check that splitway.socket is running, your account is in the splitway group and the desktop keyring is unlocked.",
+    "help.connect2": "Closing the window keeps the app in the tray. Reopen SplitWay from the applications menu if the desktop hides the tray icon.",
+    "help.rules2": "In Rules, choose a policy and add sites, address ranges or application paths. Select that policy in one or more profiles.",
+    "help.local": "LAN traffic goes directly, except for VPN subnets, DNS and whitelisted destinations. A protected outage blocks traffic until the VPN recovers or you disconnect.",
+    "policy.fileNotFound": "Unavailable",
+    "policy.missingTitle": "The application is missing or the executable has changed.",
+    "status.checkLabel": "Domain, IP address or absolute application path to check",
+    "status.checkPlaceholder": "example.org, 192.0.2.1 or /usr/bin/curl",
+    "policy.appHint": "Choose an installed executable in /usr or /opt. SplitWay matches its full path and case. A symbolic link resolves to the original file.",
+    "find.useApp": "Select a Linux executable or enter its full path.",
+    "find.placeholder": "Domain, IP, CIDR or /usr/bin/…",
+    "profiles.ksTitle": "Block internet access for everyone on this computer if the VPN drops",
+    "add.keysStay": "Profiles are encrypted using your desktop keyring.",
+    "settings.startWithWindows": "Start at sign-in",
+    "settings.startWithWindowsHint": "Open SplitWay in the background when you sign in to Linux.",
+    "settings.keepRunningHint": "Leave SplitWay running in the background when you exit with a VPN connection. Disconnect to stop the session.",
+    "settings.showNotifications": "Show desktop notifications",
+    "settings.showNotificationsHint": "Allow SplitWay notifications in your desktop settings.",
+    "settings.sampleHint": "The sample ignores category filters. Desktop notification settings still apply.",
+    "settings.sampleSent": "Sent to the desktop. If you see no banner, check Do Not Disturb.",
+    "settings.langSystem": "System language",
+    "settings.backupExportHint": "Save your profiles, keys, policies and settings in a password-protected file.",
+    "share.admin": "Unlock your desktop keyring if prompted.",
+    "share.clipboardWarning": "A clipboard manager may save or sync the link.",
+    "share.denied": "Unlock the desktop keyring and try again.",
+    "err.NOTIFICATION_FAILED": "The desktop notification service did not respond.",
+    "err.NOTIFICATIONS_BLOCKED": "Allow notifications for SplitWay in desktop settings.",
+    "err.VERIFY_FAILED": "Could not verify the VPN. Check the server, routes and DNS settings.",
+    "err.PROFILE_INVALID": "Check the profile format and the server's TLS settings.",
+    "err.ENGINE_START_FAILED": "The VPN engine could not start. Check the profile and service.",
+    "err.DRIVER_MISSING": "Check that Linux provides /dev/net/tun.",
+    "err.INTERNAL": "Check that splitway.socket is active and the keyring is unlocked.",
+    "app.releaseReboot": "Restart SplitWay to use {version}.",
+  } satisfies Partial<Record<Key, string>>;
+  const translated: Record<keyof typeof overrides, string> = {
+    "app.serviceStopped": "Служба недоступна",
+    "app.releaseInstallWarning": "Сначала отключите VPN. Ubuntu запросит разрешение на установку подписанного пакета. После установки заново откройте SplitWay.",
+    "app.releaseInstalled": "Установлен SplitWay {version}. Закройте приложение через меню в трее и запустите снова.",
+    "about.description": "VPN-клиент для Linux. Вы выбираете, какие сайты и приложения используют VPN, а какие подключаются напрямую.",
+    "help.trouble1": "Проверьте, что сокет splitway.socket активен, ваша учётная запись входит в группу splitway, а связка ключей разблокирована.",
+    "help.connect2": "При закрытии окна приложение остаётся в трее. Если значок скрыт, откройте SplitWay снова из меню приложений.",
+    "help.rules2": "На вкладке «Правила» выберите политику и добавьте сайты, диапазоны адресов или пути к программам. Назначьте политику одному или нескольким профилям.",
+    "help.local": "Устройства в локальной сети доступны напрямую. Исключения составляют DNS, подсети VPN и адреса из белого списка. При обрыве связи защита блокирует трафик до восстановления VPN или ручного отключения.",
+    "policy.fileNotFound": "Недоступна",
+    "policy.missingTitle": "Программа недоступна или её исполняемый файл изменился.",
+    "status.checkLabel": "Домен, IP-адрес или полный путь к программе для проверки",
+    "status.checkPlaceholder": "example.org, 192.0.2.1 или /usr/bin/curl",
+    "policy.appHint": "Выберите исполняемый файл в /usr или /opt. Правило учитывает полный путь и регистр букв. Для символической ссылки используется путь к исходному файлу.",
+    "find.useApp": "Выберите исполняемый файл Linux или введите полный путь к нему.",
+    "find.placeholder": "Домен, IP, CIDR или /usr/bin/…",
+    "profiles.ksTitle": "Блокировать интернет для всех пользователей компьютера при обрыве VPN",
+    "add.keysStay": "Ключ шифрования профилей хранится в вашей связке ключей Linux.",
+    "settings.startWithWindows": "Запускать при входе в систему",
+    "settings.startWithWindowsHint": "При входе в Linux SplitWay запустится в фоновом режиме.",
+    "settings.keepRunningHint": "При выходе с активным VPN SplitWay продолжит работу в фоновом режиме. Чтобы завершить сеанс, отключите VPN.",
+    "settings.showNotifications": "Показывать уведомления",
+    "settings.showNotificationsHint": "Разрешите уведомления SplitWay в настройках рабочего стола.",
+    "settings.sampleHint": "Пробное уведомление учитывает настройки рабочего стола и игнорирует фильтры категорий.",
+    "settings.sampleSent": "Уведомление отправлено. Если баннер не появился, проверьте режим «Не беспокоить».",
+    "settings.langSystem": "Язык системы",
+    "settings.backupExportHint": "Сохраните профили, ключи, политики и настройки в файле с паролем.",
+    "share.admin": "Если система попросит, разблокируйте связку ключей.",
+    "share.clipboardWarning": "Менеджер буфера обмена может сохранить ссылку или отправить её на другие устройства.",
+    "share.denied": "Разблокируйте связку ключей и повторите попытку.",
+    "err.NOTIFICATION_FAILED": "Служба уведомлений рабочего стола не ответила.",
+    "err.NOTIFICATIONS_BLOCKED": "Разрешите уведомления SplitWay в настройках рабочего стола.",
+    "err.VERIFY_FAILED": "Не удалось проверить VPN. Проверьте сервер, маршруты и настройки DNS.",
+    "err.PROFILE_INVALID": "Проверьте формат профиля и настройки TLS на сервере.",
+    "err.ENGINE_START_FAILED": "Не удалось запустить VPN. Проверьте профиль и службу.",
+    "err.DRIVER_MISSING": "Убедитесь, что в системе есть устройство /dev/net/tun.",
+    "err.INTERNAL": "Проверьте, что сокет splitway.socket активен, а связка ключей разблокирована.",
+    "app.releaseReboot": "Перезапустите SplitWay, чтобы начать работу с версией {version}.",
+  };
+  tables.en = { ...en, ...overrides };
+  tables.ru = { ...ru, ...translated };
+  linuxStrings = true;
+}
+
 const plurals = { en: new Intl.PluralRules("en"), ru: new Intl.PluralRules("ru") };
 // Index of the form for a plural category: English one|other, Russian one|few|many (other = fractions).
 const formOf: Partial<Record<Intl.LDMLPluralRule, number>> = { one: 0, few: 1, many: 2, other: 1 };
@@ -1075,6 +1203,8 @@ export function errorText(code: string | undefined, msg: string): string {
   if (code === "BAD_REQUEST" && msg.startsWith("This backup is from an older version")) return t("err.BACKUP_OLDER");
   if (code === "SUBSCRIPTION_FETCH_FAILED") code = legacySubscriptionCode(msg);
   const key = `err.${code}` as Key;
+  // Linux session events carry only a code, including for English users.
+  if (linuxStrings && (!msg || code?.startsWith("LINUX_"))) return key in en ? t(key) : t("err.INTERNAL");
   if (code?.startsWith("SUBSCRIPTION_")) return key in en ? t(key) : t("err.SUBSCRIPTION_FETCH_FAILED");
   if (lang === "en" || !code || !(key in en)) return msg;
   return withDetail.has(code) && msg ? `${t(key)}: ${msg}` : t(key);

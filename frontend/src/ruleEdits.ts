@@ -1,6 +1,7 @@
 import type { Rule, RuleList } from "./api";
 
-export const ruleKey = (r: Rule) => `${r.kind}:${r.value.toLowerCase()}`;
+export const ruleKey = (r: Rule) =>
+  `${r.kind}:${r.kind === "app" && r.value.startsWith("/") ? r.value : r.value.toLowerCase()}`;
 
 // Both the stored list and the candidate have passed through rules.Normalize.
 export function hasRule(rules: Rule[], candidate: Rule): boolean {

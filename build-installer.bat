@@ -1,6 +1,6 @@
 @echo off
-rem Builds installer\out\SplitwaySetup.exe from a clean checkout.
-rem Usage: build-installer.bat [version]      (default from installer\build.ps1)
+rem Builds installer\out\SplitwaySetup-X.Y.Z.exe and the SplitwaySetup.exe update copy.
+rem Usage: build-installer.bat [version]      (default from installer\VERSION)
 setlocal
 set "SELF=%~nx0"
 rem Windows PowerShell 5.1 started from pwsh inherits pwsh's PSModulePath and loses Get-FileHash.

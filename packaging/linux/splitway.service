@@ -1,0 +1,33 @@
+[Unit]
+Description=SplitWay VPN service
+Requires=splitway.socket systemd-resolved.service
+After=splitway.socket systemd-resolved.service
+
+[Service]
+Type=exec
+Group=splitway-engine
+ExecStart=/usr/lib/splitway/splitwayd
+RuntimeDirectory=splitway
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStopPost=/usr/lib/splitway/splitwayd --recover
+UMask=0077
+KillMode=control-group
+TimeoutStopSec=15
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+# Reading /proc/<pid>/{exe,fd} identifies app sockets. Do not allow tracing.
+SystemCallFilter=~@debug process_vm_readv process_vm_writev pidfd_getfd open_by_handle_at
+SystemCallErrorNumber=EPERM
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+LockPersonality=yes

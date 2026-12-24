@@ -16,6 +16,13 @@ test("a substring or comment does not hide the add action", () => {
   assert.equal(hasRule([{ kind: "ip", value: "192.0.2.1" }], { kind: "cidr", value: "192.0.2.1" }), false);
 });
 
+test("Linux executable paths preserve case while Windows paths remain case-insensitive", () => {
+  const app = (value) => ({ kind: "app", value });
+  assert.equal(hasRule([app("/opt/Client/bin/App")], app("/opt/Client/bin/app")), false);
+  assert.equal(hasRule([app("/usr/bin/curl")], app("/usr/bin/curl")), true);
+  assert.equal(hasRule([app("C:\\Apps\\Tool.exe")], app("c:\\apps\\tool.exe")), true);
+});
+
 test("two rapid deletions use successive snapshots", async () => {
   const edits = new RuleEdits();
   const writes = [];

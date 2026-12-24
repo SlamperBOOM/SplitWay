@@ -1,0 +1,110 @@
+# Ubuntu 24.04 lacks the stock bubblewrap profile present in 26.04.
+# This policy only attaches to the installed, root-owned GUI. Neither
+# SplitWay nor a renderer gets namespace creation or mount capabilities.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile splitway /usr/bin/splitway flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+  include <abstractions/fonts>
+  include <abstractions/gtk>
+  include <abstractions/gnome>
+  include <abstractions/mesa>
+  include <abstractions/dbus>
+  include <abstractions/dbus-session>
+  include <abstractions/X>
+  include <abstractions/wayland>
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,
+  unix,
+  signal (receive),
+  signal (send) peer=splitway*,
+  / r,
+  /usr/{,**} r,
+  /usr/lib{,64}/** mr,
+  /etc/{,**} r,
+  /sys/{,**} r,
+  /opt/{,**} r,
+  /var/{,cache/,lib/} r,
+  /var/cache/fontconfig/** mr,
+  /run/{,user/,user/*/} r,
+  /run/splitway{,-update}.sock rw,
+  /run/dbus/system_bus_socket rw,
+  /run/systemd/resolve/** r,
+  /proc/{cpuinfo,meminfo,zoneinfo,stat,filesystems,self/status,sys/kernel/**} r,
+  owner /proc/@{pid}/{,**} r,
+  /dev/{null,tty,zero,dri/*} rw,
+  owner /run/qa-home/ rw,
+  /dev/ r,
+  /dev/shm/ r,
+  /tmp/ r,
+  /home/ r,
+  owner @{HOME}/ rw,
+  owner @{HOME}/** rwkl,
+  owner /{tmp,dev/shm,run/user/*,run/qa-home,run/qa-session}/** rwkl,
+  owner /{media,mnt}/** rwk,
+  /usr/bin/{splitway,secret-tool,systemctl} rix,
+  /usr/lib/x86_64-linux-gnu/webkitgtk-6.0/WebKit{Network,GPU}Process Px -> splitway-renderer,
+  # A separate, scrubbed execution domain only for WebKit's sandbox builder.
+  /usr/bin/bwrap Px -> splitway-webkit-wrap,
+}
+
+# No executable attachment. Only SplitWay's transition above reaches this
+# profile. The kernel grants no system capabilities to an ordinary user.
+profile splitway-webkit-wrap flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  userns,
+  capability sys_admin,
+  capability sys_chroot,
+  capability setgid,
+  capability setuid,
+  capability setpcap,
+  # Bring up lo in WebKit's private network namespace.
+  network netlink raw,
+  capability net_admin,
+  mount,
+  umount,
+  pivot_root,
+  dbus bus=session,
+  unix,
+  signal (receive),
+  signal (send) peer=splitway-webkit-wrap,
+  / r,
+  /{usr,etc,dev,sys,run,proc,tmp,home,var,opt,lib,lib64}/{,**} r,
+  /usr/{bin/bwrap,lib/**} mr,
+  /proc/@{pid}/{uid_map,gid_map,setgroups} rw,
+  owner /newroot/{,**} rwkl,
+  owner /{bindfile??????,.flatpak-info} rw,
+  owner /{tmp,run/user/*,run/qa-session,run/qa-home,dev/shm}/** rwkl,
+  owner @{HOME}/.{cache,local/share}/{webkitgtk*,WebKitGTK*,splitway*,wails*}/{,**} rwkl,
+  /dev/{null,zero} rw,
+  # Stack a second profile on the sandboxed children. This drops the
+  # namespace and mount permissions even with no_new_privs set.
+  /usr/{lib/x86_64-linux-gnu/webkitgtk-6.0/WebKit{Web,Network,GPU}Process,bin/xdg-dbus-proxy} ix -> &splitway-renderer,
+}
+
+profile splitway-renderer flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  unix,
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,
+  signal (receive),
+  signal (send) peer=splitway*,
+  dbus,
+  /run/dbus/system_bus_socket rw,
+  /.flatpak-info r,
+  / r,
+  /{usr,etc,dev,sys,run,proc,tmp,home,var,opt,lib,lib64}/{,**} r,
+  /usr/{bin/xdg-dbus-proxy,lib/**} mr,
+  owner /{tmp,run/user/*,run/qa-session,run/qa-home,dev/shm}/** rwkl,
+  owner @{HOME}/.{cache,local/share}/{webkitgtk*,WebKitGTK*,splitway*,wails*}/{,**} rwkl,
+  /dev/{null,zero,dri/*} rw,
+}

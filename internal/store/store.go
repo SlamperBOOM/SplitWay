@@ -20,7 +20,10 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // Writes are atomic (temp file + rename) and the previous version is kept as name.json.bak.
 type Store struct {
 	Dir string
-	mu  sync.Mutex
+	// DocumentKey optionally encrypts a whole document, including nested
+	// protocol options such as WebSocket paths. Nil preserves plain JSON.
+	DocumentKey func(name string) Protector
+	mu          sync.Mutex
 }
 
 // New returns a store rooted at dir.
@@ -53,6 +56,17 @@ func (s *Store) Save(name string, version int, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if key := s.documentKey(name); key != nil {
+		defer clear(data)
+		sealed, err := key.Protect(data)
+		if err != nil {
+			return err
+		}
+		data, err = json.Marshal(sealed)
+		if err != nil {
+			return err
+		}
 	}
 	b, err := json.MarshalIndent(envelope{SchemaVersion: version, Data: data}, "", "  ")
 	if err != nil {
@@ -118,20 +132,28 @@ func (s *Store) LoadVersion(name string, maxVersion int, v any) (version int, er
 	if err != nil {
 		return 0, err
 	}
-	version, err = loadFile(p, maxVersion, v)
+	key := s.documentKey(name)
+	version, err = loadFile(p, maxVersion, v, key)
 	if errors.Is(err, os.ErrNotExist) && p == filepath.Join(s.Dir, name+".json") {
 		return 0, nil
 	}
 	if err == nil || errors.Is(err, ErrUnsupportedVersion) {
 		return version, err
 	}
-	if bv, berr := loadFile(p+".bak", maxVersion, v); berr == nil {
+	if bv, berr := loadFile(p+".bak", maxVersion, v, key); berr == nil {
 		return bv, nil
 	}
 	return 0, fmt.Errorf("store: %s is corrupt and has no usable backup: %w", name, err)
 }
 
-func loadFile(p string, maxVersion int, v any) (int, error) {
+func (s *Store) documentKey(name string) Protector {
+	if s.DocumentKey == nil {
+		return nil
+	}
+	return s.DocumentKey(name)
+}
+
+func loadFile(p string, maxVersion int, v any, key Protector) (int, error) {
 	b, err := os.ReadFile(p) // #nosec G304 -- validated name
 	if err != nil {
 		return 0, err
@@ -145,6 +167,18 @@ func loadFile(p string, maxVersion int, v any) (int, error) {
 	}
 	if env.SchemaVersion > maxVersion {
 		return 0, fmt.Errorf("%w: file has %d, this build supports up to %d", ErrUnsupportedVersion, env.SchemaVersion, maxVersion)
+	}
+	if key != nil {
+		var sealed []byte
+		if err := json.Unmarshal(env.Data, &sealed); err != nil {
+			return 0, err
+		}
+		plain, err := key.Unprotect(sealed)
+		if err != nil {
+			return 0, err
+		}
+		defer clear(plain)
+		env.Data = plain
 	}
 	return env.SchemaVersion, json.Unmarshal(env.Data, v)
 }

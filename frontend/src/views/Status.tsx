@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, isProxy, message, on, protocolLabel, type Operation, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
+import { api, isProxy, linux, message, on, protocolLabel, type Operation, type ErrorInfo, type Explanation, type Policy, type Profile, type RuleList, type Status as SessionStatus } from "../api";
 import { errorText, t } from "../i18n";
 import { TrackPlan, type Track } from "./TrackPlan";
 import { TrafficChart } from "./TrafficChart";
@@ -19,12 +19,14 @@ interface Checked {
   result: Explanation;
 }
 
-// IPv4, IPv6 and CIDR look like addresses; a path to an .exe is an app; the rest, links included
-// (the service checks a link by its host), is a domain.
-const kindOf = (v: string): Kind =>
-  /^[\d.]+(\/\d+)?$|^[0-9a-f:]+:[0-9a-f:]*(\/\d+)?$/i.test(v) ? "ip" : !v.includes("://") && /[\\/].*\.exe$/i.test(v) ? "app" : "domain";
+const kindOf = (v: string): Kind => {
+  if (linux && v.startsWith("/")) return "app";
+  if (/^[\d.]+(\/\d+)?$|^[0-9a-f:]+:[0-9a-f:]*(\/\d+)?$/i.test(v)) return "ip";
+  return !v.includes("://") && /[\\/].*\.exe$/i.test(v) ? "app" : "domain";
+};
 
 interface Props {
+  networkBlocked: boolean;
   operation: Operation;
   status: SessionStatus;
   profiles: Profile[];
@@ -34,7 +36,7 @@ interface Props {
   onOpenProfiles: () => void;
 }
 
-export function Status({ operation, status, profiles, error, visible, onDismissError, onOpenProfiles }: Props) {
+export function Status({ networkBlocked, operation, status, profiles, error, visible, onDismissError, onOpenProfiles }: Props) {
   const busy = !!operation.kind;
   const stopping = operation.kind === "disconnect" || operation.kind === "cancel";
   const [actionError, setActionError] = useState<string>();
@@ -64,6 +66,12 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
 
   // The plan describes the running session's profile, else the picked one; refetch when Status comes back into view.
   const policyId = (running ? active : selected)?.policyId;
+  useEffect(() => {
+    if (linux) {
+      setShown(undefined);
+      setCheckError(undefined);
+    }
+  }, [selected?.id, policyId, visible]);
   useEffect(() => {
     if (!visible) return;
     if (!policyId) {
@@ -119,6 +127,7 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
   if (profiles.length === 0) {
     return (
       <div className="status-empty">
+        {linux && shownError && <p className="banner error" role="alert">{shownError}</p>}
         <h1>{t("common.noProfiles")}</h1>
         <p>{t("status.emptyText")}</p>
         <button onClick={onOpenProfiles}>{t("status.importProfile")}</button>
@@ -136,7 +145,6 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
   const vpn: Track = { title: t("plan.vpn"), note: "", look: "idle", heavy: false };
   const direct: Track = { title: t("plan.direct"), note: "", look: "ink", heavy: false };
   const policyNotes = () => {
-    // The local network always goes direct (004 FR-006).
     if (mode === "whitelist") return { v: list?.rules.length === 0 ? t("plan.noRulesVpn") : rules, d: t("plan.everythingElse") };
     if (mode === "off") return { v: t("plan.everything"), d: t("plan.localOnly") };
     return { v: t("plan.everythingElse"), d: `${rules}${t("plan.plusLocal")}` };
@@ -178,18 +186,20 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
   return (
     <div className="status">
       <div className="state-bar">
-        <span className={`lamp lamp-${lamp}`} aria-hidden="true" />
+        <span className={`lamp lamp-${networkBlocked ? "blocked" : lamp}`} aria-hidden="true" />
         <div className="state-text" role="status">
-          <h1>{t(`state.${label}`)}</h1>
-          <p>
-            <span className="state-sub" title={subtitle}>
-              {subtitle}
-            </span>
-            <span className="ks-inline">
-              <span className={`lamp small lamp-${killSwitch ? "go" : "off"}`} aria-hidden="true" />
-              {killSwitch ? t("status.ksOn") : t("status.ksOffShort")}
-            </span>
-          </p>
+          <h1>{networkBlocked ? t("linux.blockedTitle") : t(`state.${label}`)}</h1>
+          {!networkBlocked && (
+            <p>
+              <span className="state-sub" title={subtitle}>
+                {subtitle}
+              </span>
+              <span className="ks-inline">
+                <span className={`lamp small lamp-${killSwitch ? "go" : "off"}`} aria-hidden="true" />
+                {killSwitch ? t("status.ksOn") : t("status.ksOffShort")}
+              </span>
+            </p>
+          )}
         </div>
         <div className="state-actions">
           <select aria-label={t("common.profile")} value={selected?.id} onChange={(e) => setChosen(e.target.value)} disabled={busy}>
@@ -199,12 +209,12 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
               </option>
             ))}
           </select>
-          {!onActive && !connecting && !stopping && selected && (
+          {!networkBlocked && !onActive && !connecting && !stopping && selected && (
             <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || s === "Reconnecting"}>
               {t("common.connect")}
             </button>
           )}
-          {(running || connecting || stopping) && (
+          {!networkBlocked && (running || connecting || stopping) && (
             <button
               className={onActive || connecting ? undefined : "secondary"}
               onClick={() => void act(() => (s === "Reconnecting" ? api.cancelReconnect() : api.disconnect()))}
@@ -249,7 +259,7 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
         </div>
       )}
 
-      <TrackPlan motion={motion} vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />
+      {!networkBlocked && <TrackPlan motion={motion} vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />}
 
       <form
         className="check"
@@ -282,7 +292,7 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
         {checkError && <p className="err">{checkError}</p>}
         {shown && !checkError && (
           <p>
-            <strong>{shown.kind === "app" ? shown.value.split(/[\\/]/).pop() : shown.value}</strong>{" "}
+            <strong style={linux ? { overflowWrap: "anywhere" } : undefined}>{!linux && shown.kind === "app" ? shown.value.split(/[\\/]/).pop() : shown.value}</strong>{" "}
             {shown.result.action === "tunnel" ? t("status.usesVpn") : t("status.goesDirect")}
             {shown.result.matchedRule ? (
               <>
@@ -301,12 +311,14 @@ export function Status({ operation, status, profiles, error, visible, onDismissE
         )}
       </div>
 
-      <TrafficChart
-        key={status.trafficEpoch ?? status.profileId}
-        state={s}
-        proxy={isProxy(active) || status.trafficEpoch ? status : undefined}
-        totals={s === "Connected" ? { down: status.bytesDown, up: status.bytesUp } : undefined}
-      />
+      {!networkBlocked && (
+        <TrafficChart
+          key={status.trafficEpoch ?? status.profileId}
+          state={s}
+          proxy={isProxy(active) || status.trafficEpoch ? status : undefined}
+          totals={s === "Connected" ? { down: status.bytesDown, up: status.bytesUp } : undefined}
+        />
+      )}
     </div>
   );
 }

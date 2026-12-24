@@ -2,6 +2,7 @@ package policy
 
 import (
 	"net/netip"
+	"slices"
 
 	"go4.org/netipx"
 
@@ -58,6 +59,23 @@ func BuildPlan(p Policy, list []rules.Rule, res rules.Resolutions) Plan {
 		plan.Prefixes = set.Prefixes()
 	}
 	return plan
+}
+
+// Captured adds private unicast ranges to a live whitelist's TUN coverage.
+// DNS may start returning private addresses after connect. Matching traffic
+// still goes through the VPN and unlisted LAN traffic takes the direct outbound.
+// Broadcast, multicast and link-local discovery remain directly reachable.
+func (p Plan) Captured(must []netip.Prefix) []netip.Prefix {
+	if p.Mode != rules.Whitelist {
+		return must
+	}
+	out := slices.Clone(must)
+	for _, prefix := range LocalRanges {
+		if prefix.Addr().IsPrivate() {
+			out = append(out, prefix)
+		}
+	}
+	return out
 }
 
 // Mandatory returns the union of the exit's networks, all its DNS addresses and

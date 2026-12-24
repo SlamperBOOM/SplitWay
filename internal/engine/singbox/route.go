@@ -67,6 +67,9 @@ func routeRules(p policy.Plan) []headless {
 
 // appRules is the content of the apps rule-set: the app rules alone.
 func appRules(p policy.Plan) []headless {
+	if len(p.Apps) > 0 && rules.IsUnixApp(p.Apps[0]) {
+		return []headless{{ProcessPath: p.Apps}}
+	}
 	var apps []string
 	for _, a := range p.Apps {
 		apps = append(apps, appRegex(a))

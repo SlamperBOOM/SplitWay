@@ -1,11 +1,18 @@
 ![Splitway](docs/splitway-banner.png)
 
-A Windows 11 VPN client for your own server or VPN provider. Choose which domains, IP ranges,
+A VPN client for Windows 11 and [Ubuntu Desktop](packaging/linux/README.md) for your own server or VPN provider. Choose which domains, IP ranges,
 and applications go through the VPN, and see why a target is routed that way.
 
-*По-русски:* клиент VPN для Windows 11 с раздельным туннелированием по доменам, IP-адресам и
+*По-русски:* клиент VPN для Windows 11 и [Ubuntu Desktop](packaging/linux/README.md) с раздельным туннелированием по доменам, IP-адресам и
 программам. [Руководство пользователя на русском](docs/user-guide.ru.md); интерфейс на русском
 и английском.
+
+## Ubuntu Desktop
+
+The Linux beta shares the React interface and profile formats with the Windows client. It targets
+Ubuntu 24.04 and 26.04 LTS on x86-64. [Linux setup and testing](packaging/linux/README.md) covers
+the Debian package, systemd service, Linux application rules and the single-file VM test.
+The Windows installer, system requirements and native integrations below apply to Windows.
 
 ## Features
 
@@ -46,7 +53,8 @@ and applications go through the VPN, and see why a target is routed that way.
 
 ## Install
 
-Run `SplitwaySetup.exe` from a GitHub release or a Windows installer workflow artifact.
+Run `SplitwaySetup-X.Y.Z.exe` from a GitHub release or a Windows installer workflow artifact.
+The release also contains the identical `SplitwaySetup.exe` for automatic updates.
 Windows SmartScreen may ask you to confirm because the installer is unsigned.
 
 - **Install** installs the app and service for everyone on this PC. Clear **Create a desktop
@@ -129,10 +137,29 @@ even when it reuses the same rules.
 
 ## Build from source
 
-On 64-bit Windows, run from a checkout with internet access:
+Both installer scripts take an optional `X.Y.Z` version. Without an argument they read
+[installer/VERSION](installer/VERSION). Use the same version on both platforms. Each component
+must be a decimal integer without leading zeros. Windows Installer limits the three components
+to 255, 255 and 65535 respectively. The following examples use `1.4.2`.
+
+### Ubuntu x86-64
+
+From the repository root, run the [Linux build script](build-installer.sh) as a regular user.
+
+```bash
+bash build-installer.sh 1.4.2
+```
+
+The script writes `installer/out/splitway_1.4.2_amd64.deb`. The package manager and the
+client's About page show the same version. See [Linux installation](packaging/linux/README.md)
+for dependencies, group membership and the separate QA runner.
+
+### Windows x64
+
+Run the [Windows build script](build-installer.bat) from a checkout with internet access.
 
 ```powershell
-.\build-installer.bat
+.\build-installer.bat 1.4.2
 ```
 
 The batch file reuses installed Go (the exact version in `go.mod`), Node.js 24.23.0 or later with
@@ -140,9 +167,9 @@ npm, Zig 0.15.2, and WiX 5.0.2 with its matching extensions. Zig compiles and te
 Windows DLL that restores focus to the installer after UAC approval. The client does not need
 Zig. If WiX needs to be installed, the script can use an existing .NET SDK with a compatible
 runtime. Missing tools go into a temporary directory that the script removes after the build.
-The script installs the frontend packages, fetches the pinned engines,
-and writes `installer/out/SplitwaySetup.exe`. The default version is **1.0.0**.
-Pass a version as the first argument to stamp the UI, service, update helper, MSI, and the installer bundle.
+The script installs the frontend packages, fetches the pinned engines and writes
+`installer/out/SplitwaySetup-1.4.2.exe` and the identical `installer/out/SplitwaySetup.exe`.
+It stamps the UI, service, update helper, MSI and installer bundle with the supplied version.
 
 Run `./tools/check.ps1` with `golangci-lint` on `PATH` to check the Go code, frontend types, and
 license notices.
@@ -180,13 +207,20 @@ access and no installer or release steps.
 The manual [installer workflow](.github/workflows/installer.yml) runs its own checks
 on the selected release revision. It records module matches separately from reachable
 vulnerabilities. A failed symbol scan, scanner error or failed check blocks packaging.
-The installer uses the exact Go patch version from [go.mod](go.mod) and checks the compiler
-metadata of the UI, service and update helper before WiX runs.
+Both installers use the exact Go patch version from [go.mod](go.mod). The Windows build
+checks the compiler metadata of the UI, service and update helper before WiX runs.
 
-Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions. Leave `tag`
-empty to get `SplitwaySetup.exe` as a workflow artifact, available for one day. Enter a tag such
-as `v1.0.0` on the default branch to prepare a draft with the installer, `update.json`
-and `update.json.sig`. Protect the `release` environment and configure its
+Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions.
+
+- Leave `tag` empty to build both installers with [installer/VERSION](installer/VERSION).
+  The two versioned artifacts are available for one day. This run creates no release.
+- To prepare a draft, select the default branch and enter a tag such as `v1.4.2`.
+  An existing tag must point to the selected commit. Both builds and package checks must
+  pass before signing. Review the draft before publishing.
+
+The draft contains both versioned installers and the Windows update copy. Each platform has
+its own signed update manifest, `update.json` for Windows and `update-linux-amd64.json` for Linux,
+each with a matching `.sig` file. Protect the `release` environment and configure its
 `SPLITWAY_UPDATE_SEED` secret (a Base64-encoded 32-byte Ed25519 seed). Pin the matching
 Base64 public key in [manifest.go](internal/selfupdate/manifest.go) before building the
 first trusted client. A missing or mismatched key blocks draft creation.

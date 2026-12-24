@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic, type UpdateAction, type UpdateProgress } from "./api";
+import { api, linux, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic, type UpdateAction, type UpdateProgress } from "./api";
 import { idle, SessionFeed } from "./traffic";
 import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
@@ -170,6 +170,49 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
   );
 }
 
+// The firewall outlives both the profile and this window. Only service.link
+// can clear the banner, even when UnlockNetwork returns successfully.
+function NetworkBlock() {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const close = () => {
+    if (!busy) setConfirm(false);
+  };
+  const unlock = async () => {
+    if (busy || !confirm) return;
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      await api.unlockNetwork();
+      setConfirm(false);
+    } catch (e) {
+      setFailure(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="banner error service-banner">
+      <span role="alert">{t("linux.blocked")}</span>
+      <button type="button" aria-haspopup="dialog" onClick={() => { setFailure(undefined); setConfirm(true); }}>
+        {t("linux.unlock")}
+      </button>
+      {confirm && (
+        <Window title={t("linux.unlockTitle")} onClose={close} width={480} foot={
+          <>
+            <button type="button" className="link" autoFocus disabled={busy} onClick={close}>{t("common.cancel")}</button>
+            <button type="button" aria-describedby="unlock-warning" disabled={busy} onClick={() => void unlock()}>{t("linux.unlock")}</button>
+          </>
+        }>
+          <p id="unlock-warning">{t("linux.unlockWarning")}</p>
+          {failure && <div className="banner error" role="alert">{failure}</div>}
+        </Window>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   useLang(); // a language change re-renders the whole window
   const [link, setLink] = useState<Link>({ up: false });
@@ -179,6 +222,7 @@ export function App() {
   const [session] = useState(() => new SessionFeed(setStatus));
   // lastError stays visible until the user dismisses it (data-model: Failed is transient).
   const [error, setError] = useState<string>();
+  const [startingService, setStartingService] = useState(false);
   const [startError, setStartError] = useState<string>();
   const [failover, setFailover] = useState<{ from: string; to: string }>();
   const [tab, setTab] = useState<Tab>("status");
@@ -213,8 +257,8 @@ export function App() {
       setProfiles(ps);
       setLanguage(set.language);
       setLoaded(true);
-    } catch {
-      /* the link banner explains an unreachable service */
+    } catch (e) {
+      if (linux && id === refreshId.current) setError(message(e));
     }
   }, [session]);
 
@@ -267,12 +311,12 @@ export function App() {
     };
     const offs = [
       on<Operation>("session.operation", updateOperation),
-      on("release.changed", refreshRelease),
-      on("release.opened", showActivatedRelease),
-      on<UpdateProgress>("release.progress", (next) => {
-        ++progressRevision;
-        setProgress(next);
-      }),
+        on("release.changed", refreshRelease),
+        on("release.opened", showActivatedRelease),
+        on<UpdateProgress>("release.progress", (next) => {
+          ++progressRevision;
+          setProgress(next);
+        }),
       on<Link>("service.link", updateLink),
       on<SessionState>("session.state", (e) => {
         if (lastLink && !lastLink.up) return;
@@ -292,6 +336,8 @@ export function App() {
     void api.operation().then(updateOperation, () => undefined);
     void api.link().then((l) => {
       if (active && !lastLink) updateLink(l);
+    }, () => {
+      if (linux && active && !lastLink) updateLink({ up: false, reason: "unavailable" });
     });
     refreshRelease();
     showActivatedRelease();
@@ -347,7 +393,8 @@ export function App() {
   }, [guide, tab, loaded, hasProfiles]);
 
   const ready = link.up && loaded;
-  const autoIntro = guide === "auto" && ready && !hasProfiles && tab === "status" && clipChecked && !clip && !releaseDialog;
+  const networkBlocked = linux && link.up && !!link.blocked;
+  const autoIntro = guide === "auto" && ready && !networkBlocked && !hasProfiles && tab === "status" && clipChecked && !clip && !releaseDialog;
   const showGuide = guide === "help" || guide === "intro" || autoIntro;
   const closeGuide = (target?: "status" | "profiles") => {
     if (guide !== "help") rememberIntro();
@@ -383,7 +430,7 @@ export function App() {
   return (
     <>
       <header className="topbar">
-        <span className="brand">Splitway</span>
+        <span className="brand">{linux ? "SplitWay" : "Splitway"}</span>
         <div role="tablist" aria-label={t("app.sections")} className="nav" onKeyDown={moveTab}>
           {tabs.map((id) => (
             <button
@@ -406,13 +453,14 @@ export function App() {
         </button>
       </header>
       <div className="global-notices">
+        {networkBlocked && <NetworkBlock />}
         {!link.up && link.starting && (
           <div className="banner warn service-banner" role="status">
             <span className="spinner" aria-hidden="true" />
             <span>{t("app.starting")}</span>
           </div>
         )}
-        {!link.up && !link.starting && (
+        {!linux && !link.up && !link.starting && (
           <div className="banner warn service-banner" role="status">
             <span>{link.reason === "INSUFFICIENT_RIGHTS" ? t("app.noRights") : t("app.serviceDown")}</span>
             {link.reason !== "INSUFFICIENT_RIGHTS" && (
@@ -467,11 +515,30 @@ export function App() {
         )}
       </div>
       <main>
+        {linux && !link.up && link.reason && (
+          <div className="status-empty" role="alert">
+            <h1>{t("app.serviceStopped")}</h1>
+            {link.reason === "access" ? <p>{t("linux.access")}</p> : (
+              <>
+                <p>{t("linux.socket")}</p>
+                <button type="button" disabled={startingService} onClick={() => {
+                  setStartingService(true);
+                  setStartError(undefined);
+                  void api.startService().catch((e) => setStartError(message(e))).finally(() => setStartingService(false));
+                }}>
+                  {t(startingService ? "app.starting" : "app.startService")}
+                </button>
+                {startError && <p className="muted">{startError}</p>}
+              </>
+            )}
+          </div>
+        )}
         {link.up && (
           <>
             {panel(
               "status",
               <Status
+                networkBlocked={networkBlocked}
                 operation={operation}
                 status={status}
                 profiles={profiles}
