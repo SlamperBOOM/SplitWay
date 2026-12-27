@@ -22,10 +22,15 @@ var (
 	clipCopy     = clipKernel.NewProc("RtlMoveMemory")
 )
 
-// The registered format contains a fixed marker only. It also protects a
-// restarted GUI, which has no saved sequence number.
-func shareClipboardFormat() uint {
-	name, _ := win.UTF16PtrFromString("SplitWay.SharedURI")
+const (
+	// A restarted GUI has no saved sequence number. Keep the marker as well.
+	sharedURIFormat = "SplitWay.SharedURI"
+	// Windows excludes the whole item from clipboard history and cloud sync.
+	excludeClipboardFormat = "ExcludeClipboardContentFromMonitorProcessing"
+)
+
+func registerClipboardFormat(format string) uint {
+	name, _ := win.UTF16PtrFromString(format)
 	id, _, _ := clipRegister.Call(uintptr(unsafe.Pointer(name))) //nolint:gosec // Win32 string argument
 	return uint(id)
 }
@@ -33,7 +38,7 @@ func shareClipboardFormat() uint {
 func sharedSequence() uint32 {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	format := shareClipboardFormat()
+	format := registerClipboardFormat(sharedURIFormat)
 	if format == 0 || !w32.OpenClipboard(0) {
 		return 0
 	}
@@ -50,7 +55,7 @@ func sharedSequence() uint32 {
 func readImportClipboard(saved uint32) string {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	format := shareClipboardFormat()
+	format := registerClipboardFormat(sharedURIFormat)
 	if format == 0 || !w32.OpenClipboard(0) {
 		return ""
 	}
@@ -99,6 +104,28 @@ func clipboardBlock(data []uint16) uintptr {
 	return h
 }
 
+type sharedClipboardBlocks struct {
+	exclusion, marker, text uintptr
+}
+
+// Never expose the URI unless Windows accepted both formats in the same
+// open clipboard. Zero each transferred handle so only our blocks are freed.
+func (b *sharedClipboardBlocks) publish(exclude, marker uint, set func(uint, uintptr) uintptr) bool {
+	if set(exclude, b.exclusion) == 0 {
+		return false
+	}
+	b.exclusion = 0
+	if set(marker, b.marker) == 0 {
+		return false
+	}
+	b.marker = 0
+	if set(w32.CF_UNICODETEXT, b.text) == 0 {
+		return false
+	}
+	b.text = 0
+	return true
+}
+
 func writeSharedClipboard(uri string) (written bool) {
 	data, err := win.UTF16FromString(uri)
 	if err != nil || uri == "" {
@@ -107,8 +134,9 @@ func writeSharedClipboard(uri string) (written bool) {
 	defer clear(data)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	format := shareClipboardFormat()
-	if format == 0 {
+	format := registerClipboardFormat(sharedURIFormat)
+	exclude := registerClipboardFormat(excludeClipboardFormat)
+	if format == 0 || exclude == 0 {
 		return false
 	}
 	// EmptyClipboard needs an actual owner for subsequent SetClipboardData.
@@ -118,16 +146,19 @@ func writeSharedClipboard(uri string) (written bool) {
 		return false
 	}
 	defer w32.DestroyWindow(owner)
-	marker, text := clipboardBlock([]uint16{1, 0}), clipboardBlock(data)
+	blocks := sharedClipboardBlocks{
+		exclusion: clipboardBlock([]uint16{1, 0}),
+		marker:    clipboardBlock([]uint16{1, 0}),
+		text:      clipboardBlock(data),
+	}
 	defer func() {
-		if marker != 0 {
-			_, _, _ = clipFree.Call(marker)
-		}
-		if text != 0 {
-			_, _, _ = clipFree.Call(text)
+		for _, h := range [...]uintptr{blocks.exclusion, blocks.marker, blocks.text} {
+			if h != 0 {
+				_, _, _ = clipFree.Call(h)
+			}
 		}
 	}()
-	if marker == 0 || text == 0 || !w32.OpenClipboard(owner) {
+	if blocks.exclusion == 0 || blocks.marker == 0 || blocks.text == 0 || !w32.OpenClipboard(owner) {
 		return false
 	}
 	defer func() {
@@ -135,13 +166,5 @@ func writeSharedClipboard(uri string) (written bool) {
 			written = false
 		}
 	}()
-	if !w32.EmptyClipboard() || w32.SetClipboardData(format, marker) == 0 {
-		return false
-	}
-	marker = 0
-	if w32.SetClipboardData(w32.CF_UNICODETEXT, text) == 0 {
-		return false
-	}
-	text = 0
-	return true
+	return w32.EmptyClipboard() && blocks.publish(exclude, format, w32.SetClipboardData)
 }

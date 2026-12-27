@@ -22,18 +22,18 @@ jobs:
       GOOS: windows
       GOARCH: amd64
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Require the default branch for signing
+      - name: Require the default branch for release manifests
         if: >-
           inputs.tag != '' &&
           (github.repository != 'SlamperBOOM/SplitWay' ||
            github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
         shell: pwsh
-        run: throw 'Only the default branch of SlamperBOOM/SplitWay can sign releases.'
+        run: throw 'Only the default branch of SlamperBOOM/SplitWay can sign update manifests.'
 
       - name: Resolve the installer version and check the release tag
         id: version
@@ -57,14 +57,18 @@ jobs:
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.23.0'
           package-manager-cache: false
+
+      - name: Test release safeguards and Windows lab fixtures without signing keys
+        shell: powershell
+        run: ./tests/lab/test-026.ps1
 
       - name: Prepare Windows checks
         shell: pwsh
@@ -100,7 +104,7 @@ jobs:
           govulncheck ./cmd/vpnsvc ./cmd/vpnui | Tee-Object "$env:RUNNER_TEMP/govulncheck-symbols.txt"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: govulncheck-Windows
@@ -118,8 +122,9 @@ jobs:
       VERSION: ${{ needs.checks.outputs.version }}
     outputs:
       sha256: ${{ steps.bundle.outputs.sha256 }}
+      size: ${{ steps.bundle.outputs.size }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -138,8 +143,9 @@ jobs:
             throw 'Windows update copy differs from the installer'
           }
           "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "size=$((Get-Item -LiteralPath $exe).Length)" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-Windows-${{ env.VERSION }}
           path: installer/out/SplitwaySetup-${{ env.VERSION }}.exe
@@ -158,14 +164,14 @@ jobs:
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.23.0'
           package-manager-cache: false
@@ -191,7 +197,7 @@ jobs:
           digest=$(sha256sum "$deb")
           echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-Linux-${{ env.VERSION }}
           path: installer/out/splitway_${{ env.VERSION }}_amd64.deb
@@ -209,11 +215,11 @@ jobs:
       VERSION: ${{ needs.checks.outputs.version }}
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
           cache: false
@@ -221,11 +227,11 @@ jobs:
       - name: Build release signer
         run: go build -mod=readonly -o "$RUNNER_TEMP/signrelease" ./tools/signrelease
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installers-Windows-${{ env.VERSION }}
           path: dist
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: installers-Linux-${{ env.VERSION }}
           path: dist
@@ -233,10 +239,12 @@ jobs:
       - name: Check both downloads and prepare the Windows update copy
         env:
           WINDOWS_SHA256: ${{ needs.build.outputs.sha256 }}
+          WINDOWS_SIZE: ${{ needs.build.outputs.size }}
           LINUX_SHA256: ${{ needs.linux.outputs.sha256 }}
         run: |
           test "$RELEASE_TAG" = "v$VERSION"
           exe="dist/SplitwaySetup-$VERSION.exe"
+          test "$(stat -c %s "$exe")" = "$WINDOWS_SIZE"
           deb="dist/splitway_${VERSION}_amd64.deb"
           printf '%s  %s\n' "$WINDOWS_SHA256" "$exe" "$LINUX_SHA256" "$deb" | sha256sum --check -
           test "$(dpkg-deb --field "$deb" Package)" = splitway
@@ -250,6 +258,16 @@ jobs:
         run: |
           "$RUNNER_TEMP/signrelease" -target windows-amd64 -tag "$RELEASE_TAG" -dir dist
           "$RUNNER_TEMP/signrelease" -target linux-amd64 -tag "$RELEASE_TAG" -dir dist
+
+      - name: Match the signed manifest and both Windows assets to the verified EXE
+        env:
+          WINDOWS_SHA256: ${{ needs.build.outputs.sha256 }}
+          WINDOWS_SIZE: ${{ needs.build.outputs.size }}
+        run: |
+          printf '%s  %s\n' "$WINDOWS_SHA256" dist/SplitwaySetup.exe \
+            "$WINDOWS_SHA256" "dist/SplitwaySetup-$VERSION.exe" | sha256sum --check -
+          jq -e --arg v "$VERSION" --arg digest "${WINDOWS_SHA256,,}" --argjson bytes "$WINDOWS_SIZE" \
+            '.version == $v and .file == "SplitwaySetup.exe" and .size == $bytes and .sha256 == $digest' dist/update.json
 
       - name: Create draft release
         env:

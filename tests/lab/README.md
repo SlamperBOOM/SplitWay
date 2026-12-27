@@ -248,6 +248,72 @@ Read the stage logs, including skipped checks and cleanup. Report what passed,
 what failed and what remains unverified. Keep the run IDs distinct when a focused
 rerun supplements an earlier run.
 
+## Windows security checks (026)
+
+Use the installed-client snapshot from [027–028](#run-the-automated-027-and-028-checks)
+with Splitway 1.4.270, automatic connection off, and the UI closed.
+The [clipboard probe](probe-026.go.in)
+runs the new Windows clipboard code in a separate process. The installed UI on
+this snapshot still uses the old code. No setup or release key is needed.
+
+[Host preparation](prepare-026.ps1) reads the original installed build record
+from `run\027-028\build.json` or `-InstalledBuildPath`. It compiles the probe
+using a Go test overlay, runs [synthetic tests](test-026.ps1) under Windows
+PowerShell 5.1 and verifies the kit in `run\026`. Skip preparation if the kit
+is already staged. A changed build needs its own record and matching snapshot.
+
+1. Use a disposable standalone Windows 11 x64 Hyper-V guest, signed in to
+   Explorer. Redirect drive D and disable RDP clipboard sharing. Use a test
+   account with Windows clipboard history enabled. Leave the guest clipboard
+   empty or holding only the exact command below. No second device is needed.
+2. Keep the host and guest VPNs off. The default check needs no VPN profile,
+   IPv6 route, service connection or packet capture.
+3. In elevated Windows PowerShell 5.1 as the signed-in user, run this once.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab\run\026\run-026.ps1' -VM -UseInstalled -LabRoot '\\tsclient\D\Projects\Vibecoded\CustomVPNClient-lab'
+```
+
+[The runner](run-026.ps1) defaults to `Clipboard`. The legacy `-Suite All` now
+also selects only the clipboard checks. It verifies the hashes of the two scripts
+and the probe before running it. It checks both synthetic links, the exclusion
+format, the SplitWay marker and import suppression. It simulates approval,
+denial and QR generation. The [history check](clipboard-026.ps1) compares the
+pasted text after the writer exits and removes only its own test entries.
+
+The local history must contain both controls (`SW026-START` and `SW026-END`)
+and neither synthetic link. A link in history or a cleanup error fails the
+run even if a control is missing. Cross-device sync is excluded from 026.
+The Windows clipboard exclusion format remains mandatory for both links.
+Use only synthetic data. The automated test simulates UAC and generates
+a QR image without opening the real dialogs.
+
+See `run\026\runs\<id>\report.json` and the stage logs. Exit codes are 0 for
+the selected checks passing, 1 for a failure including cleanup, and 2 for
+missing evidence such as a disabled history or an absent control.
+
+### Separate IPv6 task
+
+Only an explicit `-Suite IPv6` runs the [IPv6 check](network-026.ps1).
+Use one self-contained test `.ovpn` at the lab root, working IPv4 and IPv6 on
+both the physical connection and the VPN, Windows Firewall on and pktmon idle
+without filters. This check uses direct DNS controls, two IPv6 addresses of
+`www.cloudflare.com` and HTTPS requests to its trace endpoint. It verifies
+the service path, SHA-256, PID, IPC owner, version and installed binaries.
+
+The network check creates a temporary OpenVPN profile, whitelist
+and outbound firewall rule, stops only the verified service child, and follows
+Connected → Reconnecting → Connected with the kill switch on. A single
+file-backed capture spans connection through recovery. Positive controls
+include direct traffic, unique DNS lookups, tunnel socket addresses and
+distinct HTTPS exits. [Packet counts](packets-026.ps1) cover protected IPv6
+traffic and protected DNS over IPv4 and IPv6. No physical IPv6 route, missing
+controls or an unobservable tunnel leave the check incomplete.
+
+If capture ownership is lost, check `pktmon status` in the guest. The runner
+removes its temporary data, local captures and firewall rule. Service logs
+and the last profile reference may remain. Reset the snapshot after testing.
+
 ## Run the automated 027 and 028 checks
 
 Start with a clean, standalone Windows 11 x64 Hyper-V snapshot without Splitway.

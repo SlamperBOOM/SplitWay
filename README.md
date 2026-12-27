@@ -48,14 +48,16 @@ The Windows installer, system requirements and native integrations below apply t
 ## Requirements
 
 - Windows 11 x64.
-- Administrator rights once, to install the service.
+- Administrator approval to install the service, share access or export a backup with keys.
 - Your own VPN server or a provider's configuration: the client does not come with servers.
 
 ## Install
 
-Run `SplitwaySetup-X.Y.Z.exe` from a GitHub release or a Windows installer workflow artifact.
+Download `SplitwaySetup-X.Y.Z.exe` from [Releases](https://github.com/SlamperBOOM/SplitWay/releases).
 The release also contains the identical `SplitwaySetup.exe` for automatic updates.
-Windows SmartScreen may ask you to confirm because the installer is unsigned.
+The Windows installer is unsigned, so Windows may show **Unknown publisher**.
+Use the project's release page for the first installation. For later updates,
+SplitWay verifies the signed update manifest and checks the installer against it.
 
 - **Install** installs the app and service for everyone on this PC. Clear **Create a desktop
   shortcut** if you only want the Start menu shortcut.
@@ -75,7 +77,7 @@ takes precedence. Restarting SplitWay or opening its window keeps the same sched
 skipped versions and leaves the schedule unchanged.
 
 Install the first version with a trusted update key manually. With a trusted key and a signed
-release, choose **Download update** or enable **Download updates in the background**.
+update manifest, choose **Download update** or enable **Download updates in the background**.
 Background downloads are off by default and require automatic checks. The client requests
 the signed manifest and full installer from GitHub without sending VPN profiles or rules.
 It checks the Ed25519 signature, version, file size and SHA-256 before marking the installer
@@ -97,6 +99,22 @@ remain. **Update policies…** reopens the preview without a network request. A 
 preset has a note linking back to the catalog. Its rules stay active until disconnected.
 
 Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.ru.md)).
+
+## Transfer access on Windows
+
+Use **Copy subscription link** for the entire subscription or **Copy configuration**
+for one profile in it. The latter omits the subscription URL and local rules. Your
+provider may reuse credentials across servers. Choose **Show QR code** to display
+access without copying a link. Anyone with the link or a scan of the code can use it.
+
+Check the name and scope before you confirm. Windows requests administrator approval
+for the helper. Canceling either prompt or showing a QR code leaves the clipboard unchanged.
+Windows excludes links copied by SplitWay from clipboard history and cloud sync.
+Apps that read the current clipboard can still save the link. After pasting, overwrite
+it with harmless text. SplitWay skips its own copies when offering to import a profile.
+
+**Settings → Backup → Save…** requires elevated administrator rights to export this
+PC's keys. See the [transfer instructions](docs/user-guide.md#transfer-access).
 
 ## How it works
 
@@ -213,17 +231,20 @@ checks the compiler metadata of the UI, service and update helper before WiX run
 Run [Build installers](.github/workflows/installer.yml) manually in GitHub Actions.
 
 - Leave `tag` empty to build both installers with [installer/VERSION](installer/VERSION).
-  The two versioned artifacts are available for one day. This run creates no release.
+  The versioned artifacts are available for one day. This run needs no signing secrets.
 - To prepare a draft, select the default branch and enter a tag such as `v1.4.2`.
   An existing tag must point to the selected commit. Both builds and package checks must
-  pass before signing. Review the draft before publishing.
+  pass before the workflow signs the update manifests. Review the draft before publishing.
 
-The draft contains both versioned installers and the Windows update copy. Each platform has
-its own signed update manifest, `update.json` for Windows and `update-linux-amd64.json` for Linux,
-each with a matching `.sig` file. Protect the `release` environment and configure its
-`SPLITWAY_UPDATE_SEED` secret (a Base64-encoded 32-byte Ed25519 seed). Pin the matching
-Base64 public key in [manifest.go](internal/selfupdate/manifest.go) before building the
-first trusted client. A missing or mismatched key blocks draft creation.
+Restrict the GitHub **release** environment to the default branch and require review.
+Store `SPLITWAY_UPDATE_SEED` only in this environment. It is the Base64-encoded
+32-byte Ed25519 seed matching the public key in [manifest.go](internal/selfupdate/manifest.go).
+
+The release job checks the downloaded packages and copies the versioned Windows
+installer to `SplitwaySetup.exe`. It signs `update.json` and `update-linux-amd64.json`
+with Ed25519. Before creating the draft, it verifies both copies of the Windows
+installer against the build's SHA-256 and checks the version, file name, size and
+SHA-256 in the Windows manifest. Do not modify the files after signing.
 
 ## Service commands
 

@@ -13,9 +13,15 @@ so, offers **Start service**, and hides **Connect**.
 
 ## Install and remove
 
-Run `SplitwaySetup.exe` and confirm the administrator prompt. It installs the service
-and the window with everything they need for both protocols, and adds Splitway to the
-Start menu and, unless you untick **Create a desktop shortcut**, to the desktop. No separate
+Download the Windows installer only from [SplitWay releases](https://github.com/SlamperBOOM/SplitWay/releases).
+The installer is unsigned, so Windows may show **Unknown publisher**. For in-app
+updates, SplitWay verifies the Ed25519 signature on the update manifest, then
+checks the installer's version, size and SHA-256.
+
+Run `SplitwaySetup.exe` or the identical versioned EXE and approve the Windows prompt.
+It installs the service and the window with everything they need for both protocols,
+and adds Splitway to the Start menu. Leave **Create a desktop shortcut** selected
+to also add it to the desktop. No separate
 OpenVPN or AmneziaWG program is installed: the client carries its own copies, plus the OpenVPN
 network driver (ovpn-dco). No network adapter is added: see
 [Network adapters](#network-adapters). An OpenVPN or AmneziaWG program you installed yourself is
@@ -66,9 +72,9 @@ nothing installed.
 - **Clipboard**: when the window comes to the front and the clipboard holds a `vpn://` link or a
   config, a banner offers to import it. Nothing is sent before you press **Import**; **Dismiss**
   hides the offer for that clipboard content until the app restarts. **From clipboard**, or
-  Ctrl+V anywhere on Profiles outside a text field, imports the clipboard text at any time.
-- Keys and passwords are stored encrypted by Windows (DPAPI) and are readable only by the
-  service. They never appear in the window, in the profile list, or in the logs.
+  Ctrl+V on Profiles outside a text field, imports an external profile. SplitWay ignores its
+  own marked copies.
+- Windows encrypts stored keys and passwords with DPAPI. The profile list hides them.
 - You can rename and delete a profile, and switch its kill switch on or off.
 - **Latency**: **Check latency** measures every profile and shows the result next to the
   protocol. A VLESS, VMess, Trojan, Shadowsocks or Hysteria2 profile, and the connected profile,
@@ -89,8 +95,29 @@ refresh. Links it cannot run are listed with the reason. The subscription is ref
 provider's schedule (24 hours unless the provider says otherwise; after a failure, an hour later)
 and with **Refresh**. A refresh keeps each profile's name, policy and kill switch; profiles whose
 links are gone are removed, the connected one only after you disconnect. **Delete** removes the
-subscription and, if you leave the box ticked, its profiles. The link is stored encrypted like a
-password and is never shown again.
+subscription and, if you leave the box ticked, its profiles. Windows encrypts the stored link.
+
+### Transfer access
+
+On **Profiles**, open the menu for the item you want to share.
+
+- **Copy subscription link** copies the original HTTPS address with all its parameters.
+  Anyone with it can access the entire subscription.
+- **Copy configuration** on a profile in that subscription copies a single importable link
+  without the subscription address, other profiles or local rules. The provider may use
+  the same keys or passwords on several servers.
+- **Show QR code** grants the same access to anyone who scans it. Keep the screen private.
+  Press Esc to close the code or wait 60 seconds. If the code is too large, use the copy
+  command separately.
+
+Check the name and scope, confirm in SplitWay and approve the helper in Windows (UAC).
+Canceling in SplitWay skips UAC. Canceling either prompt or showing a QR code leaves
+the clipboard unchanged.
+
+After copying, paste the link in the destination app. Windows excludes this copy from
+clipboard history and cloud sync. Any app with access to the current clipboard can still
+read and save the link. Overwrite it with harmless text when done. The exclusion applies
+only to the copy made by SplitWay.
 
 ## Connecting
 

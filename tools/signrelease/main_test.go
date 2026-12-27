@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -91,6 +93,15 @@ func TestSignRelease(t *testing.T) {
 	m, err := selfupdate.Verify(pub, doc, sig, "1.2.3")
 	if err != nil || m.Size != int64(len(data)) || m.File != "SplitwaySetup.exe" {
 		t.Fatalf("signed metadata: %+v, %v", m, err)
+	}
+	// Exercise the client's size and SHA-256 checks on the final bundle.
+	if err := selfupdate.CopyVerified(t.Context(), bytes.NewReader(data), io.Discard, m, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, changed := range [][]byte{data[:len(data)-1], append(data, 0), []byte("other package")} {
+		if selfupdate.CopyVerified(t.Context(), bytes.NewReader(changed), io.Discard, m, nil) == nil {
+			t.Fatal("accepted a different installer after manifest signing")
+		}
 	}
 	if _, err := selfupdate.Verify(pub, append(doc, ' '), sig, "1.2.3"); err == nil {
 		t.Fatal("accepted reserialized manifest")

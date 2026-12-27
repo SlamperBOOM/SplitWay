@@ -1,0 +1,146 @@
+// Overlay for the Windows VM only. The test binary uses the production
+// clipboard writer and reader. It never requests elevation or reads real profiles.
+package main
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
+
+	"splitway/internal/ipc"
+	"splitway/internal/store"
+	"splitway/internal/subscription"
+)
+
+func fixture026(t *testing.T, scope, token string) (ipc.ShareTarget, string) {
+	t.Helper()
+	if len(token) != 32 || strings.Trim(token, "0123456789abcdef") != "" {
+		t.Fatal("invalid fixture ID")
+	}
+	target := ipc.ShareTarget{SubscriptionID: store.NewID()}
+	switch scope {
+	case "subscription":
+		return target, "https://example.invalid/splitway/" + token + "?a=1&b=%2B"
+	case "profile":
+		target.ProfileID = store.NewID()
+		return target, "vless://00000000-0000-4000-8000-000000000026@node.example.invalid:443?security=tls#SW026-" + token
+	default:
+		t.Fatal("unexpected scope")
+		return target, ""
+	}
+}
+
+func TestLab026Fixtures(t *testing.T) {
+	for _, scope := range []string{"subscription", "profile"} {
+		target, uri := fixture026(t, scope, strings.Repeat("a", 32))
+		if !validShareScope(scope, target) || (scope == "profile") != looksLikeProfile(uri) {
+			t.Fatal("wrong synthetic target")
+		}
+	}
+}
+
+// Run once per scope. The parent runner validates the VM, user and hash and
+// compares the pasted text independently after this process has exited.
+func TestLab026Clipboard(t *testing.T) {
+	if os.Getenv("SW026_GUEST") != "Hyper-V" {
+		t.Skip("requires run-026.ps1 in the disposable guest")
+	}
+	scope := os.Getenv("SW026_SCOPE")
+	target, uri := fixture026(t, scope, os.Getenv("SW026_TOKEN"))
+	const name = "SplitWay lab 026"
+	info := subscription.ShareInfo{Name: name, Revision: strings.Repeat("a", 64)}
+	call := func(method string, params, out any) error {
+		switch method {
+		case "share.describe", "share.preview":
+			if params != target {
+				t.Fatal("target changed")
+			}
+			*out.(*subscription.ShareInfo) = info
+		case "share.export":
+			p := params.(ipc.ShareExportParams)
+			if p.ShareTarget != target || p.Revision != info.Revision {
+				t.Fatal("approval changed")
+			}
+			out.(*ipc.ShareResult).URI = uri
+		default:
+			t.Fatal("unexpected operation")
+		}
+		return nil
+	}
+	v := &VPN{}
+	sequence := func() uintptr { n, _, _ := clipSequence.Call(); return n }
+	before := sequence()
+	if before == 0 {
+		t.Fatal("no control")
+	}
+	for _, step := range []struct{ kind, want string }{
+		{"cancel", "changed"}, {"uac-cancel", "canceled"}, {"denied", "denied"}, {"qr", "shown"}, {"copy", "copied"},
+	} {
+		action := "copy"
+		if step.kind == "qr" {
+			action = "qr"
+		}
+		r := v.prepareShare(target, action, scope, time.Now(), call)
+		if r.Status != "ready" || r.Scope != scope {
+			t.Fatal("invalid review")
+		}
+		if step.kind == "cancel" {
+			v.CancelShare(r.ID)
+		}
+		launch := func(a shareApproval) int {
+			if a.Scope != scope || a.Action != action || step.kind == "cancel" {
+				t.Fatal("unexpected launch")
+			}
+			switch step.kind {
+			case "uac-cancel":
+				return shareCanceled
+			case "denied":
+				return shareDenied
+			}
+			return shareWithConsent(a.ShareExportParams, call, func(_ string, value string) int {
+				if value != uri {
+					t.Fatal("wrong export")
+				}
+				if a.Action == "qr" {
+					img, err := shareImage(value, 512)
+					if err != nil {
+						t.Fatal("QR generation failed")
+					}
+					clear(img.Pix)
+					return shareShown
+				}
+				if !writeSharedClipboard(value) {
+					return shareWriteFailed
+				}
+				return shareCopied
+			})
+		}
+		if v.confirmShare(r.ID, time.Now(), launch, sharedSequence) != step.want {
+			t.Fatal("unexpected decision", step.kind)
+		}
+		if step.kind != "copy" && sequence() != before {
+			t.Fatal("unexpected clipboard change")
+		}
+	}
+	if v.sharedSeq == 0 || sequence() == before || v.ClipboardOffer() || (&VPN{}).ClipboardOffer() {
+		t.Fatal("clipboard origin check failed")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if !w32.OpenClipboard(0) {
+		t.Fatal("cannot read formats")
+	}
+	defer w32.CloseClipboard()
+	for _, name := range []string{"ExcludeClipboardContentFromMonitorProcessing", "SplitWay.SharedURI"} {
+		id := registerClipboardFormat(name)
+		if id == 0 || !w32.IsClipboardFormatAvailable(id) || w32.GetClipboardData(id) == 0 {
+			t.Fatal("required format missing")
+		}
+	}
+	fmt.Println("SW026-COPY-OK", scope)
+}
