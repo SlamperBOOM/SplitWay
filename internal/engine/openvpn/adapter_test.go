@@ -92,7 +92,7 @@ func newTestAdapter(t *testing.T, port int, userPass bool) (*Adapter, profile.Pr
 	// The test server lives in this test process instead of the fake engine.
 	a.managementOwner = func(net.Conn) (int, error) { return a.proc.PID(), nil }
 	a.EnsureAdapter = func(context.Context) error { return nil }
-	a.adapterExists = func() (bool, error) { return false, nil }
+	a.adapterExists = func(context.Context) (bool, error) { return false, nil }
 	a.renameProfile = nil
 	a.Resolve = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.5")}, nil
@@ -313,7 +313,7 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 		}
 		return nil
 	}
-	a.adapterExists = func() (bool, error) { return false, nil }
+	a.adapterExists = func(context.Context) (bool, error) { return false, nil }
 	ran := false
 	a.runTapctl = func(context.Context, string, ...string) error { ran = true; return nil }
 	if err := a.ensureAdapter(context.Background()); !errors.Is(err, engine.ErrIntegrity) || ran {
@@ -323,14 +323,14 @@ func TestEnsureAdapterVerifiesTapctl(t *testing.T) {
 	var args []string
 	a.runTapctl = func(_ context.Context, _ string, x ...string) error {
 		args = x
-		a.adapterExists = func() (bool, error) { return true, nil }
+		a.adapterExists = func(context.Context) (bool, error) { return true, nil }
 		return nil
 	}
 	if err := a.ensureAdapter(context.Background()); err != nil || strings.Join(args, " ") != "create --hwid ovpn-dco --name Splitway-OpenVPN" {
 		t.Fatalf("ensureAdapter: err %v, args %v", err, args)
 	}
 	args = nil
-	a.adapterExists = func() (bool, error) { return true, nil }
+	a.adapterExists = func(context.Context) (bool, error) { return true, nil }
 	if err := a.ensureAdapter(context.Background()); err != nil || args != nil {
 		t.Fatalf("existing adapter recreated: err %v, args %v", err, args)
 	}
@@ -346,7 +346,7 @@ type fakeTapctl struct {
 	calls   []string
 }
 
-func (f *fakeTapctl) list() (bool, error) {
+func (f *fakeTapctl) list(context.Context) (bool, error) {
 	if f.pending > 0 {
 		if f.pending--; f.pending == 0 {
 			f.present = f.want
@@ -401,7 +401,7 @@ func TestAdapterListErrorDoesNotCreateDevice(t *testing.T) {
 	f := &fakeTapctl{}
 	a := tapctlAdapter(t, f)
 	listError := errors.New("tapctl list failed")
-	a.adapterExists = func() (bool, error) { return false, listError }
+	a.adapterExists = func(context.Context) (bool, error) { return false, listError }
 	if err := a.ensureAdapter(context.Background()); !errors.Is(err, listError) || len(f.calls) != 0 {
 		t.Fatalf("ensureAdapter: err %v, tapctl calls %v", err, f.calls)
 	}
@@ -514,5 +514,18 @@ func TestPrepareResolvesCanonicalOpenVPNRemotes(t *testing.T) {
 	}
 	if resolved != "vpn.example.com" {
 		t.Fatal("adapter resolved stale remote metadata instead of the canonical configuration")
+	}
+}
+
+func TestReleaseCancelled(t *testing.T) {
+	a := tapctlAdapter(t, &fakeTapctl{present: true})
+	a.resetAdapter = func() error {
+		t.Fatal("cleared adapter after cancellation")
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := a.Release(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Release error %v, want cancellation", err)
 	}
 }

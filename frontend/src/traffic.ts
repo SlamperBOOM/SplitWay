@@ -70,7 +70,8 @@ export class SessionFeed {
     this.version++;
     this.latest = undefined;
     const { error, ...state } = event;
-    this.current = { ...idle, ...state, lastError: error ?? this.current?.lastError };
+    const previousError = this.current?.profileId === state.profileId ? this.current?.lastError : undefined;
+    this.current = { ...idle, ...state, lastError: error ?? previousError };
     this.publish(this.current);
   }
 

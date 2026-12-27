@@ -57,6 +57,15 @@ export function Status({ networkBlocked, operation, status, profiles, error, vis
   const shownError = actionError ?? error;
   const lastError = status.lastError && errorText(status.lastError.code, status.lastError.message);
 
+  // A failover or tray switch can change the active profile without a UI command.
+  useEffect(() => {
+    if (running) {
+      setChosen(undefined);
+      setShown(undefined);
+      setCheckError(undefined);
+    }
+  }, [running, status.profileId]);
+
   useEffect(() => on<ErrorInfo>("warning", (w) => setWarning(errorText(w.code, w.message))), []);
   useEffect(() => {
     if (s !== "Connected") return;
@@ -176,7 +185,7 @@ export function Status({ networkBlocked, operation, status, profiles, error, vis
   const subtitle = (() => {
     if (s === "Reconnecting") {
       const why = lastError ? `: ${lastError}` : "";
-      return `${t("status.attempt", { n: status.attempt })}${why}`;
+      return `${active ? `${active.name} · ` : ""}${t("status.attempt", { n: status.attempt })}${why}`;
     }
     if (running && active) return `${active.name} · ${protocolLabel(active)}${s === "Connected" ? ` · ${duration(status.startedAt)}` : ""}`;
     if (s === "Failed" && lastError) return lastError;
@@ -210,7 +219,7 @@ export function Status({ networkBlocked, operation, status, profiles, error, vis
             ))}
           </select>
           {!networkBlocked && !onActive && !connecting && !stopping && selected && (
-            <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || s === "Reconnecting"}>
+            <button onClick={() => void act(() => api.connect(selected.id))} disabled={busy || (linux && s === "Reconnecting")}>
               {t("common.connect")}
             </button>
           )}

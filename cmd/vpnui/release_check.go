@@ -141,6 +141,8 @@ type releaseState struct {
 	opened        *ReleaseOffer // most recent toast delivered to the dialog, even after "Later"
 	cancel        context.CancelFunc
 	offer         *ReleaseOffer
+	later         bool   // hide the banner until the next successful scheduled check
+	generation    uint64 // window opens, failed checks and manual requests do not advance it
 }
 
 func (r *releaseState) beginDownload(ctx context.Context, version string) (context.Context, error) {
@@ -262,6 +264,8 @@ func (r *releaseState) check(ctx context.Context, source updateSource, current s
 	if offer != nil && selfupdate.Stable(set.SkippedVersion) && !selfupdate.Newer(offer.Version, set.SkippedVersion) {
 		offer = nil
 	}
+	r.generation++
+	r.later = false
 	r.setOfferLocked(offer)
 	return true
 }
@@ -273,6 +277,7 @@ func (r *releaseState) stop() {
 		r.cancel()
 	}
 	r.disableAutoLocked()
+	r.later = false
 	r.offer = nil
 }
 

@@ -34,6 +34,17 @@ const (
 	updateCancelled   = "cancelled"
 )
 
+func (p UpdateProgress) inProgressOrReady(version string) bool {
+	if p.Version != version {
+		return false
+	}
+	switch p.Phase {
+	case updateChecking, updateDownloading, updateReady, updateInstalling, "installed", "reboot":
+		return true
+	}
+	return false
+}
+
 type downloadState struct {
 	mu             sync.Mutex
 	progress       UpdateProgress
@@ -56,7 +67,7 @@ func (d *downloadState) begin(ctx context.Context, version string) (context.Cont
 }
 
 func (d *downloadState) beginLocked(ctx context.Context, version string, background bool) (context.Context, bool) {
-	if d.closed || d.cancel != nil || d.progress.Phase == updateInstalling {
+	if d.closed || d.cancel != nil || d.progress.Phase == updateInstalling || d.progress.inProgressOrReady(version) {
 		return nil, false
 	}
 	ctx, d.cancel = context.WithCancel(ctx)

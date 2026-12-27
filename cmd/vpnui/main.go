@@ -23,6 +23,12 @@ func main() {
 		os.Exit(runShareHelper(os.Args[1:]))
 	}
 	var window *application.WebviewWindow
+	show := func() {
+		if window.IsMinimised() {
+			window.UnMinimise()
+		}
+		window.Show().Focus()
+	}
 	// Register the notification service before starting the pipe listener and update checks.
 	notifier := notifications.New()
 	vpn := &VPN{pipe: ipc.PipeName}
@@ -36,7 +42,7 @@ func main() {
 			// Opening the app again from Start shows the running instance.
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				if window != nil {
-					window.Show().Focus()
+					show()
 					go vpn.checkRelease(context.Background())
 				}
 			},
@@ -75,18 +81,16 @@ func main() {
 		window.Hide()
 		e.Cancel()
 	})
-	open := func() { window.Show().Focus(); go vpn.checkRelease(context.Background()) }
+	open := func() { show(); go vpn.checkRelease(context.Background()) }
+	openRelease := func() {
+		show()
+		vpn.notices.releaseOpened()
+	}
 	notifier.OnNotificationResponse(func(result notifications.NotificationResult) {
 		if !vpn.release.activateNotification(result, clientVersion) {
 			return
 		}
-		go func() {
-			if window.IsMinimised() {
-				window.UnMinimise()
-			}
-			window.Show().Focus()
-			vpn.notices.releaseOpened()
-		}()
+		go openRelease()
 	})
 
 	do := func(it TrayItem) {
@@ -100,6 +104,10 @@ func main() {
 			err = vpn.CancelReconnect()
 		case ActStartService:
 			err = vpn.StartService()
+		case ActUpdate:
+			if vpn.openTrayRelease(it.Arg, vpn.UpdateAction) {
+				openRelease()
+			}
 		case ActOpen:
 			open()
 		case ActQuit:
@@ -115,11 +123,19 @@ func main() {
 	tray.SetMenu(menu)
 	tray.OnClick(open)
 	draw := func(s Snapshot) {
-		renderTray(tray, menu, trayForSnapshot(s), do)
+		renderTray(tray, menu, vpn.trayForSnapshot(s), do)
+	}
+	// Both the service and the release checker can change the menu.
+	// Rebuild it on the UI thread from the latest state.
+	vpn.notices.refreshTray = func() {
+		application.InvokeAsync(func() { draw(vpn.Snapshot()) })
 	}
 	draw(Snapshot{Link: Link{Up: true}}) // "Disconnected" until the service answers
 	vpn.OnChange(func(prev, next Snapshot) {
-		draw(next)
+		vpn.notices.refreshTray()
+		if !prev.synced && next.synced {
+			vpn.notices.releaseOpened() // consume a toast clicked during startup
+		}
 		if prev.Settings.AutoDownload != next.Settings.AutoDownload {
 			if !vpn.Snapshot().Settings.AutoDownload {
 				vpn.release.mu.Lock()

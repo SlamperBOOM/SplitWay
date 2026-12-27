@@ -29,6 +29,10 @@ const (
 // is connected (FR-018).
 const failoverAfter = 3
 
+// SC-006 measures from the third failure, including teardown. Allow
+// the previous adapter's release to use up to one third of this window.
+const failoverWindow = 15 * time.Second
+
 // Deps are the manager's collaborators. Only Engine knows protocols (Constitution II).
 type Deps struct {
 	TunnelLookup     func(context.Context, engine.Exit, string) ([]netip.Addr, error)
@@ -115,6 +119,8 @@ type Manager struct {
 }
 
 type run struct {
+	deadline   time.Time    // first backup attempt only
+	handoff    bool         // keep protection across an engine change until the backup verifies
 	retryRoute func() error // owned by the session goroutine, after an unconfirmed rollback
 	cancel     context.CancelFunc
 	done       chan struct{}
@@ -142,6 +148,7 @@ type live struct {
 	plan      policy.Plan
 	edit      time.Time
 	profileID string
+	backupID  string
 	key       policyKey
 	list      []rules.Rule
 	pol       policy.Policy
@@ -377,22 +384,22 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	}
 	// release lets the newest engine remove what it keeps between reconnect attempts (003 US13).
 	var last engine.Adapter
-	release := func() {
-		rel, ok := last.(engine.Releaser)
+	release := func(parent context.Context, limit time.Duration) bool {
+		if rel, ok := last.(engine.Releaser); ok {
+			ctx, cancel := context.WithTimeout(parent, limit)
+			defer cancel()
+			if err := rel.Release(ctx); err != nil {
+				m.d.Log.Error("releasing the exit failed", "err", err)
+				return false
+			}
+		}
 		last = nil
-		if !ok {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := rel.Release(ctx); err != nil {
-			m.d.Log.Error("releasing the exit failed", "err", err)
-		}
+		return true
 	}
 	// end tears the session down, kill switch filters last so nothing leaks meanwhile, then reports.
 	end := func(t Trigger, e *ErrorInfo) {
 		teardown(false)
-		release()
+		release(context.Background(), 30*time.Second)
 		if err := r.cleanRoute(); err != nil {
 			e = errInfo(err, CodePolicyApplyFailed)
 		} else if err := m.d.RemoveProtection(); err != nil {
@@ -414,19 +421,38 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 	// everything stops and direct routing is restored (data-model.md).
 	keep := false
 	var pending time.Time
-	var pendingID string
+	var pendingID, backupID string
 	verifyFails := 0           // in a row, this outage
 	fails := 0                 // failed attempts in a row of the current profile, this outage
 	tried := map[string]bool{} // profiles this outage already failed over from (stops cycles)
 	warned := false            // the missing backup was reported this outage
 	for {
 		lv, err := m.connect(ctx, profileID, &exit, &pl, &last, !pending.IsZero(), r)
+		if ctx.Err() != nil { // the user disconnected, cancelled, or connected elsewhere
+			end(Disconnect, nil)
+			return
+		}
 		if err != nil {
+			deadline := time.Now().Add(failoverWindow)
 			switch {
-			case ctx.Err() != nil: // the user disconnected, cancelled, or connected elsewhere
-				end(Disconnect, nil)
-				return
-			case m.Status().State != Reconnecting:
+			case m.Status().State == Connecting:
+				// Only a connection failure with an opted-in backup enters the
+				// reconnect loop. The original request is not a retry.
+				if lv != nil && lv.backupID != "" && lv.backupID != profileID {
+					keep, backupID = lv.key.killSwitch, lv.backupID
+					if keep && pl == nil {
+						// No data plane yet: a failed handshake must not leave the
+						// machine unprotected throughout the retries.
+						if guardErr := m.protectStart(ctx, lv); guardErr != nil {
+							end(Fail, errInfo(guardErr, CodePolicyApplyFailed))
+							m.transition(ErrorPublished, nil)
+							return
+						}
+					}
+					teardown(keep)
+					m.transition(Drop, err)
+					continue
+				}
 				end(Fail, err)
 				m.transition(ErrorPublished, nil)
 				return
@@ -443,24 +469,27 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 				}
 			}
 			teardown(keep) // the kill switch filters stay between attempts (FR-023)
-			if fails++; fails >= failoverAfter {
-				if to, ok := m.failoverTarget(profileID, tried, &warned); ok {
-					tried[profileID], fails = true, 0
-					m.mu.Lock()
-					m.st.ProfileID = to
-					m.mu.Unlock()
-					m.d.Log.Warn("session failover", "from", profileID, "to", to)
-					release() // the old profile's engine is stopped (teardown above)
-					m.d.Publish("session.failover", FailoverEvent{From: profileID, To: to})
-					profileID = to
+			if fails++; fails >= failoverAfter && ctx.Err() == nil {
+				if to, ok := m.failoverTarget(profileID, backupID, tried, &warned); ok {
+					// Never race a pending device reset against the next engine.
+					if release(ctx, min(failoverWindow/3, time.Until(deadline))) {
+						tried[profileID], fails, verifyFails = true, 0, 0
+						r.deadline = deadline
+						r.handoff = r.handoff || keep || to.KillSwitch
+						profileID, backupID = to.ID, to.FailoverProfileID
+						err = nil // no delay or stale error from the primary
+					} else {
+						err = &ErrorInfo{Code: CodePolicyApplyFailed, Message: "Cannot release the previous VPN adapter."}
+					}
 				}
 			}
-			if !m.retry(ctx, r, err) {
+			if !m.retry(ctx, r, profileID, err) {
 				end(Disconnect, nil)
 				return
 			}
 			continue
 		}
+		r.handoff, backupID = false, lv.backupID
 		verifyFails, fails, warned = 0, 0, false
 		clear(tried)
 		m.transition(Ready, nil)
@@ -483,41 +512,61 @@ func (m *Manager) run(ctx context.Context, r *run, profileID string) {
 // failoverTarget returns the backup profile of id, unless it has none, it was already left
 // this outage (a cycle keeps retrying the current profile, US8 scenario 5), or it no longer
 // exists (reported once per outage).
-func (m *Manager) failoverTarget(id string, tried map[string]bool, warned *bool) (string, bool) {
+func (m *Manager) failoverTarget(id, backupID string, tried map[string]bool, warned *bool) (profile.Profile, bool) {
 	p, err := m.d.Profiles(id)
-	if err != nil || p.FailoverProfileID == "" || p.FailoverProfileID == id || tried[p.FailoverProfileID] {
-		return "", false
+	if err != nil || p.FailoverProfileID == id || tried[p.FailoverProfileID] {
+		return profile.Profile{}, false
 	}
-	if _, err := m.d.Profiles(p.FailoverProfileID); err != nil {
-		if !*warned {
-			*warned = true
-			m.warn(CodeFailoverMissing, "The backup profile no longer exists; retrying this profile.")
+	// Deleting a profile also clears references to it. Distinguish that
+	// from an explicit opt-out, but never follow a stale reference.
+	to := p.FailoverProfileID
+	if to == "" {
+		if backupID == "" || *warned {
+			return profile.Profile{}, false
 		}
-		return "", false
+		to = backupID
 	}
-	return p.FailoverProfileID, true
+	backup, err := m.d.Profiles(to)
+	if err != nil && !*warned {
+		*warned = true
+		m.warn(CodeFailoverMissing, "The backup profile no longer exists; retrying this profile.")
+	}
+	return backup, err == nil && p.FailoverProfileID != ""
 }
 
-// retry waits before the next reconnect attempt and publishes it; a network change cuts the
-// wait short. It returns false when the session was stopped meanwhile.
-func (m *Manager) retry(ctx context.Context, r *run, e *ErrorInfo) bool {
-	m.mu.Lock()
-	n := m.st.Attempt
-	m.mu.Unlock()
-	t := time.NewTimer(m.d.Pause(n))
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
+// retry waits before the next reconnect attempt on the same profile. A
+// network change cuts the wait short. Switching profiles skips it entirely.
+func (m *Manager) retry(ctx context.Context, r *run, id string, e *ErrorInfo) bool {
+	if e != nil {
+		m.mu.Lock()
+		n := m.st.Attempt
+		m.st.LastError = e // status must expose a failed backup even during back-off
+		m.mu.Unlock()
+		t := time.NewTimer(m.d.Pause(n))
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+		case <-r.net:
+		}
+	}
+	if ctx.Err() != nil {
 		return false
-	case <-t.C:
-	case <-r.net:
 	}
 	m.mu.Lock()
+	from := m.st.ProfileID
+	m.st.ProfileID = id
 	m.st.Attempt++
 	m.st.LastError = e
-	ev := StateEvent{State: Reconnecting, ProfileID: m.st.ProfileID, Attempt: m.st.Attempt, Error: e}
+	ev := StateEvent{State: Reconnecting, ProfileID: id, Attempt: m.st.Attempt, Error: e}
 	m.mu.Unlock()
-	m.d.Log.Warn("session", "state", Reconnecting, "attempt", ev.Attempt, "code", e.Code, "message", e.Message)
+	if id != from {
+		m.d.Log.Warn("session failover", "from", from, "to", id)
+		m.d.Publish("session.failover", FailoverEvent{From: from, To: id})
+	} else {
+		m.d.Log.Warn("session", "state", Reconnecting, "attempt", ev.Attempt, "code", e.Code, "message", e.Message)
+	}
 	m.d.Publish("session.state", ev)
 	return true
 }
@@ -704,7 +753,7 @@ func (m *Manager) protect(ctx context.Context, lv *live, plan policy.Plan, trans
 	}
 	return lv.eng.Protect(policy.Protection{
 		Mandatory:    must,
-		ProbeTargets: m.probeTargets(ctx),
+		ProbeTargets: m.probeTargets(ctx, lv.backupID),
 		ExitHasIPv6:  x.HasIPv6,
 		Transition:   transition,
 	})
@@ -760,12 +809,35 @@ func (m *Manager) resolved(ctx context.Context, lv *live) policy.Plan {
 	return policy.BuildPlan(lv.pol, lv.list, r.Snapshot())
 }
 
+// protectStart permits the new engine before it starts (the old filters
+// may only allow the old engine). No TUN or LAN traffic can be trusted
+// until the new exit's DNS and mandatory routes are known.
+func (m *Manager) protectStart(ctx context.Context, lv *live) error {
+	if lv.eng.Protect == nil {
+		return errors.New("missing exit protection")
+	}
+	return lv.eng.Protect(policy.Protection{
+		Mandatory:    policy.LocalRanges,
+		Transition:   true,
+		ProbeTargets: m.probeTargets(ctx, lv.backupID),
+	})
+}
+
 // connect brings up exit, route, data plane, filters, then verifies. Every step pushes its
 // undo, so a failure at any point leaves nothing behind. A running data plane (*pl) is kept when
-// the new config is the same; otherwise it is replaced.
+// the new config is the same; otherwise it is replaced. A connection error
+// returns the partial attempt for initial retries. Setup and policy errors do not.
 func (m *Manager) connect(parent context.Context, profileID string, exit *stack, pl **plane, last *engine.Adapter, editing bool, r *run) (*live, *ErrorInfo) {
-	ctx, cancel := context.WithTimeout(parent, m.d.ConnectTimeout)
+	timeout := m.d.ConnectTimeout
+	if !r.deadline.IsZero() {
+		timeout = min(timeout, time.Until(r.deadline))
+		r.deadline = time.Time{}
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, errInfo(err, string(engine.ServerUnreachable))
+	}
 	fail := func(err error, code string) (*live, *ErrorInfo) {
 		return nil, errInfo(err, code)
 	}
@@ -813,14 +885,30 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 		return fail(err, string(engine.EngineStartFailed))
 	}
 	*last = eng.Adapter
+	lv := &live{eng: eng, profileID: profileID, backupID: p.FailoverProfileID, key: keyOf(p, pol), list: list, pol: pol, plan: plan}
 	if _, err := eng.Adapter.Prepare(ctx, p, secrets); err != nil {
+		if engine.CodeOf(err) == engine.ServerUnreachable {
+			return lv, errInfo(err, string(engine.ServerUnreachable))
+		}
 		return fail(err, string(engine.EngineStartFailed))
 	}
 	exit.push(func() { _ = eng.Adapter.Stop(context.Background()) })
+	if r.handoff {
+		if err := m.protectStart(ctx, lv); err != nil {
+			return fail(err, CodePolicyApplyFailed)
+		}
+		editing = true // verify through the protected data plane even if the backup disables the kill switch
+	}
 	x, err := eng.Adapter.Start(ctx)
 	if err != nil {
-		return fail(err, string(engine.EngineStartFailed))
+		switch engine.CodeOf(err) {
+		case engine.AuthFailed, engine.DriverMissing:
+			return fail(err, string(engine.EngineStartFailed))
+		default:
+			return lv, errInfo(err, string(engine.EngineStartFailed))
+		}
 	}
+	lv.x = x
 	m.mu.Lock()
 	m.exitIface = x.Interface
 	m.mu.Unlock()
@@ -852,11 +940,10 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 	// traffic is blocked meanwhile anyway.
 	if !editing && !p.KillSwitch && m.d.VerifyExit != nil && x.Interface != "" {
 		if err := m.d.VerifyExit(ctx, x); err != nil {
-			return fail(err, CodeVerifyFailed)
+			return lv, errInfo(err, CodeVerifyFailed)
 		}
 	}
 
-	lv := &live{eng: eng, profileID: profileID, key: keyOf(p, pol), list: list, pol: pol, x: x, plan: plan}
 	previousPlane := *pl
 	for pass := 0; ; pass++ {
 		cfg, err := m.d.DataPlane.Compile(x, plan, localDNS)
@@ -906,7 +993,7 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 			}
 		}
 		if err := m.verifyPlane(ctx, lv, plan); err != nil {
-			return fail(err, CodeVerifyFailed)
+			return lv, errInfo(err, CodeVerifyFailed)
 		}
 		lv.plan = plan
 		if pass != 0 {
@@ -924,13 +1011,13 @@ func (m *Manager) connect(parent context.Context, profileID string, exit *stack,
 		}
 		plan = next
 	}
+	if (*pl).dead() || ctx.Err() != nil {
+		return lv, &ErrorInfo{Code: CodeVerifyFailed, Message: "connection ended during verification"}
+	}
 	if !p.KillSwitch {
 		if err := m.d.RemoveProtection(); err != nil {
 			return fail(err, CodePolicyApplyFailed)
 		}
-	}
-	if (*pl).dead() || ctx.Err() != nil {
-		return fail(errors.New("connection ended during verification"), CodeVerifyFailed)
 	}
 	lv.reused = previousPlane == *pl
 	return lv, nil

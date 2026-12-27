@@ -1,0 +1,369 @@
+// Added to cmd/vpnui as probe_028_test.go by go test -c -overlay.
+// No production binding, named pipe, installer, live feed or toast registration.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
+	"golang.org/x/sys/windows"
+
+	"splitway/frontend"
+	"splitway/internal/session"
+)
+
+var guest028 = flag.Bool("lab028", false, "run the interactive guest probe")
+var main028 = make(chan func())
+
+// Explorer starts the test binary normally, without a console redirection shell.
+// Keep Wails on the original thread while testing runs tests on worker goroutines.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if !*guest028 {
+		os.Exit(m.Run())
+	}
+	exe, err := os.Executable()
+	if err != nil || windows.GetCurrentProcessToken().IsElevated() {
+		os.Exit(2)
+	}
+	dir := filepath.Dir(exe)
+	if !strings.HasPrefix(filepath.Base(dir), "Splitway028-") || os.Chdir(dir) != nil {
+		os.Exit(2)
+	}
+	out, err := os.OpenFile("probe.log", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		os.Exit(2)
+	}
+	os.Stdout, os.Stderr = out, out
+	for _, key := range []string{"TEMP", "TMP"} {
+		if os.Setenv(key, dir) != nil {
+			os.Exit(2)
+		}
+	}
+	// Never inherit a development server or an existing WebView profile.
+	for _, key := range []string{"FRONTEND_DEVSERVER_URL", "WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"} {
+		if os.Getenv(key) != "" && os.Unsetenv(key) != nil {
+			os.Exit(2)
+		}
+	}
+	// Fail closed if a test accidentally forgets its in-memory fixture.
+	http.DefaultTransport.(*http.Transport).DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("live requests disabled in lab")
+	}
+	fmt.Println("LAB028 standard-user")
+	done := make(chan int)
+	go func() { done <- m.Run() }()
+	for {
+		select {
+		case f := <-main028:
+			f()
+		case code := <-done:
+			out.Close()
+			os.Exit(code)
+		}
+	}
+}
+
+// Expose only the offline release controls to the embedded, built React UI.
+// Do not embed VPN here: that would also bind its real ServiceStartup.
+type Lab028 struct {
+	v      *VPN
+	source packageSource
+	starts atomic.Int32
+	unsafe atomic.Bool
+}
+
+func (l *Lab028) Link() Link                           { return Link{} }
+func (l *Lab028) Operation() Operation                 { return Operation{} }
+func (l *Lab028) Release() *ReleaseOffer               { return l.v.Release() }
+func (l *Lab028) TakeReleaseActivation() *ReleaseOffer { return l.v.TakeReleaseActivation() }
+func (l *Lab028) UpdateProgress() UpdateProgress       { return l.v.UpdateProgress() }
+func (l *Lab028) DismissRelease(version string, skip bool) error {
+	if version != testVersion || skip {
+		return errors.New("unexpected dismissal")
+	}
+	return l.v.DismissRelease(version, false)
+}
+
+func (l *Lab028) UpdateAction(version, action string) error {
+	if version == testVersion && action == actionCancel {
+		return l.v.UpdateAction(version, action)
+	}
+	l.unsafe.Store(true)
+	return errors.New("only cancellation is allowed in the probe UI")
+}
+
+func (l *Lab028) download(version, action string) error {
+	if version != testVersion || action != actionDownload {
+		l.unsafe.Store(true)
+		return errors.New("unexpected tray action")
+	}
+	ctx, err := l.v.release.beginDownload(context.Background(), version)
+	if err != nil {
+		return err
+	}
+	attempt := l.starts.Add(1)
+	go l.v.release.download.run(ctx, l.source, "1.0.0", version, func() {
+		l.v.emitUpdateProgress()
+		// Hold the first transfer at 0% until the actual React Cancel click.
+		if attempt == 1 && l.UpdateProgress().Phase == updateDownloading {
+			<-ctx.Done()
+		}
+	})
+	return nil
+}
+
+// Adapt only the service name in memory. In a Go test binary the package
+// path seen by reflect (and Wails) may differ from the path in the GUI.
+func assets028() (fs.FS, error) {
+	dist := frontend.Assets()
+	files := fstest.MapFS{}
+	prefix := []byte(reflect.TypeOf(Lab028{}).PkgPath() + ".Lab028.")
+	bound, banner, warning := false, false, false
+	err := fs.WalkDir(dist, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(dist, path)
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, ".js") {
+			banner = banner || bytes.Contains(data, []byte("release-banner"))
+			warning = warning || bytes.Contains(data, []byte("install-warning"))
+		}
+		if strings.HasSuffix(path, ".js") && bytes.Contains(data, []byte("main.VPN.")) {
+			data = bytes.ReplaceAll(data, []byte("main.VPN."), prefix)
+			bound = true
+		}
+		if path == "index.html" {
+			data = bytes.Replace(data, []byte("<head>"), []byte(`<head><script>localStorage.setItem("language","en")</script>`), 1)
+		}
+		files[path] = &fstest.MapFile{Data: data, Mode: 0444}
+		return nil
+	})
+	if err != nil || !bound || !banner || !warning || files["index.html"] == nil {
+		return nil, errors.New("missing embedded UI or binding")
+	}
+	return files, nil
+}
+
+func TestLab028Assets(t *testing.T) {
+	if _, err := assets028(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLab028Desktop(t *testing.T) {
+	if !*guest028 {
+		t.Skip("interactive VM only")
+	}
+	source, _ := testSource(t, nil)
+	v := &VPN{snap: syncedSnapshot(session.Disconnected)}
+	v.snap.Settings.UpdateCheck = "on"
+	v.release.offer = backgroundOffer()
+	v.release.offer.URL = releasePage + "v" + testVersion
+	l := &Lab028{v: v, source: source}
+	defer v.release.download.shutdown()
+	result := make(chan error, 1)
+	main028 <- func() { result <- l.run() }
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (l *Lab028) run() error {
+	dist, err := assets028()
+	if err != nil {
+		return err
+	}
+	assets := application.AssetFileServerFS(dist)
+	seen := make(chan string, 16)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__lab028" {
+			select {
+			case seen <- r.URL.Query().Get("step"):
+			default:
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		assets.ServeHTTP(w, r)
+	})
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	app := application.New(application.Options{
+		Name:     "Splitway028",
+		Services: []application.Service{application.NewService(l)},
+		Assets:   application.AssetOptions{Handler: handler},
+		Windows: application.WindowsOptions{
+			WebviewUserDataPath: filepath.Join(dir, "webview"),
+			AdditionalBrowserArgs: []string{
+				"--disable-background-networking", "--disable-component-update", "--disable-domain-reliability", "--no-pings",
+				"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE wails.localhost",
+			},
+		},
+	})
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{Title: "Splitway 028 lab", Width: 960, Height: 720})
+	l.v.notices = notificationCenter{
+		snapshot: l.v.Snapshot,
+		ui:       func(name string, data ...any) { app.Event.Emit(name, data...) },
+	}
+	tray := app.SystemTray.New()
+	menu := app.NewMenu()
+	tray.SetMenu(menu)
+	// Keep the lab icon inert to human clicks. Exercise the version selected
+	// from the actual rendered tray model below, without sending global input.
+	model := l.v.trayForSnapshot(l.v.Snapshot())
+	renderTray(tray, menu, model, func(TrayItem) {})
+	result := make(chan error, 1)
+	var once sync.Once
+	window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		once.Do(func() {
+			go func() {
+				result <- l.drive(window, menu, seen)
+				app.Quit()
+			}()
+		})
+	})
+	if err := app.Run(); err != nil {
+		return err
+	}
+	select {
+	case err := <-result:
+		return err
+	default:
+		return errors.New("window quit before verification")
+	}
+}
+
+func (l *Lab028) drive(window *application.WebviewWindow, menu *application.Menu, seen <-chan string) error {
+	// Each action can fire once, even if the WebView responds after a poll.
+	dom := func(step, condition, action string) bool {
+		js := fmt.Sprintf(`(() => {
+			const step=%q, banner=document.querySelector('.release-banner'), dialog=document.querySelector('[role=dialog]');
+			const button=text=>[...(dialog?.querySelectorAll('button')||[])].find(el=>el.textContent.trim()===text);
+			if (window.__lab028===step || !(%s)) return;
+			window.__lab028=step;
+			%s;
+			fetch('/__lab028?step='+step,{cache:'no-store'});
+		})()`, step, condition, action)
+		deadline := time.After(12 * time.Second)
+		for {
+			window.ExecJS(js)
+			select {
+			case <-deadline:
+				return false
+			case got := <-seen:
+				if got == step {
+					fmt.Println("LAB028", step)
+					return true
+				}
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}
+	wait := func(check func() bool) bool {
+		end := time.Now().Add(5 * time.Second)
+		for time.Now().Before(end) {
+			if check() {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
+	}
+	visible := func() bool {
+		return application.InvokeSyncWithResult(func() bool { return window.IsVisible() && !window.IsMinimised() })
+	}
+	open := func() {
+		if window.IsMinimised() {
+			window.UnMinimise()
+		}
+		window.Show().Focus()
+		l.v.notices.releaseOpened()
+	}
+	if !dom("banner", `banner?.innerText.includes("1.10.0") && !dialog`, "") {
+		return errors.New("no offer in UI")
+	}
+	response := notifications.NotificationResult{Response: notifications.NotificationResponse{
+		ID: releaseNotificationID, UserInfo: map[string]any{"version": testVersion},
+	}}
+	for _, state := range []string{"visible", "minimised", "hidden"} {
+		check := visible
+		action := `dialog.querySelector('.win-x').click()`
+		switch state {
+		case "minimised":
+			window.Minimise()
+			check = func() bool { return application.InvokeSyncWithResult(window.IsMinimised) }
+		case "hidden":
+			window.Hide()
+			check = func() bool { return !application.InvokeSyncWithResult(window.IsVisible) }
+			action = `button('Later').click()`
+		}
+		if !wait(check) || !l.v.release.activateNotification(response, "1.0.0") {
+			return errors.New("window state or activation rejected")
+		}
+		open()
+		if !wait(visible) || !dom(state, `dialog?.innerText.includes("1.10.0") && button('Later')`, action) ||
+			!dom(state+"-closed", "!dialog", "") || l.starts.Load() != 0 || l.unsafe.Load() {
+			return errors.New("notification failed to open the release safely")
+		}
+	}
+	if !dom("later", "!banner && !dialog", "") || l.Release() != nil {
+		return errors.New("Later did not hide the banner")
+	}
+	trayClick := func() bool {
+		for _, item := range l.v.trayForSnapshot(l.v.Snapshot()).Items {
+			if item.Action != ActUpdate || item.Disabled || item.Arg != testVersion {
+				continue
+			}
+			enabled := application.InvokeSyncWithResult(func() bool {
+				mi := menu.FindByLabel(item.Label)
+				return mi != nil && mi.Enabled()
+			})
+			if enabled && l.v.openTrayRelease(item.Arg, l.download) {
+				open()
+				return true
+			}
+		}
+		return false
+	}
+	if !trayClick() || !dom("downloading", `dialog?.querySelector('progress') && button('Cancel download')`, "") ||
+		!trayClick() || l.starts.Load() != 1 || !dom("cancel", `button('Cancel download')`, `button('Cancel download').click()`) ||
+		!wait(func() bool { return l.UpdateProgress().Phase == updateCancelled }) ||
+		!dom("cancelled", `button('Try again') && !dialog.querySelector('progress')`, "") {
+		return errors.New("tray transfer, deduplication or cancellation failed")
+	}
+	if !trayClick() || !dom("ready", `button('Install\u2026') && !document.getElementById('install-warning')`, "") ||
+		!trayClick() || !dom("review", `button('Install\u2026')`, `button('Install\u2026').click()`) ||
+		!dom("confirmation", `dialog?.querySelector('#install-warning') && dialog.querySelector('[aria-describedby=install-warning]')`, "") {
+		return errors.New("missing review before installation")
+	}
+	body, err := os.ReadFile(filepath.Join(l.source.cache, testVersion, "SplitwaySetup.exe"))
+	if err != nil || string(body) != testInstaller || l.starts.Load() != 2 || l.unsafe.Load() || l.UpdateProgress().Phase != updateReady {
+		return errors.New("unexpected installation, download count or payload")
+	}
+	fmt.Println("LAB028 signed-fixture")
+	return nil
+}

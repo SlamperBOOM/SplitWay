@@ -85,7 +85,7 @@ func TestTrayDuringDisconnect(t *testing.T) {
 	op, _ := v.beginOperation("disconnect")
 	check := func(disabled bool) {
 		t.Helper()
-		for _, item := range trayForSnapshot(v.Snapshot()).Items {
+		for _, item := range v.trayForSnapshot(v.Snapshot()).Items {
 			if item.Action == ActDisconnect {
 				if item.Disabled != disabled {
 					t.Errorf("disconnect disabled=%v", item.Disabled)

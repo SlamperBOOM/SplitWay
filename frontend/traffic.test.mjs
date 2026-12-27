@@ -144,3 +144,26 @@ test("the connected event owns the epoch even when a stale snapshot returns afte
   await feed.refresh(async () => snapshot("two", 1000, 120, 220));
   assert.equal(status.bytesDown, 230);
 });
+
+test("failover drops the previous profile's error and ignores its pending snapshot", async () => {
+  let status;
+  const feed = new SessionFeed((next) => { status = next; });
+  const primary = { state: "Reconnecting", profileId: "primary", attempt: 2 };
+  const error = { code: "VERIFY_FAILED", message: "Primary failed" };
+  feed.state({ ...primary, error });
+  feed.state({ ...primary, attempt: 3 });
+  assert.deepEqual(status.lastError, error);
+
+  const read = deferred();
+  const refresh = feed.refresh(() => read.promise);
+  const backup = { state: "Reconnecting", profileId: "backup", attempt: 1 };
+  feed.state(backup);
+  read.resolve({ ...primary, lastError: error });
+  await refresh;
+  assert.equal(status.profileId, "backup");
+  assert.equal(status.lastError, undefined);
+
+  const unavailable = { code: "ENGINE_START_FAILED", message: "Backup failed" };
+  feed.state({ ...backup, attempt: 2, error: unavailable });
+  assert.deepEqual(status.lastError, unavailable);
+});

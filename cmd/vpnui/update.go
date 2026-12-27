@@ -61,6 +61,9 @@ func (v *VPN) UpdateAction(version, action string) error {
 func (v *VPN) Release() *ReleaseOffer {
 	v.release.mu.Lock()
 	defer v.release.mu.Unlock()
+	if v.release.later {
+		return nil
+	}
 	return v.release.offer
 }
 
@@ -87,12 +90,18 @@ func (v *VPN) DismissRelease(version string, skip bool) error {
 	v.release.mu.Lock()
 	if skip {
 		v.release.download.stop(version)
+		if a := v.release.activation; a != nil && a.Version == version {
+			v.release.activation = nil
+		}
 	}
 	if v.release.manual == manual && manual != nil && manual.Version == version {
 		v.release.manual = nil
 	}
 	if current := v.release.offer; current != nil && current.Version == version {
-		v.release.offer = nil
+		v.release.later = !skip
+		if skip {
+			v.release.offer = nil
+		}
 	}
 	if opened != nil && opened.Version == version && v.release.opened == opened {
 		v.release.opened = nil
@@ -165,14 +174,14 @@ func (v *VPN) prepareRelease(ctx context.Context) {
 
 // Report the current offer even on ticks that did not fetch a new version.
 func (v *VPN) notifyRelease(ctx context.Context) {
-	v.notices.releaseStatus(func() (string, UpdateProgress) {
+	v.notices.releaseStatus(func() (string, UpdateProgress, uint64) {
 		r := &v.release
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.offer == nil || ctx.Err() != nil {
-			return "", UpdateProgress{}
+		if r.offer == nil || r.later || ctx.Err() != nil {
+			return "", UpdateProgress{}, 0
 		}
-		return r.offer.Version, r.download.snapshot()
+		return r.offer.Version, r.download.snapshot(), r.generation
 	})
 }
 
@@ -186,6 +195,37 @@ func (v *VPN) CheckReleaseNow() (*ReleaseOffer, error) {
 		return nil, ipc.Errorf("UPDATE_CHECK_FAILED", "Could not check for updates.")
 	}
 	return offer, nil
+}
+
+// A menu callback may outlive its offer. Never download a different release
+// in response to a stale click, and never install from the tray.
+func (v *VPN) openTrayRelease(version string, start func(string, string) error) bool {
+	r := &v.release
+	r.mu.Lock()
+	if r.offer == nil || r.offer.Version != version {
+		r.mu.Unlock()
+		return false
+	}
+	offer := *r.offer
+	r.mu.Unlock()
+
+	if offer.Downloadable && !v.UpdateProgress().inProgressOrReady(version) {
+		if err := start(version, actionDownload); err != nil && !v.UpdateProgress().inProgressOrReady(version) {
+			// Cache unavailable or a different transfer owns the download slot.
+			// Keep the canonical link, never expose internal error details.
+			offer.Downloadable = false
+		}
+	}
+	r.mu.Lock()
+	if r.offer == nil || r.offer.Version != version {
+		r.mu.Unlock()
+		return false
+	}
+	r.later = false
+	r.activation = &offer
+	r.mu.Unlock()
+	v.notices.releaseChanged()
+	return true
 }
 
 func (r *releaseState) activateVersion(version, current string) bool {
@@ -206,16 +246,24 @@ func (r *releaseState) activateVersion(version, current string) bool {
 	return true
 }
 
-func (r *releaseState) takeActivation() *ReleaseOffer {
+func (r *releaseState) takeActivation(s Snapshot) *ReleaseOffer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	offer := r.activation
-	if offer != nil {
-		r.opened = offer
-		r.activation = nil
+	// A toast can outlive a skip across a restart. Wait for persisted
+	// preferences unless we already have the validated offer in this process.
+	if offer == nil || (!s.synced && r.offer == nil) {
+		return nil
 	}
+	r.activation = nil
+	if skipped := s.Settings.SkippedVersion; selfupdate.Stable(skipped) && !selfupdate.Newer(offer.Version, skipped) {
+		return nil
+	}
+	r.opened = offer
 	return offer
 }
 
 // TakeReleaseActivation delivers the clicked release even if activation preceded WebView startup.
-func (v *VPN) TakeReleaseActivation() *ReleaseOffer { return v.release.takeActivation() }
+func (v *VPN) TakeReleaseActivation() *ReleaseOffer {
+	return v.release.takeActivation(v.Snapshot())
+}

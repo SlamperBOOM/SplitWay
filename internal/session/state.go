@@ -23,7 +23,7 @@ const (
 	Ready          Trigger = "ready" // policy filters installed and verification probe passed
 	Fail           Trigger = "fail"  // error or timeout while connecting
 	ErrorPublished Trigger = "errorPublished"
-	Drop           Trigger = "drop" // unexpected drop or network change
+	Drop           Trigger = "drop" // retryable initial outage, unexpected drop or network change
 	AuthRejected   Trigger = "authRejected"
 	Cancel         Trigger = "cancel" // user cancels reconnect
 	Disconnect     Trigger = "disconnect"
@@ -31,7 +31,7 @@ const (
 
 var transitions = map[State]map[Trigger]State{
 	Disconnected: {Connect: Connecting},
-	Connecting:   {Ready: Connected, Fail: Failed, Disconnect: Disconnected},
+	Connecting:   {Ready: Connected, Fail: Failed, Drop: Reconnecting, Disconnect: Disconnected},
 	Failed:       {ErrorPublished: Disconnected},
 	Connected:    {Drop: Reconnecting, Disconnect: Disconnected},
 	Reconnecting: {Ready: Connected, AuthRejected: Failed, Cancel: Disconnected, Disconnect: Disconnected},

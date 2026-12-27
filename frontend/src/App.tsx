@@ -107,10 +107,11 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
         {t("app.releaseCancelDownload")}
       </button>
     );
-    if (!offer.downloadable || locked) return null;
+    if (locked) return null;
     if (openDialog) return (
       <button type="button" aria-haspopup="dialog" disabled={busy} onClick={openDialog}>{t("app.releaseDetails")}</button>
     );
+    if (!offer.downloadable) return null;
     if (confirming) return (
       <button type="button" key="confirm" aria-describedby="install-warning" disabled={busy} onClick={() => void act("install")}>
         {t("app.releaseInstall")}
@@ -146,7 +147,7 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
             {t(locked ? "common.dismiss" : "app.releaseLater")}
           </button>
         )}
-        {showOptions && !offer.downloadable && github}
+        {showOptions && !offer.downloadable && !openDialog && github}
         {primaryAction()}
       </div>
     </>
@@ -155,6 +156,7 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
   if (closeDialog) return (
     <Window title={t("settings.updates")} width={580} onClose={closeDialog} foot={actions}>
       <div role="status" className={failed ? "release-error" : undefined}>{status}</div>
+      {!offer.downloadable && <p>{t("app.releaseUnavailable")}</p>}
       {showOptions && offer.downloadable && github}
       {current?.phase === "downloading" && current.total > 0 && (
         <progress className="release-progress" value={current.bytes} max={current.total} aria-label={status} />
@@ -272,6 +274,7 @@ export function App() {
       if (!l.up) {
         ++refreshId.current;
         session.reset();
+        setFailover(undefined);
         setLoaded(false);
         setAdd(undefined);
       } else if (!lastLink?.up) {
@@ -299,7 +302,10 @@ export function App() {
       }, () => undefined);
     };
     const showActivatedRelease = () => void api.takeReleaseActivation().then((offer) => {
-      if (offer) setReleaseDialog(offer);
+      if (offer && active) {
+        setReleaseDialog(offer);
+        refreshRelease();
+      }
     }, () => undefined);
     let revision = 0;
     const updateOperation = (next: Operation) => {
@@ -311,16 +317,17 @@ export function App() {
     };
     const offs = [
       on<Operation>("session.operation", updateOperation),
-        on("release.changed", refreshRelease),
-        on("release.opened", showActivatedRelease),
-        on<UpdateProgress>("release.progress", (next) => {
-          ++progressRevision;
-          setProgress(next);
-        }),
+      on("release.changed", refreshRelease),
+      on("release.opened", showActivatedRelease),
+      on<UpdateProgress>("release.progress", (next) => {
+        ++progressRevision;
+        setProgress(next);
+      }),
       on<Link>("service.link", updateLink),
       on<SessionState>("session.state", (e) => {
         if (lastLink && !lastLink.up) return;
         session.state(e);
+        if (e.state === "Connecting" || e.state === "Disconnected") setFailover(undefined);
         // Reconnect attempt errors are shown in the Reconnecting banner, not as a failure.
         if (e.error && e.state !== "Reconnecting") setError(errorText(e.error.code, e.error.message));
         if (e.state === "Connected") {
@@ -339,11 +346,14 @@ export function App() {
     }, () => {
       if (linux && active && !lastLink) updateLink({ up: false, reason: "unavailable" });
     });
+    window.addEventListener("focus", refreshRelease);
     refreshRelease();
-    showActivatedRelease();
+    // StrictMode can dispose the first effect before a one-shot activation resolves.
+    queueMicrotask(() => { if (active) showActivatedRelease(); });
     return () => {
       active = false;
       ++refreshId.current;
+      window.removeEventListener("focus", refreshRelease);
       offs.forEach((off) => off());
     };
   }, [refresh, session]);
@@ -409,7 +419,7 @@ export function App() {
   };
 
   // A manual download can outlive its dialog even with automatic checks off.
-  const banner = transfer && transfer.version === progress?.version ? transfer : link.up ? release : null;
+  const banner = transfer && transfer.version === progress?.version ? transfer : release;
   const result = progress && installResult(progress);
   const releaseProps = (offer: ReleaseOffer) => ({
     offer, progress,

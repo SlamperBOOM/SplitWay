@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"slices"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -20,6 +21,7 @@ const (
 	ActDisconnect      = "disconnect"
 	ActCancelReconnect = "cancelReconnect"
 	ActStartService    = "startService"
+	ActUpdate          = "update"
 	ActOpen            = "open"
 	ActQuit            = "quit"
 )
@@ -154,8 +156,16 @@ func addTrayItems(menu *application.Menu, items []TrayItem, checkable bool, do f
 	}
 }
 
-func trayForSnapshot(s Snapshot) TrayModel {
+func (v *VPN) trayForSnapshot(s Snapshot) TrayModel {
 	model := trayModel(s.Link, s.Status, s.Profiles, s.Settings.LastProfileID, uiLang(s.Settings.Language))
+	// "Later" dismisses the banner only. All menu variants end with Open and Quit.
+	v.release.mu.Lock()
+	offer := v.release.offer
+	v.release.mu.Unlock()
+	if offer != nil {
+		item := TrayItem{Label: tr(uiLang(s.Settings.Language), "tray.update"), Action: ActUpdate, Arg: offer.Version}
+		model.Items = slices.Insert(model.Items, len(model.Items)-2, item)
+	}
 	if s.Operation.Kind != "" {
 		for i, item := range model.Items {
 			if item.Action == ActConnect || len(item.Sub) > 0 || (s.Operation.Kind != "connect" && (item.Action == ActDisconnect || item.Action == ActCancelReconnect)) {

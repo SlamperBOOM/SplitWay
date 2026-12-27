@@ -11,6 +11,7 @@ func TestTransitions(t *testing.T) {
 		{Disconnected, Connect, Connecting},
 		{Connecting, Ready, Connected},
 		{Connecting, Fail, Failed},
+		{Connecting, Drop, Reconnecting},
 		{Connecting, Disconnect, Disconnected}, // FR-022: a new connect first disconnects
 		{Failed, ErrorPublished, Disconnected},
 		{Connected, Drop, Reconnecting},

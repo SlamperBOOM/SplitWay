@@ -50,7 +50,7 @@ type Adapter struct {
 	Log             *slog.Logger                               // management lines during start (they carry no secrets)
 
 	managementOwner func(net.Conn) (int, error)
-	adapterExists   func() (bool, error)
+	adapterExists   func(context.Context) (bool, error)
 	resetAdapter    func() error
 	renameProfile   func(alias, name string) error
 	runTapctl       func(ctx context.Context, bin string, args ...string) error
@@ -88,8 +88,8 @@ func New(bin, tapctl, workDir string, lock engine.Lock) *Adapter {
 		adapterPoll:     200 * time.Millisecond,
 	}
 	// tapctl lists only present adapters; an alias lookup can still resolve a removed one.
-	a.adapterExists = func() (bool, error) {
-		names, err := windows.DcoAdapters(a.Tapctl)
+	a.adapterExists = func(ctx context.Context) (bool, error) {
+		names, err := windows.DcoAdaptersContext(ctx, a.Tapctl)
 		return slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, DCOAdapter) }), err
 	}
 	a.EnsureAdapter = a.ensureAdapter
@@ -107,7 +107,7 @@ func (a *Adapter) ensureAdapter(ctx context.Context) error {
 	if err := a.Verify(a.Tapctl); err != nil {
 		return err
 	}
-	exists, err := a.adapterExists()
+	exists, err := a.adapterExists(ctx)
 	if err != nil || exists {
 		return err
 	}
@@ -126,12 +126,18 @@ func (a *Adapter) ensureAdapter(ctx context.Context) error {
 }
 
 // Release clears the session state from the client's adapter while keeping the device registered.
-func (a *Adapter) Release(context.Context) error {
+func (a *Adapter) Release(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := a.Verify(a.Tapctl); err != nil {
 		return err
 	}
-	exists, err := a.adapterExists()
+	exists, err := a.adapterExists(ctx)
 	if err != nil || !exists {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return a.resetAdapter()
@@ -140,7 +146,7 @@ func (a *Adapter) Release(context.Context) error {
 func (a *Adapter) waitAdapter(ctx context.Context) error {
 	deadline := time.Now().Add(a.adapterWait)
 	for {
-		exists, err := a.adapterExists()
+		exists, err := a.adapterExists(ctx)
 		if err != nil || exists {
 			return err
 		}

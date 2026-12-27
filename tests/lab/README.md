@@ -248,6 +248,104 @@ Read the stage logs, including skipped checks and cleanup. Report what passed,
 what failed and what remains unverified. Keep the run IDs distinct when a focused
 rerun supplements an earlier run.
 
+## Run the automated 027 and 028 checks
+
+Start with a clean, standalone Windows 11 x64 Hyper-V snapshot without Splitway.
+Keep the host and guest VPNs off. Use an enhanced session with drive D redirected,
+an interactive Explorer desktop, WebView2, working IPv4 internet, Windows Firewall
+and an idle pktmon. Use only disposable test profiles. The lab root must contain
+one self-contained `.ovpn` and `proxy-links.txt` with a working supported proxy
+on the first non-comment line. Add one AmneziaWG `.vpn` or `.conf` if available.
+Use different public IPv4 exits for the primary, backup and direct connection.
+
+On the Windows host, run [prepare-027-028.ps1](prepare-027-028.ps1) with Windows
+PowerShell 5.1 and Git available. The host needs internet access for the pinned
+toolchain and dependencies. Pass `-LabRoot` to change the default lab directory.
+The script tests the runners, builds version 1.4.270 from the current working tree
+in a temporary directory, builds the offline UI probe and stages the verified kit.
+`-CheckOnly` runs synthetic tests without building or staging.
+
+```powershell
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tests\lab\prepare-027-028.ps1
+```
+
+After **Ready**, copy the single command it prints into elevated Windows
+PowerShell 5.1 in the guest as the signed-in desktop user. Leave the session
+unlocked and let the test window run without interacting with it.
+
+- [028](check-028.ps1) runs a separate Wails test binary built with the same
+  React assets. It simulates notification activation and tray actions, checks
+  the dialog in three window states and uses a signed offline download. It stops
+  before installation. Windows toast delivery and physical clicks remain manual.
+- [027](check-027.ps1) exercises the installed service. It verifies both exit
+  addresses, blocks outbound traffic for the installed OpenVPN engine, then
+  tests initial unavailability and an established connection dropping. The
+  second case stops only the verified service child. The test checks three
+  retries, one switch, a 15-second bound, the backup exit and a physical
+  connection attempt during recovery. When timing cannot be proven it records
+  `incomplete`. It can try up to three proxy links if the backup is unavailable.
+- The [IPv4 route check](run-011-client.ps1) separately verifies the tunneled
+  and direct paths with pktmon, socket evidence and positive controls. Follow
+  the manual steps below to examine every packet during a handoff.
+
+[The runner](run-027-028.ps1) writes stage logs, child evidence and
+`runs\<id>\report.json` in the staged directory. A failed stage stops the run.
+For a focused retest after successful cleanup replace `-InstallerPath <path>`
+with `-UseInstalled -Suite 027` or `-UseInstalled -Suite 028`. The client,
+service logs and last profile reference may remain. Restore the clean snapshot
+between independent runs and after any cleanup failure.
+
+## Manual checks for failover and update visibility (027 and 028)
+
+Use a disposable Windows 11 x64 guest with the candidate build installed and
+the host VPN off. Verify the service and UI hashes against the build record.
+Record these observations separately from automated results. Restore the
+snapshot between independent runs.
+
+### Failover and leakage (027)
+
+Use two lab profiles with distinct, independently verified exit addresses.
+Set B as the backup of A, enable the kill switch on both and use the same split
+policy. Choose two controlled IPv4 HTTPS targets, one tunneled and one bypassed.
+Follow the [capture requirements](#5-measure-network-behavior-when-relevant).
+Start the capture in an elevated guest console before connecting. Verify both
+targets on the physical interface before protection and keep a LAN control
+active during the test.
+
+1. Make only A unavailable at the lab server before connecting. In a separate
+   run, connect A, verify its exit and then stop responses from A.
+2. In both runs, count three failed reconnect attempts on A, excluding the
+   initial request. Measure from the third failure to verified Connected on B.
+   Expect at most 15 seconds, one `session.failover` from A to B, one switch
+   notification when enabled, and B selected in the window and tray.
+3. Check that the tunneled target never appears on the physical interface
+   during retries or handoff. On B, confirm its packets on the TUN and its
+   exit address at the server. Confirm the bypass target on the physical
+   interface with the original exit address. Missing controls are inconclusive.
+4. Repeat with A restored before the third failure, then with manual disconnect
+   and with a manual profile switch. None should trigger a pending failover.
+   With both servers down and B pointing to A, expect a reason and no return
+   to A. Restore the servers, disconnect and clean up captures and profiles.
+
+### Update visibility (028)
+
+Use a signed lab release newer than the installed candidate, with automatic
+checks enabled and background downloads off. Run the UI as the signed-in user.
+Repeat with the window open, minimized and hidden in the tray.
+
+1. Ignore the notification. Open the window normally and verify the version
+   and tray entry. Clicking the notification should open that release once.
+2. Choose Later. The tray entry must remain. Reopen the window several times
+   and expect one reminder only after the next successful scheduled check.
+   Repeat with update notifications muted and expect no toast.
+3. Click the tray entry twice during a transfer. Verify a single download
+   and the same progress, cancel it, retry and wait for verification. A click
+   now offers installation with separate confirmation. Decline installation.
+   For a release without signed assets, check for an explanation and a link.
+4. Skip the release, restart and verify that neither the tray nor the window
+   offers it. A manual check should still find it. Publish the next version
+   to the local lab feed and verify that the next scheduled check offers it.
+
 ## Test notification preferences (019)
 
 On the Windows host, [test-019-core.ps1](test-019-core.ps1) runs the Go tests for

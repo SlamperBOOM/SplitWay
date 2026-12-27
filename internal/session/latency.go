@@ -191,7 +191,7 @@ func probeAddrs(ctx context.Context, ps []profile.Profile, resolve Resolver) []n
 
 // probeTargets returns probeAddrs of every stored profile, bounded in time so a slow resolver
 // cannot hold up connect.
-func (m *Manager) probeTargets(ctx context.Context) []netip.Addr {
+func (m *Manager) probeTargets(ctx context.Context, backupID string) []netip.Addr {
 	if m.d.AllProfiles == nil || m.d.ResolveServer == nil || m.d.Ping == nil {
 		return nil
 	}
@@ -199,6 +199,14 @@ func (m *Manager) probeTargets(ctx context.Context) []netip.Addr {
 	if err != nil {
 		m.d.Log.Warn("latency probe targets unavailable", "err", err)
 		return nil
+	}
+	// The service caches these lookups for reconnects, when the kill
+	// switch blocks system DNS. Give the backup first use of the budget.
+	if backupID != "" {
+		if i := slices.IndexFunc(ps, func(p profile.Profile) bool { return p.ID == backupID }); i > 0 {
+			ps = slices.Clone(ps)
+			ps[0], ps[i] = ps[i], ps[0]
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()

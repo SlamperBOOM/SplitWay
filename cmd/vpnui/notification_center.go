@@ -15,9 +15,10 @@ type notificationCenter struct {
 	windowActive func() bool
 	system       func(Note) error
 	ui           func(name string, data ...any)
+	refreshTray  func()
 
 	sending  atomic.Bool
-	notified map[releaseNotice]bool
+	notified map[releaseNotice]uint64
 }
 
 type releaseNotice struct {
@@ -70,7 +71,7 @@ func (c *notificationCenter) trayFailed(action string, err error) {
 // Reserve before sampling the offer. A slow publisher cannot overtake the
 // next tick and report "available" after "ready". Only the publisher holding
 // this reservation accesses notified. No release lock is held during I/O.
-func (c *notificationCenter) releaseStatus(current func() (string, UpdateProgress)) {
+func (c *notificationCenter) releaseStatus(current func() (string, UpdateProgress, uint64)) {
 	if c.snapshot == nil || !c.sending.CompareAndSwap(false, true) {
 		return
 	}
@@ -79,29 +80,30 @@ func (c *notificationCenter) releaseStatus(current func() (string, UpdateProgres
 	if !s.Link.Up || s.Settings.UpdateCheck != "on" {
 		return
 	}
-	version, progress := current()
+	version, progress, generation := current()
 	if version == "" {
 		return
 	}
 	kind := noticeUpdateAvailable
 	if progress.Version == version {
 		switch progress.Phase {
-		case updateChecking, updateDownloading, updateInstalling, updateCancelled, "installed":
+		case updateChecking, updateDownloading, updateInstalling, updateCancelled, "installed", "reboot", "installFailed", "installCancelled":
 			return
 		case updateReady:
 			kind = noticeUpdateReady
+			generation = 0 // a verified package needs only one ready notification
 		}
 	}
 	key := releaseNotice{version, kind}
-	if c.notified[key] {
+	if last, ok := c.notified[key]; ok && last == generation {
 		return
 	}
 	// Filtered and failed submissions remain retryable without another download.
 	if c.deliver(notificationEvent{kind: kind, version: version}, s.Settings) {
 		if c.notified == nil {
-			c.notified = make(map[releaseNotice]bool)
+			c.notified = make(map[releaseNotice]uint64)
 		}
-		c.notified[key] = true
+		c.notified[key] = generation
 	}
 }
 
@@ -151,8 +153,14 @@ func (c *notificationCenter) serviceEvent(name string, data json.RawMessage) {
 	c.emit(name, data)
 }
 
+func (c *notificationCenter) releaseChanged() {
+	c.emit("release.changed")
+	if c.refreshTray != nil {
+		c.refreshTray()
+	}
+}
+
 func (c *notificationCenter) linkChanged(link Link)            { c.emit("service.link", link) }
 func (c *notificationCenter) operationChanged(op Operation)    { c.emit("session.operation", op) }
-func (c *notificationCenter) releaseChanged()                  { c.emit("release.changed") }
 func (c *notificationCenter) releaseOpened()                   { c.emit("release.opened") }
 func (c *notificationCenter) releaseProgress(p UpdateProgress) { c.emit("release.progress", p) }

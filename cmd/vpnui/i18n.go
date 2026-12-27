@@ -26,6 +26,7 @@ var trEN = map[string]string{
 	"tray.cancelReconnect": "Stop reconnecting",
 	"tray.connect":         "Connect %s",
 	"tray.profiles":        "Profiles",
+	"tray.update":          "Update available",
 	"tray.open":            "Open",
 	"tray.quit":            "Quit",
 	"tray.failed":          "%s failed",
@@ -46,7 +47,7 @@ var trEN = map[string]string{
 	"note.failed":           "Connection failed",
 	"note.failedDefault":    "The VPN could not connect.",
 	"note.failover":         "Switched to the backup profile",
-	"note.failoverBody":     "Couldn’t reconnect to %s. Connecting to %s.",
+	"note.failoverBody":     "Couldn’t connect to %s. Connecting to %s.",
 
 	"dialog.chooseApp":      "Choose an application",
 	"dialog.programs":       "Programs (*.exe)",
@@ -88,6 +89,7 @@ var trRU = map[string]string{
 	"tray.cancelReconnect": "Прекратить попытки",
 	"tray.connect":         "Подключить %s",
 	"tray.profiles":        "Профили",
+	"tray.update":          "Доступно обновление",
 	"tray.open":            "Открыть",
 	"tray.quit":            "Выход",
 	"tray.failed":          "Не удалось: %s",
@@ -108,7 +110,7 @@ var trRU = map[string]string{
 	"note.failed":           "Не удалось подключиться",
 	"note.failedDefault":    "VPN не смог подключиться.",
 	"note.failover":         "Переключено на запасной профиль",
-	"note.failoverBody":     "Не удалось восстановить подключение к %s. Подключение к %s…",
+	"note.failoverBody":     "Не удалось подключиться к %s. Подключаемся к %s…",
 
 	"dialog.chooseApp":      "Выберите программу",
 	"dialog.programs":       "Программы (*.exe)",

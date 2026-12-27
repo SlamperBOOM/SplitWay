@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -107,7 +108,12 @@ func RemoveDcoDriver(otherAdapters bool) error {
 // DcoAdapters runs `tapctl list --hwid ovpn-dco` and returns the names of the ovpn-dco adapters
 // that are present. Unlike an alias lookup, it never reports a removed (phantom) interface.
 func DcoAdapters(tapctl string) ([]string, error) {
-	cmd := exec.Command(tapctl, "list", "--hwid", "ovpn-dco") // #nosec G204 -- pinned, hash-verified binary
+	return DcoAdaptersContext(context.Background(), tapctl)
+}
+
+// DcoAdaptersContext bounds the adapter lookup by the session's connection or cleanup deadline.
+func DcoAdaptersContext(ctx context.Context, tapctl string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, tapctl, "list", "--hwid", "ovpn-dco") // #nosec G204 -- pinned, hash-verified binary
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: win.CREATE_NO_WINDOW}
 	out, err := cmd.Output()
 	if err != nil {
