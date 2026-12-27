@@ -13,12 +13,14 @@ import (
 	"splitway/frontend"
 	"splitway/internal/ipc"
 	"splitway/internal/platform/windows"
+	"splitway/internal/selfupdate"
 )
 
 // trayFlag starts the GUI hidden in the tray; the logon entry passes it (FR-024).
 const trayFlag = "--tray"
 
 func main() {
+	selfupdate.EnableLog()
 	if len(os.Args) > 1 && (os.Args[1] == shareFlag || os.Args[1] == qrFlag) {
 		os.Exit(runShareHelper(os.Args[1:]))
 	}

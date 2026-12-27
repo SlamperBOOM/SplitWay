@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+var ErrSignature = errors.New("invalid release signature")
+
 const (
 	Installer   = "SplitwaySetup.exe"
 	MaxSize     = 512 << 20
@@ -69,7 +71,7 @@ func VerifyDebian(key ed25519.PublicKey, data, signature []byte, expected string
 
 func verify(key ed25519.PublicKey, data, signature []byte, expected, file string) (Manifest, error) {
 	if len(key) != ed25519.PublicKeySize || len(data) > MaxManifest || !ed25519.Verify(key, data, signature) {
-		return Manifest{}, errors.New("invalid release signature")
+		return Manifest{}, ErrSignature
 	}
 	var m Manifest
 	if json.Unmarshal(data, &m) != nil || !Stable(expected) || m.Version != expected ||

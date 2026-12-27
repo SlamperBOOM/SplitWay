@@ -17,6 +17,7 @@ import (
 var clientVersion string // stamped alongside splitway-ui.exe
 
 func main() {
+	selfupdate.EnableLog()
 	os.Exit(update(os.Args[1:]))
 }
 
@@ -33,6 +34,7 @@ func update(args []string) int {
 	}
 	// Only the installed GUI can start this helper. Hold its process handle
 	// to distinguish an MSI shutdown from a rejected UAC prompt.
+	selfupdate.Trace("helper checking parent", "version", args[0])
 	pid := os.Getppid()
 	if pid <= 0 || pid > math.MaxUint32 {
 		return selfupdate.Failed
@@ -53,7 +55,9 @@ func update(args []string) int {
 		return selfupdate.Failed
 	}
 
+	selfupdate.Trace("helper verifying package", "version", args[0])
 	result := verifiedLaunch(cache, clientVersion, args[0], selfupdate.PublicKey(), selfupdate.LockExecutable, runBundle)
+	selfupdate.Trace("helper result", "version", args[0], "code", result)
 	state, err := windows.WaitForSingleObject(parent, 0)
 	if err != nil {
 		return selfupdate.Failed
@@ -71,7 +75,8 @@ func update(args []string) int {
 	// InstalledUIPath rechecked the fixed Program Files executable. Newer validates the version.
 	cmd := exec.Command(gui, selfupdate.ResultFlag, args[0], strconv.Itoa(result)) // #nosec G204 G702
 	cmd.Dir = filepath.Dir(gui)
-	if cmd.Start() != nil {
+	if err := cmd.Start(); err != nil {
+		selfupdate.Failure("ui_restart", err)
 		return selfupdate.Failed
 	}
 	_ = cmd.Process.Release()
@@ -81,11 +86,15 @@ func update(args []string) int {
 func runBundle(path string) int {
 	cmd := exec.Command(path, "/passive", "/norestart") // #nosec G702 -- verifiedLaunch locks the installer and checks its hash against the signed manifest.
 	cmd.Dir = filepath.Dir(path)
-	if cmd.Start() != nil {
+	if err := cmd.Start(); err != nil {
+		selfupdate.Failure("installer_start", err)
 		return -1
 	}
+	selfupdate.Trace("installer started")
 	if err := cmd.Wait(); err != nil && cmd.ProcessState == nil {
+		selfupdate.Failure("installer_wait", err)
 		return -1
 	}
+	selfupdate.Trace("installer exited", "exit_code", cmd.ProcessState.ExitCode())
 	return cmd.ProcessState.ExitCode()
 }

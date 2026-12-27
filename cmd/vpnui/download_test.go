@@ -228,3 +228,37 @@ func TestDownloadProgress(t *testing.T) {
 		t.Fatalf("unexpected phases %v", phases)
 	}
 }
+
+func TestDownloadFailureReasons(t *testing.T) {
+	for _, reason := range []string{"http", "signature", "incomplete", "checksum", "storage", "redirect"} {
+		t.Run(reason, func(t *testing.T) {
+			src, files := testSource(t, nil)
+			switch reason {
+			case "http":
+				src.transport = assetTransport(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+				})
+			case "redirect":
+				src.transport = assetTransport(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://example.invalid/?sig=private"}}, Body: http.NoBody}, nil
+				})
+			case "signature":
+				files["update.json.sig"] = "invalid"
+			case "incomplete":
+				files["SplitwaySetup.exe"] = "short"
+			case "checksum":
+				files["SplitwaySetup.exe"] = strings.Repeat("x", len(testInstaller))
+			case "storage":
+				if err := os.WriteFile(filepath.Join(src.cache, testVersion), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var d downloadState
+			ctx, _ := d.begin(t.Context(), testVersion)
+			d.run(ctx, src, "1.0.0", testVersion, func() {})
+			if got := d.snapshot(); got.Phase != updateFailed || got.Reason != reason {
+				t.Fatalf("unexpected progress %+v", got)
+			}
+		})
+	}
+}

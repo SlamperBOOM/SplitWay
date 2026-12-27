@@ -50,7 +50,19 @@ function releaseStatus(offer: ReleaseOffer, progress?: UpdateProgress) {
       return t("app.releaseDownloading", { percent });
     }
     case "cancelled": return t("app.releaseCancelled");
-    case "failed": return t("app.releaseDownloadFailed");
+    case "failed":
+      switch (progress.reason) {
+        case "dns": return t("app.updateDns");
+        case "timeout": return t("app.updateTimeout");
+        case "tls": case "redirect": return t("app.updateConnection");
+        case "network": case "incomplete": return t("app.updateInterrupted");
+        case "http": return t("app.updateUnavailable");
+        case "storage": return t("app.updateStorage");
+        case "signature": return t("app.updateSignature");
+        case "metadata": return t("app.updateMetadata");
+        case "checksum": case "size": return t("app.updateIntegrity");
+        default: return t("app.releaseDownloadFailed");
+      }
     case "ready": return t("app.releaseReady", { version });
     case "installing": return t("app.releaseInstalling");
     default: return (progress && installResult(progress)) || t("app.releaseAvailable", { version });

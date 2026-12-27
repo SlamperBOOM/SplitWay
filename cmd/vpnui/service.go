@@ -23,6 +23,7 @@ import (
 	"splitway/internal/policy"
 	"splitway/internal/profile"
 	"splitway/internal/rules"
+	"splitway/internal/selfupdate"
 	"splitway/internal/session"
 	"splitway/internal/store"
 	"splitway/internal/subscription"
@@ -660,5 +661,6 @@ func (v *VPN) SetSettings(change ipc.SettingsParams) (store.Settings, error) {
 // ExportLogs returns the redacted service logs.
 func (v *VPN) ExportLogs() (string, error) {
 	var r ipc.LogsExportResult
-	return r.Content, v.call("logs.export", nil, &r)
+	err := v.call("logs.export", nil, &r)
+	return selfupdate.AppendLog(r.Content), err
 }

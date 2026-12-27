@@ -19,10 +19,23 @@ import (
 // UpdateProgress is safe to send to the WebView. Paths, URLs and internal
 // errors (which may include temporary credentials) stay out of the event.
 type UpdateProgress struct {
+	Reason  string `json:"reason,omitempty"`
 	Version string `json:"version"`
 	Phase   string `json:"phase"`
 	Bytes   int64  `json:"bytes"`
 	Total   int64  `json:"total"`
+}
+
+type downloadFailure string
+
+func (e downloadFailure) Error() string { return string(e) }
+
+func downloadReason(err error) string {
+	var failure downloadFailure
+	if errors.As(err, &failure) {
+		return string(failure)
+	}
+	return "storage"
 }
 
 const (
@@ -92,6 +105,7 @@ func (d *downloadState) finish(ctx context.Context, err error) {
 		d.progress.Phase = updateCancelled
 	case err != nil:
 		d.progress.Phase = updateFailed
+		d.progress.Reason = downloadReason(err)
 	default:
 		d.progress.Phase = updateReady
 	}
@@ -112,10 +126,12 @@ func (s packageSource) open(ctx context.Context, version, file string) (io.ReadC
 		return nil, errors.New("invalid update request")
 	}
 	req.Header.Set("Accept-Encoding", "identity")
+	redirectDenied := false
 	client := http.Client{Transport: s.transport, Timeout: 10 * time.Minute, CheckRedirect: func(req *http.Request, prev []*http.Request) error {
 		u := req.URL
 		if len(prev) > 3 || u.Scheme != "https" || u.User != nil ||
 			(u.Host != "release-assets.githubusercontent.com" && u.Host != "objects.githubusercontent.com") {
+			redirectDenied = true
 			return errors.New("untrusted redirect")
 		}
 		return nil
@@ -123,11 +139,20 @@ func (s packageSource) open(ctx context.Context, version, file string) (io.ReadC
 	res, err := client.Do(req)
 	if err != nil {
 		// An http.Client error can contain the signed redirect URL.
-		return nil, errors.New("update request failed")
+		if redirectDenied {
+			return nil, downloadFailure("redirect")
+		}
+		reason := selfupdate.Failure(file, err)
+		switch reason {
+		case "dns", "tls", "timeout":
+			return nil, downloadFailure(reason)
+		}
+		return nil, downloadFailure("network")
 	}
+	selfupdate.Trace("asset response", "file", file, "http_status", res.StatusCode)
 	if res.StatusCode != http.StatusOK {
 		_ = res.Body.Close()
-		return nil, errors.New("release asset unavailable")
+		return nil, downloadFailure("http")
 	}
 	return res.Body, nil
 }
@@ -141,29 +166,58 @@ func (s packageSource) metadata(ctx context.Context, version, file string, limit
 	}
 	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, errors.New("invalid update metadata")
+	if err != nil {
+		selfupdate.Failure(file, err)
+		return nil, downloadFailure("network")
+	}
+	if int64(len(data)) > limit {
+		return nil, downloadFailure("metadata")
 	}
 	return data, nil
 }
 
-func (s packageSource) fetch(ctx context.Context, current, version string, progress func(int64, int64)) error {
+func (s packageSource) fetch(ctx context.Context, current, version string, progress func(int64, int64)) (failure error) {
+	stage := "validate"
+	defer func() {
+		if failure == nil {
+			selfupdate.Trace("package ready", "version", version)
+			return
+		}
+		if ctx.Err() != nil {
+			selfupdate.Trace("download cancelled", "stage", stage)
+			return
+		}
+		reason := downloadReason(failure)
+		if reason == "storage" {
+			selfupdate.Failure(stage, failure)
+		}
+		selfupdate.Trace("download failed", "stage", stage, "reason", reason)
+	}()
 	current, _, _ = strings.Cut(current, "-")
 	if !selfupdate.Newer(version, current) || len(s.key) != ed25519.PublicKeySize {
-		return errors.New("unavailable update")
+		return downloadFailure("metadata")
 	}
+	selfupdate.Trace("download started", "current", current, "version", version)
+	stage = "manifest"
 	data, err := s.metadata(ctx, version, "update.json", selfupdate.MaxManifest)
 	if err != nil {
 		return err
 	}
+	stage = "signature"
 	sig, err := s.metadata(ctx, version, "update.json.sig", ed25519.SignatureSize)
 	if err != nil {
 		return err
 	}
+	stage = "verify_manifest"
 	m, err := selfupdate.Verify(s.key, data, sig, version)
 	if err != nil {
-		return err
+		if errors.Is(err, selfupdate.ErrSignature) {
+			return downloadFailure("signature")
+		}
+		return downloadFailure("metadata")
 	}
+	selfupdate.Trace("manifest verified", "size", m.Size)
+	stage = "cache"
 	if err := os.MkdirAll(s.cache, 0700); err != nil {
 		return err
 	}
@@ -181,19 +235,23 @@ func (s packageSource) fetch(ctx context.Context, current, version string, progr
 	}
 	defer dir.Close()
 
-	if !cachedPackage(ctx, dir, m) {
+	cached := cachedPackage(ctx, dir, m)
+	selfupdate.Trace("cache checked", "verified", cached)
+	if !cached {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err := dir.Remove(selfupdate.Installer); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		stage = "installer"
 		if err := s.download(ctx, dir, m, progress); err != nil {
 			return err
 		}
 	}
 	// The helper must be able to authenticate the local file again even if
 	// the network is unavailable at the time of the confirmed restart.
+	stage = "save_metadata"
 	for name, bytes := range map[string][]byte{"update.json": data, "update.json.sig": sig} {
 		if err := saveMetadata(dir, name, bytes); err != nil {
 			return err
@@ -248,9 +306,14 @@ func (s packageSource) download(ctx context.Context, dir *os.Root, m selfupdate.
 		return err
 	}
 	progress(0, m.Size)
+	selfupdate.Trace("installer transfer started", "size", m.Size)
 	err = checkPackage(ctx, body, f, m, progress)
 	if err = errors.Join(err, f.Close(), ctx.Err()); err == nil {
+		selfupdate.Trace("installer verified", "bytes", m.Size)
 		err = dir.Rename(part, selfupdate.Installer)
+		if err != nil {
+			selfupdate.Failure("cache_rename", err)
+		}
 	}
 	if err != nil {
 		return errors.Join(err, dir.Remove(part))
@@ -270,7 +333,9 @@ func checkPackage(ctx context.Context, r io.Reader, dst io.Writer, m selfupdate.
 		size := min(int64(len(buf)), m.Size-n)
 		nn, err := io.ReadFull(r, buf[:size])
 		if err != nil {
-			return errors.New("incomplete installer")
+			selfupdate.Trace("transfer interrupted", "bytes", n+int64(nn), "expected", m.Size)
+			selfupdate.Failure("installer_read", err)
+			return downloadFailure("incomplete")
 		}
 		if _, err := w.Write(buf[:nn]); err != nil {
 			return err
@@ -280,8 +345,15 @@ func checkPackage(ctx context.Context, r io.Reader, dst io.Writer, m selfupdate.
 			progress(n, m.Size)
 		}
 	}
-	if _, err := io.ReadFull(r, buf[:1]); err != io.EOF || hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
-		return errors.New("invalid installer")
+	if _, err := io.ReadFull(r, buf[:1]); err != io.EOF {
+		if err != nil {
+			selfupdate.Failure("installer_read", err)
+			return downloadFailure("incomplete")
+		}
+		return downloadFailure("size")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
+		return downloadFailure("checksum")
 	}
 	return ctx.Err()
 }
@@ -289,6 +361,7 @@ func checkPackage(ctx context.Context, r io.Reader, dst io.Writer, m selfupdate.
 func releasePackages() (packageSource, error) {
 	cache, err := selfupdate.CacheDir()
 	if err != nil {
+		selfupdate.Failure("cache_dir", err)
 		return packageSource{}, err
 	}
 	return packageSource{key: selfupdate.PublicKey(), cache: cache}, nil
@@ -321,6 +394,10 @@ func hasUpdateAssets(assets []releaseAsset, key ed25519.PublicKey) bool {
 }
 
 func (d *downloadState) run(ctx context.Context, src packageSource, current, version string, emit func()) {
+	d.mu.Lock()
+	background := d.background
+	d.mu.Unlock()
+	selfupdate.Trace("download requested", "background", background)
 	emit()
 	last := int64(-1)
 	err := src.fetch(ctx, current, version, func(n, total int64) {

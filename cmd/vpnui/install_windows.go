@@ -27,6 +27,7 @@ func (d *downloadState) installResult(version string, code int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.progress = UpdateProgress{Version: version, Phase: "installFailed"}
+	selfupdate.Trace("install result", "version", version, "code", code)
 	switch code {
 	case selfupdate.Cancelled:
 		d.progress.Phase = "installCancelled"
@@ -60,12 +61,19 @@ func (d *downloadState) verifyStartup(ui, svc string) bool {
 	if ui == d.progress.Version && svc == ui {
 		d.progress.Phase = "installed"
 	}
+	selfupdate.Trace("startup verification", "version", d.progress.Version, "result", d.progress.Phase, "ui_match", ui == d.progress.Version, "service_match", svc == d.progress.Version)
 	return true
 }
 
 // Copy the installed helper out of MSI's way, then hash the locked copy
 // against the installed file before starting it with the GUI's own token.
-func runUpdateHelper(gui, current, version string) int {
+func runUpdateHelper(gui, current, version string) (result int) {
+	step := "helper_cache"
+	defer func() {
+		if result == selfupdate.Failed {
+			selfupdate.Trace("helper failed", "stage", step)
+		}
+	}()
 	cache, err := selfupdate.CacheDir()
 	if err != nil || !selfupdate.Newer(version, current) || gui == "" {
 		return selfupdate.Failed
@@ -76,6 +84,7 @@ func runUpdateHelper(gui, current, version string) int {
 		return selfupdate.Failed
 	}
 	defer dir.Close()
+	step = "helper_copy"
 	src, err := os.Open(filepath.Join(filepath.Dir(gui), selfupdate.Helper))
 	if err != nil {
 		return selfupdate.Failed
@@ -97,6 +106,7 @@ func runUpdateHelper(gui, current, version string) int {
 		return selfupdate.Failed
 	}
 	path := filepath.Join(stage, selfupdate.Helper)
+	step = "helper_verify"
 	locked, err := selfupdate.LockExecutable(path)
 	if err != nil {
 		return selfupdate.Failed
@@ -106,12 +116,16 @@ func runUpdateHelper(gui, current, version string) int {
 	if copied, err := io.Copy(got, io.LimitReader(locked, n+1)); err != nil || copied != n || !bytes.Equal(h.Sum(nil), got.Sum(nil)) {
 		return selfupdate.Failed
 	}
+	step = "helper_start"
 	cmd := exec.Command(path, version) // #nosec G204 -- locked copy matches the installed helper's hash above.
 	cmd.Dir = stage
-	if cmd.Start() != nil {
+	if err := cmd.Start(); err != nil {
+		selfupdate.Failure("helper_start", err)
 		return selfupdate.Failed
 	}
 	// The MSI normally ends this process. If it did not, keep this GUI alive.
+	selfupdate.Trace("helper started", "version", version)
+	step = "helper_exit"
 	_ = cmd.Wait()
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() == selfupdate.Success {
 		return selfupdate.Failed

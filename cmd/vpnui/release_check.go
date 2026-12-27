@@ -48,6 +48,13 @@ func (s updateSource) get(ctx context.Context, address string) ([]byte, error) {
 		return nil, err
 	}
 	res, err := s.client.Do(req)
+	if address == s.release {
+		if err != nil {
+			selfupdate.Failure("release_request", err)
+		} else {
+			selfupdate.Trace("release response", "http_status", res.StatusCode)
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -91,7 +98,16 @@ func offerForVersion(current, version string) *ReleaseOffer {
 	return &ReleaseOffer{Version: version, URL: releasePage + "v" + version}
 }
 
-func (s updateSource) latestRelease(ctx context.Context, current, skipped string) (*ReleaseOffer, error) {
+func (s updateSource) latestRelease(ctx context.Context, current, skipped string) (result *ReleaseOffer, failure error) {
+	defer func() {
+		if failure != nil {
+			selfupdate.Trace("release check failed")
+		} else if result != nil {
+			selfupdate.Trace("release offered", "version", result.Version, "downloadable", result.Downloadable)
+		} else {
+			selfupdate.Trace("no eligible release")
+		}
+	}()
 	current, _, _ = strings.Cut(current, "-")
 	if !selfupdate.Stable(current) {
 		return nil, nil

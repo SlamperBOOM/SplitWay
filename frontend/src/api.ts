@@ -202,6 +202,7 @@ export interface ReleaseOffer {
 export type UpdateAction = "download" | "cancel" | "install";
 
 export interface UpdateProgress {
+  reason?: string;
   version: string;
   phase: "" | "checking" | "downloading" | "ready" | "installing" | "failed" | "cancelled"
     | "installFailed" | "installCancelled" | "reboot" | "installed";

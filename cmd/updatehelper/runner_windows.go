@@ -44,6 +44,7 @@ func verifiedLaunch(cache, current, version string, key ed25519.PublicKey, lock 
 	root := filepath.Join(cache, version)
 	dir, err := os.OpenRoot(root)
 	if err != nil {
+		selfupdate.Failure("helper_cache", err)
 		return selfupdate.Failed
 	}
 	defer dir.Close()
@@ -51,6 +52,7 @@ func verifiedLaunch(cache, current, version string, key ed25519.PublicKey, lock 
 	sig := readMetadata(dir, "update.json.sig", ed25519.SignatureSize)
 	m, err := selfupdate.Verify(key, data, sig, version)
 	if err != nil {
+		selfupdate.Failure("helper_manifest", err)
 		return selfupdate.Failed
 	}
 
@@ -58,12 +60,14 @@ func verifiedLaunch(cache, current, version string, key ed25519.PublicKey, lock 
 	path := filepath.Join(root, selfupdate.Installer)
 	f, err := lock(path)
 	if err != nil {
+		selfupdate.Failure("helper_lock", err)
 		return selfupdate.Failed
 	}
 	defer f.Close()
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, m.Size+1))
 	if err != nil || n != m.Size || hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
+		selfupdate.Trace("helper installer verification failed", "bytes", n, "expected", m.Size)
 		return selfupdate.Failed
 	}
 	return burnResult(run(path))
