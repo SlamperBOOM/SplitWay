@@ -81,20 +81,24 @@ func runUpdateHelper(gui, current, version string) (result int) {
 	stage := filepath.Join(cache, version)
 	dir, err := os.OpenRoot(stage)
 	if err != nil {
+		selfupdate.Failure("helper_open_stage", err)
 		return selfupdate.Failed
 	}
 	defer dir.Close()
 	step = "helper_copy"
 	src, err := os.Open(filepath.Join(filepath.Dir(gui), selfupdate.Helper))
 	if err != nil {
+		selfupdate.Failure("helper_open_source", err)
 		return selfupdate.Failed
 	}
 	if err := dir.Remove(selfupdate.Helper); err != nil && !os.IsNotExist(err) {
+		selfupdate.Failure("helper_remove_previous", err)
 		_ = src.Close()
 		return selfupdate.Failed
 	}
 	out, err := dir.OpenFile(selfupdate.Helper, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
+		selfupdate.Failure("helper_create", err)
 		_ = src.Close()
 		return selfupdate.Failed
 	}
@@ -102,13 +106,19 @@ func runUpdateHelper(gui, current, version string) (result int) {
 	defer func() { _ = dir.Remove(selfupdate.Helper) }()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), src)
-	if errors.Join(err, out.Close(), src.Close()) != nil || n == 0 {
+	if err := errors.Join(err, out.Close(), src.Close()); err != nil {
+		selfupdate.Failure("helper_copy", err)
+		return selfupdate.Failed
+	}
+	if n == 0 {
+		selfupdate.Trace("helper source empty")
 		return selfupdate.Failed
 	}
 	path := filepath.Join(stage, selfupdate.Helper)
 	step = "helper_verify"
 	locked, err := selfupdate.LockExecutable(path)
 	if err != nil {
+		selfupdate.Failure("helper_lock_copy", err)
 		return selfupdate.Failed
 	}
 	defer locked.Close()

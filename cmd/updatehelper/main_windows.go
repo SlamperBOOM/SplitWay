@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -21,15 +22,33 @@ func main() {
 	os.Exit(update(os.Args[1:]))
 }
 
+func tokenElevated(token windows.Token) (bool, error) {
+	// TOKEN_ELEVATION is a DWORD. A [4]byte has alignment 1 and can
+	// cause ERROR_NOACCESS before Windows writes the result.
+	var elevation, size uint32
+	const n = uint32(unsafe.Sizeof(elevation))
+	if err := windows.GetTokenInformation(token, windows.TokenElevation,
+		(*byte)(unsafe.Pointer(&elevation)), n, &size); err != nil { // #nosec G103 -- Windows writes one aligned DWORD.
+		return false, err
+	}
+	if size != n {
+		return false, windows.ERROR_INVALID_DATA
+	}
+	return elevation != 0, nil
+}
+
 func update(args []string) int {
 	if len(args) != 1 || !selfupdate.Newer(args[0], clientVersion) {
+		selfupdate.Trace("helper rejected version or arguments")
 		return selfupdate.Failed
 	}
-	// TOKEN_ELEVATION holds one DWORD. Reject short reads and query failures.
-	var elevation [4]byte
-	var size uint32
-	if windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenElevation,
-		&elevation[0], uint32(len(elevation)), &size) != nil || size != uint32(len(elevation)) || elevation != [4]byte{} {
+	elevated, err := tokenElevated(windows.GetCurrentProcessToken())
+	if err != nil {
+		selfupdate.Failure("helper_token", err)
+		return selfupdate.Failed
+	}
+	if elevated {
+		selfupdate.Trace("helper rejected elevated process")
 		return selfupdate.Failed
 	}
 	// Only the installed GUI can start this helper. Hold its process handle
@@ -37,21 +56,29 @@ func update(args []string) int {
 	selfupdate.Trace("helper checking parent", "version", args[0])
 	pid := os.Getppid()
 	if pid <= 0 || pid > math.MaxUint32 {
+		selfupdate.Trace("helper missing parent")
 		return selfupdate.Failed
 	}
 	parent, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
+		selfupdate.Failure("helper_open_parent", err)
 		return selfupdate.Failed
 	}
 	defer func() { _ = windows.CloseHandle(parent) }()
 	var image [32768]uint16
-	size = uint32(len(image))
-	if windows.QueryFullProcessImageName(parent, 0, &image[0], &size) != nil {
+	size := uint32(len(image))
+	if err := windows.QueryFullProcessImageName(parent, 0, &image[0], &size); err != nil {
+		selfupdate.Failure("helper_parent_image", err)
 		return selfupdate.Failed
 	}
 	gui := ipc.InstalledUIPath(windows.UTF16ToString(image[:size]))
+	if gui == "" {
+		selfupdate.Trace("helper rejected parent image")
+		return selfupdate.Failed
+	}
 	cache, err := selfupdate.CacheDir()
-	if gui == "" || err != nil {
+	if err != nil {
+		selfupdate.Failure("helper_cache", err)
 		return selfupdate.Failed
 	}
 
