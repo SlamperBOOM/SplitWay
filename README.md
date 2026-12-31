@@ -1,18 +1,32 @@
 ![Splitway](docs/splitway-banner.png)
 
-A VPN client for Windows 11 and [Ubuntu Desktop](packaging/linux/README.md) for your own server or VPN provider. Choose which domains, IP ranges,
-and applications go through the VPN, and see why a target is routed that way.
+# Splitway — VPN client with split tunneling for Windows 11 and Ubuntu
 
-*По-русски:* клиент VPN для Windows 11 и [Ubuntu Desktop](packaging/linux/README.md) с раздельным туннелированием по доменам, IP-адресам и
-программам. [Руководство пользователя на русском](docs/user-guide.ru.md); интерфейс на русском
-и английском.
+[Русский](README.ru.md) · [Download](https://github.com/SlamperBOOM/SplitWay/releases) · [Windows setup](#install) · [Ubuntu setup (beta)](docs/guides/ubuntu.md) · [User guide](docs/user-guide.md)
+
+Splitway is an open-source VPN client. Route individual apps, domains or IP ranges through
+the VPN and keep other traffic on your regular connection. You can also tunnel by default
+and make exceptions. Check which rule applies to a destination in the app.
+
+Import a configuration from your server or VPN provider. Splitway supports WireGuard,
+AmneziaWG, OpenVPN and proxy links such as VLESS with Reality. The interface is available
+in English and Russian.
+
+**По-русски** · [Как настроить VPN для отдельных программ и сайтов](README.ru.md) · [Руководство пользователя](docs/user-guide.ru.md)
+
+## Guides
+
+- **Setup** · [Ubuntu Desktop](docs/guides/ubuntu.md) · [Move from AmneziaVPN](docs/guides/amnezia-import.md)
+- **Profiles** · [AmneziaWG](docs/guides/amneziawg.md) · [WireGuard](docs/guides/wireguard.md) · [VLESS Reality](docs/guides/vless-reality.md)
+- [Split tunneling by application and domain](docs/guides/split-tunneling.md)
+- **Routing** · [Use presets](docs/guides/presets.md) · [Check a route](docs/guides/check-route.md)
 
 ## Ubuntu Desktop
 
 The Linux beta shares the React interface and profile formats with the Windows client. It targets
 Ubuntu 24.04 and 26.04 LTS on x86-64. [Linux setup and testing](packaging/linux/README.md) covers
 the Debian package, systemd service, Linux application rules and the single-file VM test.
-The Windows installer, system requirements and native integrations below apply to Windows.
+The following sections cover the Windows installer, system requirements and integration with Windows.
 
 ## Features
 
@@ -35,8 +49,8 @@ The Windows installer, system requirements and native integrations below apply t
   current proxy connection, including profiles from subscriptions. Only data sent through
   the proxy counts. Direct traffic and separate latency checks are excluded. Totals reset
   on reconnect. Your provider reports subscription usage separately.
-- **Latency and failover.** Real delay through proxy profiles and the connected tunnel, ping for
-  the others; an optional backup profile after three failed reconnects.
+- **Latency and failover.** Splitway measures connection latency for proxies and the active tunnel.
+  It uses ping for other profiles. After three failed attempts to reconnect, it can switch to a backup profile.
 - **Tray and notifications.** Connect, switch and disconnect from the tray; notifications when the
   connection drops, comes back or fails; optional start with Windows and connect on start.
 - **Encrypted backup.** Profiles, keys, policies, rule lists and settings in one file, AES-256-GCM
@@ -103,7 +117,7 @@ Usage: [user guide](docs/user-guide.md) ([на русском](docs/user-guide.r
 ## Transfer access on Windows
 
 Use **Copy subscription link** for the entire subscription or **Copy configuration**
-for one profile in it. The latter omits the subscription URL and local rules. Your
+for one profile in it. Copying a profile leaves out the subscription URL and local rules. Your
 provider may reuse credentials across servers. Choose **Show QR code** to display
 access without copying a link. Anyone with the link or a scan of the code can use it.
 
