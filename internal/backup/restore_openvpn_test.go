@@ -38,3 +38,37 @@ func TestRestoreOpenVPNUsesCanonicalImport(t *testing.T) {
 	}
 	t.Fatal("missing OpenVPN fixture")
 }
+
+func TestPortableBackupMaterials(t *testing.T) {
+	r, _ := source(t)
+	sampleProfile(t, r, "awg-plain-wireguard.conf", "WG.conf")
+	p, err := r.Collect("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Check(); err != nil {
+		t.Fatal(err)
+	}
+	dst := newRepos(t)
+	if _, err = dst.Restore(p, Replace); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := dst.Collect("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, e := range restored.Profiles {
+		out, err := profile.Portable(e.Profile, e.Secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newRepos(t).Profiles.Import(out, "again"+profile.Extension(e.Profile.Protocol)); err != nil {
+			t.Fatal(err)
+		}
+		restored.Profiles[i].Secrets = nil
+		if restored.Check() == nil {
+			t.Fatal("accepted missing keys")
+		}
+		restored.Profiles[i] = e
+	}
+}

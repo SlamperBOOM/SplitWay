@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, editsLocked, formatBytes, linux, message, on, protocolLabel, type Latency, type Policy, type Profile, type ShareAction, type ShareStatus, type Status, type Subscription } from "../api";
 import { errorText, language, t } from "../i18n";
+import { ProfileFile } from "./Archive";
 import { AddProfile } from "./AddProfile";
 import { Menu } from "./Menu";
 import { ShareReview, type PendingShare } from "./ShareReview";
@@ -10,6 +11,7 @@ type ShareSelection =
   | { scope: "profile"; subscription: Subscription; profile: Profile };
 
 interface Props {
+  onRestore: () => void;
   profiles: Profile[];
   status: Status;
   visible: boolean;
@@ -31,8 +33,9 @@ const chevron = (
   </svg>
 );
 
-export function Profiles({ profiles, status, visible, onChanged, expand, onExpanded, add, setAdding }: Props) {
+export function Profiles({ onRestore, profiles, status, visible, onChanged, expand, onExpanded, add, setAdding }: Props) {
   const [error, setError] = useState<string>();
+  const [fileProfile, setFileProfile] = useState<Profile>();
   const [note, setNote] = useState<string>();
   const [open, setOpen] = useState<string>();
   const [rowNote, setRowNote] = useState<string>(); // the open strip's status line
@@ -401,6 +404,7 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               </p>
               {editing !== p.id && (
                 <>
+                  {!linux && ["openvpn","amneziawg"].includes(p.protocol) && <button className="link" disabled={locked} onClick={()=>setFileProfile(p)}>{t("archive.profile")}</button>}
                   {sub && (
                     <Menu
                       label="···"
@@ -628,10 +632,12 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
         </div>
       )}
 
+      {fileProfile && <ProfileFile profile={fileProfile} close={msg=>{setFileProfile(undefined);if(msg)setNote(msg);}}/>}
       {profiles.length === 0 && subs.length === 0 ? (
         <div className="profiles-empty">
           <h2>{t("common.noProfiles")}</h2>
           <p className="muted">{t("profiles.emptyText")}</p>
+          {!linux && <button className="secondary" disabled={locked} onClick={onRestore}>{t("settings.backupImport")}</button>}
           <button disabled={locked} onClick={() => setAdding(true)}>{t("add.open")}</button>
         </div>
       ) : (

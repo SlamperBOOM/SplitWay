@@ -61,6 +61,31 @@ type BackupExportResult struct {
 // RegisterBackup adds backup.export and backup.import (003 US9). disconnect ends the session
 // before a replace import.
 func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconnect func() error) {
+	registerPortable(r, repos, clientVersion)
+	Register(r, "backup.preview", func(ctx context.Context, p BackupImportParams) (BackupView, error) {
+		var v BackupView
+		data, err := decodeBackup(ctx, p)
+		if err != nil {
+			return v, err
+		}
+		local, err := localView(repos)
+		if err != nil {
+			return v, err
+		}
+		v.Clean = local.Clean
+		v.Created = data.CreatedAt.Format("2006-01-02T15:04:05Z07:00")
+		v.Version = data.ClientVersion
+		for _, e := range data.Profiles {
+			v.Profiles = append(v.Profiles, e.Profile.Name)
+		}
+		for _, e := range data.Policies {
+			v.Policies = append(v.Policies, e.Name)
+		}
+		for _, e := range data.Lists {
+			v.Lists = append(v.Lists, e.Name)
+		}
+		return v, nil
+	})
 	Register(r, "backup.export", func(ctx context.Context, p BackupExportParams) (BackupExportResult, error) {
 		if err := requireMachineExport(caller(ctx)); err != nil {
 			return BackupExportResult{}, err
@@ -84,27 +109,9 @@ func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconn
 		return BackupExportResult{Content: string(file)}, nil
 	})
 	Register(r, "backup.import", func(ctx context.Context, p BackupImportParams) (backup.Counts, error) {
-		if len(p.Content) > MaxBackupSize {
-			return backup.Counts{}, Errorf(CodeBackupTooLarge, "the file is larger than 6 MiB: not a backup")
-		}
-		plain, err := backup.OpenContext(ctx, []byte(p.Content), p.Password)
-		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			return backup.Counts{}, err
-		case errors.Is(err, backup.ErrPassword):
-			return backup.Counts{}, Errorf(CodeBackupPassword, "%s", err.Error())
-		case errors.Is(err, backup.ErrNewer):
-			return backup.Counts{}, Errorf(CodeBackupNewer, "%s", err.Error())
-		case errors.Is(err, backup.ErrOlder): // 004 FR-011
-			return backup.Counts{}, Errorf(CodeBadRequest, "%s", err.Error())
-		case err != nil:
-			return backup.Counts{}, Errorf(CodeBackupDamaged, "%s", err.Error())
-		}
-		var payload backup.Payload
-		err = json.Unmarshal(plain, &payload)
-		clear(plain)
+		payload, err := decodeBackup(ctx, p)
 		if err != nil {
-			return backup.Counts{}, Errorf(CodeBackupDamaged, "the backup content cannot be read")
+			return backup.Counts{}, err
 		}
 		if p.Mode == backup.Replace {
 			if err := disconnect(); err != nil {
@@ -124,4 +131,34 @@ func RegisterBackup(r *Router, repos backup.Repos, clientVersion string, disconn
 		}
 		return n, err
 	})
+}
+
+func decodeBackup(ctx context.Context, p BackupImportParams) (backup.Payload, error) {
+	if len(p.Content) > MaxBackupSize {
+		return backup.Payload{}, Errorf(CodeBackupTooLarge, "the file is larger than 6 MiB: not a backup")
+	}
+	plain, err := backup.OpenContext(ctx, []byte(p.Content), p.Password)
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return backup.Payload{}, err
+	case errors.Is(err, backup.ErrPassword):
+		return backup.Payload{}, Errorf(CodeBackupPassword, "%s", err.Error())
+	case errors.Is(err, backup.ErrNewer):
+		return backup.Payload{}, Errorf(CodeBackupNewer, "%s", err.Error())
+	case errors.Is(err, backup.ErrOlder): // 004 FR-011
+		return backup.Payload{}, Errorf(CodeBadRequest, "BACKUP_OLDER: %s", err.Error())
+	case err != nil:
+		return backup.Payload{}, Errorf(CodeBackupDamaged, "%s", err.Error())
+	}
+	var payload backup.Payload
+	err = json.Unmarshal(plain, &payload)
+	clear(plain)
+	if err != nil {
+		return backup.Payload{}, Errorf(CodeBackupDamaged, "the backup content cannot be read")
+	}
+
+	if err := payload.Check(); err != nil {
+		return backup.Payload{}, Errorf(CodeBackupDamaged, "incomplete backup")
+	}
+	return payload, nil
 }

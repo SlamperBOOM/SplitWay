@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"io"
 	"log"
 	"os"
@@ -17,7 +17,6 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	win "golang.org/x/sys/windows"
 
-	"splitway/internal/backup"
 	"splitway/internal/ipc"
 	"splitway/internal/platform/windows"
 	"splitway/internal/policy"
@@ -65,7 +64,7 @@ type VPN struct {
 	listeners      []func(prev, next Snapshot)
 	startingUntil  time.Time
 	dismissed      map[[32]byte]struct{} // SHA-256 of clipboard texts not to offer again
-	backupPath     string                // the backup file the user picked for ImportBackup
+	backups        backupState
 }
 
 // ServiceStartup keeps a pipe connection open in the background.
@@ -86,6 +85,7 @@ func (v *VPN) ServiceStartup(ctx context.Context, _ application.ServiceOptions) 
 		}
 	}()
 	go v.loop(ctx)
+	go v.backupLoop(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -550,26 +550,6 @@ func policyFilename(name string) string {
 	return "SplitWay - " + strings.Trim(name, " .") + ".splitway-policy"
 }
 
-// ExportBackup has the service seal a backup under password and asks where to save it; false
-// if cancelled. The file content (encrypted) never reaches the frontend.
-func (v *VPN) ExportBackup(password string) (bool, error) {
-	var r ipc.BackupExportResult
-	if err := v.call("backup.export", ipc.BackupExportParams{Password: password}, &r); err != nil {
-		var denied *ipc.Error
-		if errors.As(err, &denied) && denied.Code == ipc.CodeInsufficientRights {
-			return false, fmt.Errorf("BACKUP_ADMIN_REQUIRED: %s", denied.Message)
-		}
-		return false, err
-	}
-	l := v.lang()
-	path, err := v.app.Dialog.SaveFile().SetFilename("backup.splitway-backup").
-		AddFilter(tr(l, "dialog.backupFiles"), "*.splitway-backup").PromptForSingleSelection()
-	if err != nil || path == "" {
-		return false, err
-	}
-	return true, os.WriteFile(path, []byte(r.Content), 0o600)
-}
-
 // PickBackup lets the user choose a backup file for ImportBackup and returns its name; "" if
 // cancelled.
 func (v *VPN) PickBackup() (string, error) {
@@ -580,33 +560,12 @@ func (v *VPN) PickBackup() (string, error) {
 	if err != nil || path == "" {
 		return "", err
 	}
-	v.mu.Lock()
-	v.backupPath = path
-	v.mu.Unlock()
+	v.backups.Lock()
+	defer v.backups.Unlock()
+	v.backups.opened = path
+	v.backups.reviewed = ""
+	v.backups.restored = ""
 	return filepath.Base(path), nil
-}
-
-// ImportBackup restores the picked backup file ("merge" or "replace").
-func (v *VPN) ImportBackup(password, mode string) (backup.Counts, error) {
-	v.mu.Lock()
-	path := v.backupPath
-	v.mu.Unlock()
-	var n backup.Counts
-	if path == "" {
-		return n, errors.New("choose a backup file first")
-	}
-	if fi, err := os.Stat(path); err != nil {
-		return n, err
-	} else if fi.Size() > ipc.MaxBackupSize {
-		return n, fmt.Errorf("%s: the file is larger than 6 MiB", ipc.CodeBackupTooLarge)
-	}
-	b, err := os.ReadFile(path) // #nosec G304 -- a file the user picked, read with the user's rights
-	if err != nil {
-		return n, err
-	}
-	err = v.call("backup.import", ipc.BackupImportParams{Content: string(b), Password: password, Mode: backup.Mode(mode)}, &n)
-	go v.refresh()
-	return n, err
 }
 
 // Subscriptions returns the subscriptions (003 US11; never their URLs).

@@ -51,7 +51,7 @@ func sendApproval(listener net.Listener, child windows.Handle, approval shareApp
 
 func receiveApproval(flag, locator string) (shareApproval, bool) {
 	var a shareApproval
-	if !approvalID.MatchString(locator) || (flag != shareFlag && flag != qrFlag) {
+	if !approvalID.MatchString(locator) || (flag != shareFlag && flag != qrFlag && flag != backupFlag) {
 		return a, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), handoffLimit)
@@ -81,7 +81,13 @@ func readApproval(src io.Reader, flag string) (shareApproval, bool) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF || a.Validate() != nil || !validShareScope(a.Scope, a.ShareTarget) {
+	if dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF {
+		return shareApproval{}, false
+	}
+	if flag == backupFlag {
+		return a, a.Backup != nil && a.Action == "backup"
+	}
+	if a.Backup != nil || a.Validate() != nil || !validShareScope(a.Scope, a.ShareTarget) {
 		return shareApproval{}, false
 	}
 	return a, (flag == shareFlag && a.Action == "copy") || (flag == qrFlag && a.Action == "qr")

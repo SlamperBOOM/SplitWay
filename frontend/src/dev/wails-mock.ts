@@ -438,6 +438,18 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   RefreshSubscription: (id: string) => new Promise((ok) => setTimeout(() => ok(retrySubscription(id)), 700)),
   ConfirmSubscriptionTLS: retrySubscription,
   DeleteSubscription: (id: string) => void (subs = subs.filter((x) => x.id !== id)),
+  BackupSummary: () => ({ ...mockArchive, Created: "" }),
+  BackupStatus: () => archiveJob,
+  DisableBackup: () => { archiveJob.Enabled = false; },
+  ChooseDestination: () => ({Path: "D:/Backups/SplitWay.splitway-backup", System: false}),
+  SaveArchive: (_: string, auto: boolean) => {
+    archiveJob.Enabled = auto;
+    return {Path: archiveJob.Path, Size: 253952, Warning: ""};
+  },
+  PreviewBackup: (password: string) => password === "wrong password" ? Promise.reject(new Error("BACKUP_PASSWORD: wrong")) : mockArchive,
+  EnableRestoredBackup: () => {archiveJob.Enabled = true;},
+  OpenBackupFolder: () => undefined,
+  SaveProfileFile: () => true,
   ExportBackup: () => new Promise((ok) => setTimeout(() => ok(true), 400)),
   PickBackup: () => "Splitway.splitway-backup",
   ImportBackup: (password: string) =>
@@ -701,3 +713,6 @@ export const Events = {
     return () => listeners.get(name)!.delete(fn);
   },
 };
+
+const archiveJob = {Enabled:false, Last:new Date().toISOString(), Path:"D:/Backups/SplitWay.splitway-backup", Problem:""};
+const mockArchive = {Profiles:["Home","Office","WireGuard"], Policies:["Work","Home"], Lists:["Work","Home"], Created:archiveJob.Last, Version:"1.3.21", Clean:false};

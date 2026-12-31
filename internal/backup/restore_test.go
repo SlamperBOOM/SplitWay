@@ -143,7 +143,7 @@ func TestRestoreMerge(t *testing.T) {
 	if len(ps) != 3 {
 		t.Fatalf("%d profiles, want 3", len(ps))
 	}
-	home2, work := byName(t, dst, "Home (2)"), byName(t, dst, "Work")
+	home2, work := byName(t, dst, "Home (из копии)"), byName(t, dst, "Work")
 	srcHome := byName(t, src, "Home")
 	if home2.ID == srcHome.ID {
 		t.Error("merge kept the backup's ids")
@@ -335,6 +335,9 @@ func TestRestoreInterruptedSecretWrite(t *testing.T) {
 		t.Run(string(mode), func(t *testing.T) {
 			dst, before := source(t)
 			_, incoming := source(t)
+			for i := range incoming.Profiles {
+				incoming.Profiles[i].Profile.Name += " incoming"
+			}
 			failure := errors.New("secret store unavailable")
 			count := 0
 			dst.Secrets.Secure = func(string) error {
@@ -401,6 +404,9 @@ func TestRestoreRestartPreservesLocalPreferences(t *testing.T) {
 func TestRestoreSerializesWithRepositoryEdits(t *testing.T) {
 	dst, before := source(t)
 	_, incoming := source(t)
+	for i := range incoming.Profiles {
+		incoming.Profiles[i].Profile.Name += " incoming"
+	}
 	// Block a normal settings read-modify-write after its read. The restore must
 	// wait for the local edit, including the per-machine preference it changes.
 	ready, release := make(chan struct{}), make(chan struct{})
@@ -455,5 +461,19 @@ func TestRestoreSerializesWithRepositoryEdits(t *testing.T) {
 	}
 	if _, err := reopen(t, dst).Collect("test"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMergeSameBackupTwice(t *testing.T) {
+	_, p := source(t)
+	dst := newRepos(t)
+	for i := 0; i < 2; i++ {
+		n, err := dst.Restore(p, Merge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 && n != (Counts{}) {
+			t.Fatalf("duplicate data: %+v", n)
+		}
 	}
 }

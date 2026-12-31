@@ -21,7 +21,7 @@ const trayFlag = "--tray"
 
 func main() {
 	selfupdate.EnableLog()
-	if len(os.Args) > 1 && (os.Args[1] == shareFlag || os.Args[1] == qrFlag) {
+	if len(os.Args) > 1 && (os.Args[1] == shareFlag || os.Args[1] == qrFlag || os.Args[1] == backupFlag) {
 		os.Exit(runShareHelper(os.Args[1:]))
 	}
 	var window *application.WebviewWindow

@@ -59,6 +59,12 @@ export interface Subscription {
   profileIds?: string[];
 }
 
+export interface BackupView {
+  Profiles: string[] | null; Policies: string[] | null; Lists: string[] | null;
+  Clean: boolean; Created: string; Version: string;
+}
+export interface BackupStatus { Enabled: boolean; Last: string; Path: string; Problem: string }
+export interface BackupReceipt { Path: string; Size: number; Warning: string }
 export interface BackupCounts {
   profiles: number;
   policies: number;
@@ -305,6 +311,15 @@ export const api = {
   getSettings: () => call<Settings>("GetSettings"),
   setSettings: (change: Partial<Settings>) => call<Settings>("SetSettings", change),
   exportLogs: () => call<string>("ExportLogs"),
+  backupSummary: () => call<BackupView>("BackupSummary"),
+  backupStatus: () => call<BackupStatus>("BackupStatus"),
+  disableBackup: () => call<void>("DisableBackup"),
+  chooseDestination: () => call<{Path: string; System: boolean}>("ChooseDestination"),
+  saveArchive: (pw: string, auto: boolean) => call<BackupReceipt>("SaveArchive", pw, auto),
+  openBackupFolder: () => call<void>("OpenBackupFolder"),
+  previewBackup: (pw: string) => call<BackupView>("PreviewBackup", pw),
+  enableRestoredBackup: (pw: string) => call<void>("EnableRestoredBackup", pw),
+  saveProfileFile: (id: string) => call<boolean>("SaveProfileFile", id),
   exportBackup: (password: string) => call<boolean>("ExportBackup", password), // false = cancelled
   pickBackup: () => call<string>("PickBackup"), // the file name; "" = cancelled
   importBackup: (password: string, mode: "merge" | "replace") => call<BackupCounts>("ImportBackup", password, mode),
@@ -321,7 +336,7 @@ export const api = {
 };
 
 /** Subscribes to a service event; returns the unsubscribe function. */
-export function on<T>(name: "session.operation" | "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened" | "release.progress", fn: (data: T) => void): () => void {
+export function on<T>(name: "backup.stage" | "session.operation" | "session.state" | "session.traffic" | "service.link" | "policy.applied" | "warning" | "session.failover" | "subscription.updated" | "release.changed" | "release.opened" | "release.progress", fn: (data: T) => void): () => void {
   return Events.On(name, (e: { data: unknown }) => fn(e.data as T));
 }
 

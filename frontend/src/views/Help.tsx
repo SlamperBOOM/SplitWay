@@ -32,7 +32,7 @@ interface Props {
   automatic: boolean;
   target?: "status" | "profiles";
   onStart: () => void;
-  onClose: (target?: "status" | "profiles") => void;
+  onClose: (target?: "status" | "profiles" | "restore") => void;
 }
 
 export function Help({ about, intro, automatic, target, onStart, onClose }: Props) {

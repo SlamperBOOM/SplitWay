@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, message, notificationCategories, type ReleaseOffer, type Settings as SettingsData } from "../api";
+import { Archive, Automatic } from "./Archive";
+import { linux, api, message, notificationCategories, type ReleaseOffer, type Settings as SettingsData } from "../api";
 import { setLanguage, t, type Language } from "../i18n";
 import { Window } from "./Window";
 import { getTheme, setTheme, type Theme } from "../theme";
@@ -256,7 +257,7 @@ function SampleNotification({ saving }: { saving: boolean }) {
 
 const sections = ["general", "notifications", "updates", "backup", "diagnostics"] as const;
 
-export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRelease: (offer: ReleaseOffer) => void }) {
+export function Settings({ onChanged, onRelease, restore }: { restore: number; onChanged: () => void; onRelease: (offer: ReleaseOffer) => void }) {
   const [settings, setSettings] = useState<SettingsData>();
   const [saving, setSaving] = useState(false);
   const [section, setSection] = useState<typeof sections[number]>("general");
@@ -267,6 +268,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
   const [backupNote, setBackupNote] = useState<string>();
   const [backup, setBackup] = useState<"save" | "restore">();
 
+  useEffect(() => { if (restore) { setSection("backup"); setBackup("restore"); } }, [restore]);
   const loadSettings = () => {
     api.getSettings().then(setSettings, (e) => setError(message(e)));
   };
@@ -459,6 +461,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
             </button>
           }
         />
+        {!linux && section === "backup" && <Automatic revision={backup ?? "closed"} />}
         {backupNote && (
           <p className="screen-note" role="status">
             {backupNote}
@@ -485,8 +488,9 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         )}
       </section>
 
-      {backup === "save" && <SaveBackup onClose={() => setBackup(undefined)} onDone={done} />}
-      {backup === "restore" && <RestoreBackup onClose={() => setBackup(undefined)} onDone={done} />}
+      {!linux && backup && <Archive save={backup === "save"} onClose={() => setBackup(undefined)} onDone={done} />}
+      {linux && backup === "save" && <SaveBackup onClose={() => setBackup(undefined)} onDone={done} />}
+      {linux && backup === "restore" && <RestoreBackup onClose={() => setBackup(undefined)} onDone={done} />}
     </div>
   );
 }

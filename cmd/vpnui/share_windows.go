@@ -15,6 +15,7 @@ import (
 	"splitway/internal/store"
 )
 
+const backupFlag = "--backup-approve"
 const shareFlag = "--share-copy"
 const qrFlag = "--share-qr"
 
@@ -73,6 +74,9 @@ func elevateShare(approval shareApproval) int {
 	}
 	defer listener.Close()
 	flag := shareFlag
+	if approval.Backup != nil {
+		flag = backupFlag
+	}
 	if approval.Action == "qr" {
 		flag = qrFlag
 	}
@@ -147,6 +151,13 @@ func runShareHelper(args []string) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return c.Call(ctx, method, p, out)
+	}
+	if approval.Backup != nil {
+		var ok bool
+		if call("backup.approve", *approval.Backup, &ok) != nil || !ok {
+			return shareDenied
+		}
+		return shareCopied
 	}
 	return shareWithConsent(approval.ShareExportParams, call, func(name, uri string) int {
 		if approval.Action == "qr" {

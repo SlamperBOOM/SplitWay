@@ -20,6 +20,7 @@ type ShareReview struct {
 }
 
 type shareApproval struct {
+	Backup *ipc.BackupGrant `json:"backup,omitempty"`
 	ipc.ShareExportParams
 	Action string `json:"action"`
 	Scope  string `json:"scope"`

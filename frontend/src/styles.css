@@ -2284,3 +2284,14 @@ button.link.win-x {
     padding: 7px;
   }
 }
+
+.archive-flow { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.archive-flow p { margin: 0; }
+.archive-flow .link { justify-self: start; }
+.archive-flow input:not([type=checkbox],[type=radio]) { display: block; width: 100%; margin-top: 5px; }
+.archive-flow fieldset { display: grid; gap: 10px; padding: 0; border: 0; }
+.archive-flow legend { font-weight: 600; margin-bottom: 8px; }
+.archive-flow small, .archive-list details > div { display: block; padding-left: 22px; color: var(--ink-2); }
+.archive-list details { border-bottom: 1px solid var(--rule); padding: 7px 0; }
+.archive-list summary { cursor: pointer; }
+.archive-list strong { float: right; }

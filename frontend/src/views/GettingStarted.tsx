@@ -1,3 +1,4 @@
+import { linux } from "../api";
 import { t } from "../i18n";
 
 const steps = ["stepProfile", "stepConnect", "stepRoute"] as const;
@@ -18,12 +19,13 @@ export function GettingStarted() {
 interface Props {
   automatic: boolean;
   target?: "status" | "profiles";
-  onClose: (target?: "status" | "profiles") => void;
+  onClose: (target?: "status" | "profiles" | "restore") => void;
 }
 
 export function IntroActions({ automatic, target, onClose }: Props) {
   return (
     <>
+      {!linux && target === "profiles" && <button className="link" onClick={()=>onClose("restore")}>{t("settings.backupImport")}</button>}
       <span className="grow" />
       {target && (
         <button type="button" className="link" onClick={() => onClose()}>

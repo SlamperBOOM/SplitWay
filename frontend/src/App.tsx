@@ -436,9 +436,12 @@ export function App() {
   const networkBlocked = linux && link.up && !!link.blocked;
   const autoIntro = guide === "auto" && ready && !networkBlocked && !hasProfiles && tab === "status" && clipChecked && !clip && !releaseDialog;
   const showGuide = guide === "about" || guide === "help" || guide === "intro" || autoIntro;
-  const closeGuide = (target?: "status" | "profiles") => {
+  const [restore, requestRestore] = useState(0);
+  const openRestore = () => { setTab("settings"); requestRestore(n=>n+1); };
+  const closeGuide = (target?: "status" | "profiles" | "restore") => {
     if (guide === "intro" || autoIntro) rememberIntro();
     setGuide(null);
+    if (target === "restore") return openRestore();
     if (target) setTab(target);
     if (target === "profiles") setAdd("requested");
     else if (target === "status" || autoIntro) {
@@ -591,7 +594,7 @@ export function App() {
             )}
             {panel(
               "profiles",
-              <Profiles
+              <Profiles onRestore={openRestore}
                 profiles={profiles}
                 status={status}
                 visible={tab === "profiles"}
@@ -617,7 +620,7 @@ export function App() {
             )}
             {panel(
               "settings",
-              <Settings onRelease={setReleaseDialog} onChanged={() => {
+              <Settings restore={restore} onRelease={setReleaseDialog} onChanged={() => {
                 setBackupRevision((revision) => revision + 1);
                 void refresh();
               }} />,

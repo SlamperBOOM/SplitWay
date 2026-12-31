@@ -1,7 +1,10 @@
 package backup
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -108,7 +111,7 @@ func (r Repos) Collect(clientVersion string) (Payload, error) {
 }
 
 // Restore stores the backup's items (FR-020): the whole new state is built and validated
-// first, so an invalid item changes nothing. Merge gives every item a new id and renames
+// first, so an invalid item changes nothing. Merge reuses identical entries and renames
 // clashing profiles and policies; replace removes what is stored and keeps the backup's ids.
 // Disconnecting before a replace is the caller's job.
 func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
@@ -148,9 +151,15 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			return Counts{}, err
 		}
 	}
+	matched := map[string]string{}
+	if mode == Merge {
+		if err := r.matchExisting(in, curPs, curPols, curLs, matched); err != nil {
+			return Counts{}, err
+		}
+	}
 	id := func(old string) string { return old }
 	if mode == Merge {
-		ids := map[string]string{}
+		ids := maps.Clone(matched)
 		id = func(old string) string {
 			if _, ok := ids[old]; !ok {
 				ids[old] = store.NewID()
@@ -173,6 +182,9 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			return Counts{}, &policy.InvalidError{Msg: err.Error(), Rule: true}
 		}
 		inLists[l.ID] = true
+		if matched[l.ID] != "" {
+			continue
+		}
 		l.ID = id(l.ID)
 		l.Version = store.NewID() // an editor opened before replace must reload
 		ls = append(ls, l)
@@ -190,6 +202,9 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 			return Counts{}, &policy.InvalidError{Msg: "missing policy id"}
 		}
 		inPols[p.ID] = true
+		if matched[p.ID] != "" {
+			continue
+		}
 		p.ID, p.ListID = id(p.ID), id(p.ListID)
 		p.Name = unique(p.Name, func(n string) bool {
 			for _, q := range pols {
@@ -220,6 +235,9 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 		}
 		if p.PolicyID != "" && !inPols[p.PolicyID] {
 			return Counts{}, &policy.InvalidError{Msg: fmt.Sprintf("profile %q names a policy the backup does not hold", p.Name)}
+		}
+		if matched[p.ID] != "" {
+			continue
 		}
 		// Subscriptions are not in a backup: their profiles come back as ordinary ones.
 		p.ID, p.SecretRef, p.SubscriptionID = id(p.ID), "", ""
@@ -285,7 +303,7 @@ func (r Repos) Restore(in Payload, mode Mode) (Counts, error) {
 	if err != nil {
 		return Counts{}, err
 	}
-	return Counts{Profiles: len(in.Profiles), Policies: len(in.Policies), Lists: len(in.Lists)}, nil
+	return Counts{Profiles: len(ps) - len(curPs), Policies: len(pols) - len(curPols), Lists: len(ls) - len(curLs)}, nil
 }
 
 // validateLinks checks the merged graph, including local IDs retained by merge.
@@ -324,11 +342,14 @@ func validateLinks(ps []profile.Profile, pols []policy.Policy, ls []rules.List) 
 	return nil
 }
 
-// unique appends " (2)", " (3)", ... to name until taken reports false, within 64 characters.
+// unique appends a copy suffix to name until taken reports false, within 64 characters.
 func unique(name string, taken func(string) bool) string {
 	n := name
 	for i := 2; taken(n); i++ {
-		suffix := fmt.Sprintf(" (%d)", i)
+		suffix := " (из копии)"
+		if i > 2 {
+			suffix += fmt.Sprintf(" (%d)", i-1)
+		}
 		r := []rune(name)
 		if len(r)+utf8.RuneCountInString(suffix) > 64 {
 			r = r[:64-utf8.RuneCountInString(suffix)]
@@ -336,4 +357,77 @@ func unique(name string, taken func(string) bool) string {
 		n = string(r) + suffix
 	}
 	return n
+}
+
+// Match policies together with their owned list, then resolve failover links before
+// comparing profiles. Neither a matching name nor a reused ID proves equality.
+func (r Repos) matchExisting(in Payload, ps []profile.Profile, pols []policy.Policy, ls []rules.List, matched map[string]string) error {
+	incoming := make([]profile.Profile, len(in.Profiles))
+	for i, e := range in.Profiles {
+		incoming[i] = e.Profile
+	}
+	if err := validateLinks(incoming, in.Policies, in.Lists); err != nil {
+		return err
+	}
+	lookup := func(lists []rules.List) map[string][]rules.Rule {
+		out := map[string][]rules.Rule{}
+		for _, l := range lists {
+			out[l.ID] = l.Rules
+		}
+		return out
+	}
+	src, dst := lookup(in.Lists), lookup(ls)
+	for _, p := range in.Policies {
+		for _, q := range pols {
+			if p.Name == q.Name && p.Mode == q.Mode && reflect.DeepEqual(src[p.ListID], dst[q.ListID]) {
+				matched[p.ID] = q.ID
+				matched[p.ListID] = q.ListID
+				break
+			}
+		}
+	}
+	canonical := func(p profile.Profile) string {
+		p.ID = ""
+		p.SecretRef = ""
+		p.CreatedAt = time.Time{}
+		p.UpdatedAt = time.Time{}
+		b, _ := json.Marshal(p)
+		return string(b)
+	}
+	local := map[string]profile.Profile{}
+	for _, p := range ps {
+		local[canonical(p)] = p
+	}
+	for progress := true; progress; {
+		progress = false
+		for _, e := range in.Profiles {
+			p := e.Profile
+			if matched[p.ID] != "" || p.PolicyID != "" && matched[p.PolicyID] == "" || p.FailoverProfileID != "" && matched[p.FailoverProfileID] == "" {
+				continue
+			}
+			if err := profile.Normalize(&p, e.Secrets); err != nil {
+				return err
+			}
+			p.PolicyID = matched[p.PolicyID]
+			p.FailoverProfileID = matched[p.FailoverProfileID]
+			p.SubscriptionID = ""
+			q, ok := local[canonical(p)]
+			if !ok {
+				continue
+			}
+			var sec map[string]string
+			if q.SecretRef != "" {
+				var err error
+				sec, err = r.Secrets.Get(q.SecretRef)
+				if err != nil {
+					return err
+				}
+			}
+			if maps.Equal(sec, e.Secrets) {
+				matched[p.ID] = q.ID
+				progress = true
+			}
+		}
+	}
+	return nil
 }
