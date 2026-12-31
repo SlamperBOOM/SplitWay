@@ -32,8 +32,10 @@ Rationale: routing logic is where correctness bugs hide and where manual testing
 
 ### V. Least Privilege
 The GUI MUST run unprivileged. Network changes (adapters, routes, firewall filters, engine
-processes) MUST be done by a separate privileged Windows service reached over an authenticated
-local IPC channel. The service MUST validate every request and MUST NOT execute arbitrary
+processes) MUST be done by a separate privileged component reached over an authenticated
+local channel. Windows uses a Windows service. Linux uses a systemd service with a restricted
+Unix socket and peer credentials. Android requires user consent through VpnService and
+MUST release the tunnel on revocation. The service MUST validate every request and MUST NOT execute arbitrary
 commands or paths supplied by the GUI.
 Rationale: a GUI exploit must not become local privilege escalation.
 
@@ -50,9 +52,10 @@ MUST be justified by a current requirement, not a future one.
 
 ## Technology Constraints
 
-- Target platform for v1: Windows 11 only. Other platforms are out of scope until amended here.
+- Windows 11 remains the v1 release target. Post-v1 ports can target Ubuntu LTS x86_64 (022)
+  and Android arm64 (023). Each requires independent platform acceptance before release.
 - Core language: Go. GUI: Wails (web UI over Go backend), unless the plan documents a justified change.
-- Virtual adapter: Wintun (or the engine's own TUN support). Traffic steering via routes and the
+- Windows virtual adapter: Wintun (or the engine's own TUN support). Traffic steering via routes and the
   Windows Filtering Platform where required.
 - Engine binaries MUST be pinned to a version and verified by checksum or signature at build time.
 - Profiles are stored as versioned files; import accepts each engine's native format
@@ -74,4 +77,4 @@ MAJOR for removed or redefined principles, MINOR for added principles or section
 clarifications. Every plan MUST include a Constitution Check against these principles, and any
 violation MUST be justified in the plan's complexity table.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-08 | **Last Amended**: 2026-11-08
+**Version**: 2.0.0 | **Ratified**: 2026-11-08 | **Last Amended**: 2026-12-31
