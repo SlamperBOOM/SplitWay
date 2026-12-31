@@ -2,13 +2,21 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, message, notificationCategories, type ReleaseOffer, type Settings as SettingsData } from "../api";
 import { setLanguage, t, type Language } from "../i18n";
 import { Window } from "./Window";
+import { getTheme, setTheme, type Theme } from "../theme";
 
-function Row({ id, title, hint, control }: { id: string; title: string; hint: string; control: ReactNode }) {
+function Row({ id, title, hint, control, collapsibleHint }: {
+  id: string; title: string; hint: string; control: ReactNode; collapsibleHint?: boolean;
+}) {
   return (
     <div className="set-row">
       <div className="set-text">
         <label htmlFor={id}>{title}</label>
-        <p id={`${id}-hint`}>{hint}</p>
+        {collapsibleHint ? (
+          <details className="category-hint">
+            <summary aria-label={title + " — " + t("app.releaseDetails")}>i</summary>
+            <p id={`${id}-hint`}>{hint}</p>
+          </details>
+        ) : <p id={`${id}-hint`}>{hint}</p>}
       </div>
       {control}
     </div>
@@ -246,9 +254,13 @@ function SampleNotification({ saving }: { saving: boolean }) {
   );
 }
 
+const sections = ["general", "notifications", "updates", "backup", "diagnostics"] as const;
+
 export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRelease: (offer: ReleaseOffer) => void }) {
   const [settings, setSettings] = useState<SettingsData>();
   const [saving, setSaving] = useState(false);
+  const [section, setSection] = useState<typeof sections[number]>("general");
+  const [theme, selectTheme] = useState(getTheme);
   const disabledNotifications = settings?.disabledNotifications ?? [];
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -329,7 +341,15 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         </div>
       )}
 
-      <section className="set-group" aria-labelledby="set-general">
+      <nav className="section-nav" aria-label={t("tab.settings")}>
+        {sections.map((key) => (
+          <button key={key} type="button" aria-pressed={section === key} onClick={() => setSection(key)}>
+            {t(`settings.${key}`)}
+          </button>
+        ))}
+      </nav>
+
+      <section hidden={section !== "general"} className="set-group" aria-labelledby="set-general">
         <h2 id="set-general">{t("settings.general")}</h2>
           <Row id="set-autostart" title={t("settings.startWithWindows")} hint={t("settings.startWithWindowsHint")} control={toggle("set-autostart", "startWithWindows")} />
           <Row id="set-connect" title={t("settings.connectOnStart")} hint={t("settings.connectOnStartHint")} control={toggle("set-connect", "connectOnStart")} />
@@ -349,27 +369,46 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
             )
           }
         />
+        <Row id="set-theme" title={t("settings.theme")} hint={t("settings.themeHint")} control={
+          <select id="set-theme" aria-describedby="set-theme-hint" value={theme} onChange={(e) => {
+            const next = e.target.value as Theme;
+            setTheme(next);
+            selectTheme(next);
+          }}>
+            <option value="system">{t("settings.themeSystem")}</option>
+            <option value="light">{t("settings.themeLight")}</option>
+            <option value="dark">{t("settings.themeDark")}</option>
+          </select>
+        } />
       </section>
 
-      <section className="set-group" aria-labelledby="set-notifications">
+      <section hidden={section !== "notifications"} className="set-group" aria-labelledby="set-notifications">
         <h2 id="set-notifications">{t("settings.notifications")}</h2>
         <Row id="set-notes" title={t("settings.showNotifications")} hint={t("settings.showNotificationsHint")} control={toggle("set-notes", "muteNotifications", true)} />
-        {settings && notificationCategories.map((category) => {
-          const id = `set-notify-${category}`;
-          return (
-            <Row key={category} id={id} title={t(`settings.notify.${category}`)} hint={t(`settings.notify.${category}.hint`)}
-              control={
-                <input id={id} type="checkbox" role="switch" className="switch" aria-describedby={`${id}-hint`}
-                  disabled={saving || settings.muteNotifications} checked={!disabledNotifications.includes(category)}
-                  onChange={(e) => void save({
-                    disabledNotifications: e.target.checked
-                      ? disabledNotifications.filter((item) => item !== category)
-                      : [...disabledNotifications, category],
-                  })} />
-              }
-            />
-          );
-        })}
+        {settings && (
+          <details className="notification-types">
+            <summary>
+              {t("settings.types")}
+              <span>{notificationCategories.filter(item => !disabledNotifications.includes(item)).length} / {notificationCategories.length}</span>
+            </summary>
+            {notificationCategories.map((category) => {
+              const id = `set-notify-${category}`;
+              return (
+                <Row key={category} id={id} collapsibleHint title={t(`settings.notify.${category}`)} hint={t(`settings.notify.${category}.hint`)}
+                  control={
+                    <input id={id} type="checkbox" className="category-check" aria-describedby={`${id}-hint`}
+                      disabled={saving || settings.muteNotifications} checked={!disabledNotifications.includes(category)}
+                      onChange={(e) => void save({
+                        disabledNotifications: e.target.checked
+                          ? disabledNotifications.filter((item) => item !== category)
+                          : [...disabledNotifications, category],
+                      })} />
+                  }
+                />
+              );
+            })}
+          </details>
+        )}
         {settings && (
           <div className="notification-sample">
             <button id="set-notify-reset" type="button" className="secondary"
@@ -381,7 +420,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         )}
       </section>
 
-      <section className="set-group" aria-labelledby="set-updates">
+      <section hidden={section !== "updates"} className="set-group" aria-labelledby="set-updates">
         <h2 id="set-updates">{t("settings.updates")}</h2>
         <Row id="set-app-updates" title={t("settings.appUpdates")} hint={t("settings.appUpdatesHint")} control={settings && (
           <input id="set-app-updates" type="checkbox" role="switch" className="switch"
@@ -398,7 +437,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
           control={toggle("set-preset-updates", "presetUpdates")} />
       </section>
 
-      <section className="set-group" aria-labelledby="set-backup">
+      <section hidden={section !== "backup"} className="set-group" aria-labelledby="set-backup">
         <h2 id="set-backup">{t("settings.backup")}</h2>
         <Row
           id="set-save"
@@ -427,7 +466,7 @@ export function Settings({ onChanged, onRelease }: { onChanged: () => void; onRe
         )}
       </section>
 
-      <section className="set-group" aria-labelledby="set-diag">
+      <section hidden={section !== "diagnostics"} className="set-group" aria-labelledby="set-diag">
         <h2 id="set-diag">{t("settings.diagnostics")}</h2>
         <Row
           id="set-logs"

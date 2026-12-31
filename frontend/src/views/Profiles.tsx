@@ -307,7 +307,9 @@ export function Profiles({ profiles, status, visible, onChanged, expand, onExpan
               {where}
             </span>
           </span>
-          <span className="p-lat">{latencyText(p)}</span>
+          <span className="p-lat" data-result={measuring || !latency[p.id] ? undefined : latency[p.id].noAnswer ? "missing" : "reply"}>
+            {measuring ? <progress aria-label={t("profiles.measuring")} /> : latencyText(p)}
+          </span>
           <span className={`p-state lamp-text-${lamp}`}>{running ? t(`state.${s}`) : ""}</span>
           {chevron}
         </button>

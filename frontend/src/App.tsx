@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, linux, message, on, type Operation, type Link, type Profile, type ReleaseOffer, type SessionState, type Traffic, type UpdateAction, type UpdateProgress } from "./api";
 import { idle, SessionFeed } from "./traffic";
+import { Menu } from "./views/Menu";
 import { Help } from "./views/Help";
 import { Policy } from "./views/Policy";
 import { Profiles } from "./views/Profiles";
@@ -46,7 +47,8 @@ function releaseStatus(offer: ReleaseOffer, progress?: UpdateProgress) {
   switch (progress?.phase) {
     case "checking": return t("app.releaseVerifying");
     case "downloading": {
-      const percent = progress.total > 0 ? Math.floor(100 * progress.bytes / progress.total) : 0;
+      if (progress.total <= 0) return t("app.releasePending");
+      const percent = Math.min(100, Math.floor(100 * progress.bytes / progress.total));
       return t("app.releaseDownloading", { percent });
     }
     case "cancelled": return t("app.releaseCancelled");
@@ -77,6 +79,8 @@ interface ReleaseProps {
   openDialog?: () => void; // banner only
   closeDialog?: () => void;
 }
+
+const appIcon = new URL("../../tools/mkicon/app.svg", import.meta.url).href;
 
 function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, closeDialog }: ReleaseProps) {
   const [busy, setBusy] = useState(false);
@@ -140,6 +144,7 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
   }
 
   const status = releaseStatus(offer, current);
+  const promptDownload = offer.downloadable && !phase;
   const showOptions = !confirming && !locked && !downloading;
   const github = (
     <button type="button" className={offer.downloadable ? "link release-source" : undefined} aria-disabled={busy} onClick={() => void act("open")}>
@@ -160,25 +165,38 @@ function ReleaseActions({ offer, progress, onDismiss, onStart, openDialog, close
           </button>
         )}
         {showOptions && !offer.downloadable && !openDialog && github}
+        {openDialog && downloading && (
+          <button type="button" className="link" aria-haspopup="dialog" onClick={openDialog}>{t("app.releaseDetails")}</button>
+        )}
         {primaryAction()}
       </div>
     </>
   );
 
+  const meter = (downloading || phase === "installing") && (
+    <progress className="release-progress" aria-label={status}
+      value={phase === "downloading" && current && current.total > 0 ? current.bytes : undefined}
+      max={current && current.total > 0 ? current.total : 1} />
+  );
+
   if (closeDialog) return (
-    <Window title={t("settings.updates")} width={580} onClose={closeDialog} foot={actions}>
-      <div role="status" className={failed ? "release-error" : undefined}>{status}</div>
+    <Window title={t("settings.updates")} width={400} onClose={closeDialog} foot={actions}>
+      <div className="release-summary">
+        <img src={appIcon} width={52} height={52} alt="" />
+        <div role="status" className={failed ? "release-error" : undefined}>
+          {promptDownload ? t("app.downloadQuestion", { version: offer.version }) : status}
+        </div>
+        {meter}
+      </div>
+      {promptDownload && <p>{t("app.downloadNote")}</p>}
       {!offer.downloadable && <p>{t("app.releaseUnavailable")}</p>}
       {showOptions && offer.downloadable && github}
-      {current?.phase === "downloading" && current.total > 0 && (
-        <progress className="release-progress" value={current.bytes} max={current.total} aria-label={status} />
-      )}
       {confirming && <p id="install-warning" className="banner warn" role="alert">{t("app.releaseInstallWarning")}</p>}
     </Window>
   );
   return (
     <div className={`banner ${failed ? "error" : "done"} service-banner release-banner`}>
-      <span role="status">{status}</span>
+      <span role="status">{status}{meter}</span>
       {actions}
     </div>
   );
@@ -246,7 +264,7 @@ export function App() {
   const [progress, setProgress] = useState<UpdateProgress>();
   const [transfer, setTransfer] = useState<ReleaseOffer>();
   const [backupRevision, setBackupRevision] = useState(0);
-  const [guide, setGuide] = useState<"auto" | "help" | "intro" | null>(initialGuide);
+  const [guide, setGuide] = useState<"auto" | "help" | "about" | "intro" | null>(initialGuide);
   const [loaded, setLoaded] = useState(false);
   const [clipChecked, setClipChecked] = useState(false);
   const [add, setAdd] = useState<"requested" | "open">();
@@ -417,9 +435,9 @@ export function App() {
   const ready = link.up && loaded;
   const networkBlocked = linux && link.up && !!link.blocked;
   const autoIntro = guide === "auto" && ready && !networkBlocked && !hasProfiles && tab === "status" && clipChecked && !clip && !releaseDialog;
-  const showGuide = guide === "help" || guide === "intro" || autoIntro;
+  const showGuide = guide === "about" || guide === "help" || guide === "intro" || autoIntro;
   const closeGuide = (target?: "status" | "profiles") => {
-    if (guide !== "help") rememberIntro();
+    if (guide === "intro" || autoIntro) rememberIntro();
     setGuide(null);
     if (target) setTab(target);
     if (target === "profiles") setAdd("requested");
@@ -470,9 +488,10 @@ export function App() {
           ))}
         </div>
         <span className={`service ${link.up ? "up" : "down"}`}>{link.up ? t("app.serviceRunning") : t("app.serviceStopped")}</span>
-        <button type="button" className="help-button" aria-haspopup="dialog" onClick={() => setGuide("help")}>
-          {t("help.guide")}
-        </button>
+        <Menu className="help-button" label={t("help.guide")} items={[
+          { label: t("help.guide"), onSelect: () => setGuide("help") },
+          { label: t("about.title"), onSelect: () => setGuide("about") },
+        ]} />
       </header>
       <div className="global-notices">
         {networkBlocked && <NetworkBlock />}
@@ -608,7 +627,8 @@ export function App() {
       </main>
       {showGuide && (
         <Help
-          intro={guide !== "help"}
+          intro={guide === "intro" || autoIntro}
+          about={guide === "about"}
           automatic={autoIntro}
           target={ready ? (hasProfiles ? "status" : "profiles") : undefined}
           onStart={() => setGuide("intro")}

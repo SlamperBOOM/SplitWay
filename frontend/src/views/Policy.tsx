@@ -93,7 +93,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   }, []);
   useEffect(() => void load(), [load, backupRevision]);
 
-  const policy = policies.find((p) => p.id === selId) ?? policies[0];
+  const policy = policies.find((p) => p.id === selId);
   const list = policy && lists[policy.listId];
   const openPresets = policy && expanded[policy.id];
   const expandPreset = (id: string, open: boolean) => {
@@ -132,6 +132,7 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
 
   // A new policy starts fresh: no search, no open dialogs from the last one.
   useEffect(() => {
+    if (policy) document.getElementById("policy-back")?.focus();
     setQuery("");
     setComment("");
     setRenaming(false);
@@ -301,7 +302,6 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
       const imported = await api.importPolicyFile();
       if (!imported) return;
       await load(imported.id);
-      requestAnimationFrame(() => document.getElementById(`pol-${imported.id}`)?.focus());
     } catch (e) {
       setError(message(e));
     } finally {
@@ -342,15 +342,6 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   };
 
   // Up and down move along the policy list, as in a list box.
-  const listKeys = (e: KeyboardEvent, i: number) => {
-    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: policies.length - 1 }[e.key];
-    if (to === undefined) return;
-    e.preventDefault();
-    const next = policies[(to + policies.length) % policies.length];
-    setSelId(next.id);
-    document.getElementById(`pol-${next.id}`)?.focus();
-  };
-  // The type switch is one radio group: arrow keys move and throw, as native radios do.
   const typeArrows = (e: KeyboardEvent) => {
     if (locked || !policy || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
@@ -511,6 +502,32 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
       </div>
     );
   }
+  if (!policy && policies.length > 0) {
+    return (
+      <div className="screen policy-library">
+        <div className="screen-head">
+          <div className="screen-title"><h1>{t("policy.library")}</h1></div>
+        </div>
+        {banners}
+        <ul className="pol-list" aria-label={t("policy.list")}>
+          {policies.map((p) => (
+            <li key={p.id}>
+              <button id={`pol-${p.id}`} type="button" className="pol-item" onClick={() => setSelId(p.id)}>
+                <span>{t(p.mode === "whitelist" ? "policy.viaVpn" : "plan.direct")}</span>
+                <b>{p.name}</b>
+                <small>
+                  <span className="type-badge">{t(`badge.${p.mode}`)}</span>
+                  {lists[p.listId] ? t("count.rules", { n: lists[p.listId].rules.length }) : "…"} · {usage(p)}
+                </small>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="policy-actions">{newButton}{importButton}{catalogButton}</div>
+        {windows}
+      </div>
+    );
+  }
   if (!policy) {
     return (
       <div className="screen">
@@ -568,34 +585,13 @@ export function Policy({ profiles, status, backupRevision, visible, onOpenProfil
   return (
     <div className="rules-cols">
       <h1 className="sr-only">{t("tab.rules")}</h1>
-      <nav className="pol-side" aria-label={t("policy.list")}>
-        <div className="pol-side-in">
-          <ul className="pol-list">
-            {policies.map((p, i) => (
-              <li key={p.id}>
-                <button
-                  id={`pol-${p.id}`}
-                  type="button"
-                  className="pol-item"
-                  aria-current={p.id === policy.id ? "true" : undefined}
-                  tabIndex={p.id === policy.id ? 0 : -1}
-                  onClick={() => setSelId(p.id)}
-                  onKeyDown={(e) => listKeys(e, i)}
-                >
-                  <b title={p.name}>{p.name}</b>
-                  <small>
-                    <span className="type-badge">{t(`badge.${p.mode}`)}</span>
-                    {lists[p.listId] ? t("count.rules", { n: lists[p.listId].rules.length }) : "…"} · {usage(p)}
-                  </small>
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="pol-new">{newButton}{importButton}{catalogButton}</div>
-        </div>
-      </nav>
-
       <div className="pol-main">
+        <button type="button" className="secondary policy-back" id="policy-back" onClick={() => {
+          setSelId(undefined);
+          requestAnimationFrame(() => document.getElementById(`pol-${policy.id}`)?.focus());
+        }}>
+          {t("policy.all")}
+        </button>
         <div className="pol-head">
           {renaming && !locked ? (
             <form

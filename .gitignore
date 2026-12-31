@@ -40,7 +40,8 @@ Thumbs.db
 # Installer build output
 installer/out/
 
-.impeccable/
+.impeccable/*
+!.impeccable/design-full.md
 *.bak
 
 # Local lab tooling and notes, kept out of the repository

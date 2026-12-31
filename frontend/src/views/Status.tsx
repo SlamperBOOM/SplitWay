@@ -268,8 +268,6 @@ export function Status({ networkBlocked, operation, status, profiles, error, vis
         </div>
       )}
 
-      {!networkBlocked && <TrackPlan motion={motion} vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />}
-
       <form
         className="check"
         onSubmit={(e) => {
@@ -319,6 +317,8 @@ export function Status({ networkBlocked, operation, status, profiles, error, vis
           </p>
         )}
       </div>
+
+      {!networkBlocked && <TrackPlan motion={motion} vpn={vpn} direct={direct} pointsTo={vpnUp ? "vpn" : "direct"} />}
 
       {!networkBlocked && (
         <TrafficChart
